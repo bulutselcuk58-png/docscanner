@@ -1,0 +1,6 @@
+{
+  "name": "docscanner",
+  "description": "Yapay zeka destekli otomatik kenar algılama ve perspektif düzeltmeli belge tarayıcı uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

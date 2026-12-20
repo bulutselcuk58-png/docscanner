@@ -1,0 +1,91 @@
+<resources>
+    <string name="app_name">docscanner</string>
+    <string name="tagline">Yapay Zeka Belge Tarayıcı</string>
+
+    <!-- Home -->
+    <string name="search_hint">Belge ara…</string>
+    <string name="scan_fab">Tara</string>
+    <string name="quick_camera">Kamera ile Tara</string>
+    <string name="quick_gallery">Galeriden Ekle</string>
+    <string name="quick_batch">Toplu Tarama</string>
+    <string name="empty_title">Henüz taranmış belge yok</string>
+    <string name="empty_subtitle">Kamerayı belgeye tutarak otomatik kenar algılama ve perspektif düzeltmeyle saniyeler içinde tarayın.</string>
+    <string name="no_results_title">Eşleşen belge bulunamadı</string>
+    <string name="no_results_subtitle">Arama terimini veya kategori filtresini değiştirmeyi deneyin.</string>
+    <string name="sort_newest">En Yeni</string>
+    <string name="sort_name">İsme Göre</string>
+    <string name="sort_pages">Sayfa Sayısına Göre</string>
+
+    <!-- Camera -->
+    <string name="camera_permission_title">Kamera Erişimi Gerekli</string>
+    <string name="camera_permission_desc">Belgeleri otomatik olarak algılayıp perspektifini düzeltmek için kamerayı kullanmamız gerekiyor.</string>
+    <string name="camera_grant_permission">Kamera İzni Ver</string>
+    <string name="camera_pick_from_gallery">Galeriden Belge Seç</string>
+    <string name="camera_searching">Belge aranıyor…</string>
+    <string name="camera_detected_hold">Belge algılandı • Sabit tutun</string>
+    <string name="camera_capturing">Otomatik çekiliyor…</string>
+    <string name="camera_captured_toast">Sayfa eklendi</string>
+    <string name="camera_error_init">Kamera başlatılamadı.</string>
+    <string name="mode_single">Tekli</string>
+    <string name="mode_batch">Çoklu</string>
+    <string name="mode_id">Kimlik</string>
+
+    <!-- Crop & AI -->
+    <string name="crop_title">Kenar ve Perspektif</string>
+    <string name="crop_ai_analyzing">Yapay zeka sınırları algılıyor…</string>
+    <string name="crop_ai_btn">YZ Algıla</string>
+    <string name="crop_auto_btn">Otomatik</string>
+    <string name="crop_full_btn">Tüm Alan</string>
+    <string name="crop_rotate_btn">Döndür</string>
+    <string name="crop_confirm_btn">Kırp ve Düzelt</string>
+
+    <!-- Enhance -->
+    <string name="enhance_title">İyileştir ve Kaydet</string>
+    <string name="enhance_brightness">Parlaklık</string>
+    <string name="enhance_contrast">Kontrast</string>
+    <string name="enhance_save">Kaydet</string>
+    <string name="enhance_add_page">Sayfa Ekle</string>
+    <string name="enhance_recrop">Yeniden Kırp</string>
+    <string name="enhance_compare">Karşılaştır</string>
+
+    <!-- Detail -->
+    <string name="detail_export_pdf">PDF</string>
+    <string name="detail_share">Paylaş</string>
+    <string name="detail_edit">Düzenle</string>
+    <string name="detail_add_page">Sayfa Ekle</string>
+    <string name="detail_reorder">Sırala</string>
+    <string name="detail_delete">Sil</string>
+    <string name="detail_ai_summary">YZ Özet</string>
+    <string name="detail_rename">Belgeyi Yeniden Adlandır</string>
+    <string name="delete_doc_confirm_title">Belgeyi çöp kutusuna taşı?</string>
+    <string name="delete_doc_confirm_body">Bu belge çöp kutusuna taşınacak ve 30 gün içinde geri yüklenebilecek.</string>
+    <string name="delete_page_confirm_title">Sayfayı sil?</string>
+    <string name="delete_page_confirm_body">Bu sayfa belgeden kaldırılacak.</string>
+    <string name="cancel">İptal</string>
+    <string name="save">Kaydet</string>
+    <string name="confirm">Onayla</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Ayarlar</string>
+    <string name="settings_scan_section">Tarama ve Otomasyon</string>
+    <string name="settings_pdf_section">PDF ve Kalite</string>
+    <string name="settings_appearance_section">Görünüm</string>
+    <string name="settings_storage_section">Depolama</string>
+
+    <!-- App Shortcuts -->
+    <string name="shortcut_quick_scan_short">Hızlı Tara</string>
+    <string name="shortcut_quick_scan_long">Kamerayla Hızlı Belge Tara</string>
+    <string name="shortcut_id_scan_short">Kimlik Tara</string>
+    <string name="shortcut_id_scan_long">Kimlik Ön-Arka A4 Tara</string>
+    <string name="shortcut_ocr_scan_short">Metin Oku</string>
+    <string name="shortcut_ocr_scan_long">YZ ile Metin / OCR Tara</string>
+    <string name="shortcut_vault_short">Gizli Kasa</string>
+    <string name="shortcut_vault_long">Şifreli Gizli Kasayı Aç</string>
+
+    <!-- Home Screen Widget -->
+    <string name="widget_description">Hızlı belge tarama, OCR ve son belgelerinize tek dokunuşla erişin.</string>
+    <string name="widget_btn_scan">Tara</string>
+    <string name="widget_btn_ocr">OCR</string>
+    <string name="widget_recent_docs">Son Belgeler</string>
+    <string name="widget_empty_docs">Henüz belge yok — taramak için Tara butonuna dokunun.</string>
+</resources>
