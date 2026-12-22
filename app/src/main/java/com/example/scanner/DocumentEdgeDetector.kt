@@ -21,12 +21,12 @@ data class DetectionResult(
  */
 object DocumentEdgeDetector {
 
-    private const val ANALYSIS_WIDTH = 144
+    private const val ANALYSIS_WIDTH = 168
 
     fun detectFromBitmap(bitmap: Bitmap): DetectionResult {
         val aspect = bitmap.height.toFloat() / bitmap.width.toFloat().coerceAtLeast(1f)
         val w = ANALYSIS_WIDTH
-        val h = (w * aspect).toInt().coerceIn(72, 240)
+        val h = (w * aspect).toInt().coerceIn(84, 280)
         val scaled = Bitmap.createScaledBitmap(bitmap, w, h, true)
         val pixels = IntArray(w * h)
         scaled.getPixels(pixels, 0, w, 0, 0, w, h)
@@ -53,9 +53,9 @@ object DocumentEdgeDetector {
         val rotated = rotationDegrees == 90 || rotationDegrees == 270
         val targetW = ANALYSIS_WIDTH
         val targetH = if (rotated) {
-            (targetW * (width.toFloat() / height.toFloat().coerceAtLeast(1f))).toInt().coerceIn(72, 240)
+            (targetW * (width.toFloat() / height.toFloat().coerceAtLeast(1f))).toInt().coerceIn(84, 280)
         } else {
-            (targetW * (height.toFloat() / width.toFloat().coerceAtLeast(1f))).toInt().coerceIn(72, 240)
+            (targetW * (height.toFloat() / width.toFloat().coerceAtLeast(1f))).toInt().coerceIn(84, 280)
         }
 
         val luma = FloatArray(targetW * targetH)
@@ -129,11 +129,11 @@ object DocumentEdgeDetector {
 
         // Strategy A: Bright document mask (works best when paper is brighter than desk/table)
         val brightContrast = centerMean - borderMean
-        if (brightContrast > 14f) {
-            val threshold = borderMean + brightContrast * 0.42f
+        if (brightContrast > 11f) {
+            val threshold = borderMean + brightContrast * 0.40f
             val mask = BooleanArray(w * h) { i -> smoothed[i] >= threshold }
             val result = extractQuadFromLargestComponent(mask, w, h)
-            if (result != null && result.confidence >= 0.42f) {
+            if (result != null && result.confidence >= 0.40f) {
                 return result
             }
         }

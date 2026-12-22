@@ -408,6 +408,7 @@ data class PendingScanPage(
     val brightness: Float = 0f,
     val contrast: Float = 1f,
     val shadowCleanEnabled: Boolean = false,
+    val autoDeskewOnWarp: Boolean = false,
     val aiDetected: Boolean = false,
     val aiConfidence: Int = 0,
     val suggestedTitle: String? = null,

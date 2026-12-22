@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CompareArrows
@@ -234,6 +235,7 @@ fun ToolsScreen(
     onOpenCatalogPdf: () -> Unit = {},
     onOpenTargetSizePdf: () -> Unit = {},
     onOpenTargetSizePdfForDocument: (DocumentWithPages) -> Unit = {},
+    onOpenCloudArchive: () -> Unit = {},
     pinnedToolIds: List<String> = emptyList(),
     recentToolIds: List<String> = emptyList(),
     onTogglePinTool: (String) -> Unit = {},
@@ -329,6 +331,7 @@ fun ToolsScreen(
         CatalogToolEntry("business_card", "Kartvizit Okuyucu", "Kişi bilgilerini rehbere çıkar", "kartvizit rehber iletisim kisi", ToolCatalogCategory.AI, Icons.Rounded.ContactPhone, Color(0xFF0891B2), onOpenBusinessCard),
         CatalogToolEntry("signatures", "İmza Stüdyosu", "Kayıtlı imzaları yönet", "imza kaydet ciz belge imzala", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Draw, Color(0xFF334155), onOpenSignatures),
         CatalogToolEntry("backup", "Yedekle & Senkron", "Arşiv ve Drive yedekleme", "yedek drive senkron disa aktar", ToolCatalogCategory.EXPORT, Icons.Rounded.CloudUpload, Color(0xFF2563EB), onOpenBackup),
+        CatalogToolEntry("cloud_archive", "Bulut Arşivi & Etiketler", "Firestore belgelerini listele ve etiketle filtrele", "bulut arsiv firestore etiket filtre senkron cloud archive", ToolCatalogCategory.ARCHIVE, Icons.Rounded.CloudDone, Color(0xFF0284C7), onOpenCloudArchive),
         CatalogToolEntry("vault", "Gizli Kasa", "PIN korumalı özel belgeler", "gizli kasa pin kilit ozel", ToolCatalogCategory.ARCHIVE, Icons.Rounded.PrivacyTip, Color(0xFF475569), onOpenVault)
     )
     val catalogById = remember(catalog) { catalog.associateBy { it.id } }
@@ -2194,6 +2197,51 @@ fun ToolsScreen(
                         }
                     )
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    onClick = onOpenCloudArchive,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tool_cloud_archive_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .background(Color(0xFF0284C7).copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = "Bulut Arşivi",
+                                tint = Color(0xFF0284C7),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Firestore Bulut Arşivi & Etiket Filtreleme",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Senkronize edilmiş belgeleri listeleyin, etiketlerle filtreleyin veya cihaza indirin",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 ToolGridRow(
                     listOf(

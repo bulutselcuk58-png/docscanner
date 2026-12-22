@@ -1679,8 +1679,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         file: File,
         liveQuad: DocumentQuad? = null,
         initialFilter: ScanFilter? = null,
+        autoPerspectiveShadowFix: Boolean = false,
+        instantOneTapEnhance: Boolean = false,
         onNavigateToCrop: () -> Unit,
-        onNavigateToOcr: () -> Unit = {}
+        onNavigateToOcr: () -> Unit = {},
+        onNavigateToEnhance: () -> Unit = {}
     ) {
         viewModelScope.launch {
             val context = getApplication<Application>()
@@ -1693,17 +1696,38 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
 
-            // Direct OCR capture shortcut
+            // Direct OCR capture shortcut (with optional one-tap perspective & shadow normalization)
             if (_captureMode.value == CaptureMode.OCR) {
+                val ocrReadyBitmap = if (autoPerspectiveShadowFix || instantOneTapEnhance) {
+                    withContext(Dispatchers.Default) {
+                        val detQuad = if (liveQuad != null && liveQuad.area() in 0.14f..0.96f) {
+                            liveQuad
+                        } else {
+                            val det = DocumentEdgeDetector.detectFromBitmap(bitmap)
+                            if (det.detected && det.quad.area() in 0.18f..0.96f) det.quad else null
+                        }
+                        val baseForFix = if (detQuad != null) {
+                            DocumentImageProcessor.warpPerspective(bitmap, detQuad, quality.maxDimPx)
+                        } else {
+                            bitmap
+                        }
+                        val fixed = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(baseForFix)
+                        if (baseForFix !== bitmap && baseForFix !== fixed) baseForFix.recycle()
+                        fixed
+                    }
+                } else {
+                    bitmap
+                }
                 val saved = withContext(Dispatchers.IO) {
                     DocumentImageProcessor.saveBitmapAsJpeg(
-                        bitmap,
+                        ocrReadyBitmap,
                         DocumentImageProcessor.getTempDir(context),
                         prefix = "ocr",
                         quality = quality.jpegQuality
                     )
                 }
-                bitmap.recycle()
+                if (ocrReadyBitmap !== bitmap && !ocrReadyBitmap.isRecycled) ocrReadyBitmap.recycle()
+                if (!bitmap.isRecycled) bitmap.recycle()
                 openOcrForImagePath(saved.absolutePath, title = "OCR Tarama", documentId = null)
                 onNavigateToOcr()
                 return@launch
@@ -1711,9 +1735,29 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
             // Dual-sided ID card mode: capture front, then back, stitch neatly onto A4
             if (_captureMode.value == CaptureMode.ID) {
+                val idReadyBitmap = if (autoPerspectiveShadowFix || instantOneTapEnhance) {
+                    withContext(Dispatchers.Default) {
+                        val detQuad = if (liveQuad != null && liveQuad.area() in 0.14f..0.95f) {
+                            liveQuad
+                        } else {
+                            val det = DocumentEdgeDetector.detectFromBitmap(bitmap)
+                            if (det.detected && det.quad.area() in 0.16f..0.95f) det.quad else null
+                        }
+                        val warped = if (detQuad != null) {
+                            DocumentImageProcessor.warpPerspective(bitmap, detQuad, quality.maxDimPx)
+                        } else {
+                            bitmap
+                        }
+                        val fixed = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warped)
+                        if (warped !== bitmap && warped !== fixed) warped.recycle()
+                        fixed
+                    }
+                } else {
+                    bitmap
+                }
                 val tempSaved = withContext(Dispatchers.IO) {
                     DocumentImageProcessor.saveBitmapAsJpeg(
-                        bitmap,
+                        idReadyBitmap,
                         DocumentImageProcessor.getTempDir(context),
                         prefix = "id",
                         quality = quality.jpegQuality
@@ -1723,18 +1767,19 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 if (firstPath == null) {
                     idFrontTempPath = tempSaved.absolutePath
                     _idFrontCaptured.value = true
-                    bitmap.recycle()
+                    if (idReadyBitmap !== bitmap && !idReadyBitmap.isRecycled) idReadyBitmap.recycle()
+                    if (!bitmap.isRecycled) bitmap.recycle()
                     _toastMessage.tryEmit("Ön yüz kaydedildi • Şimdi arka yüzü çevirip çekin")
                     return@launch
                 } else {
                     val stitchedFile = withContext(Dispatchers.Default) {
                         val frontBmp = DocumentImageProcessor.loadBitmapFromFile(firstPath, 1400)
                         val stitched = if (frontBmp != null) {
-                            val combined = DocumentToolsUtils.stitchIdCardPages(frontBmp, bitmap)
+                            val combined = DocumentToolsUtils.stitchIdCardPages(frontBmp, idReadyBitmap)
                             frontBmp.recycle()
                             combined
                         } else {
-                            bitmap
+                            idReadyBitmap
                         }
                         val outFile = DocumentImageProcessor.saveBitmapAsJpeg(
                             stitched,
@@ -1742,10 +1787,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                             prefix = "id_a4",
                             quality = quality.jpegQuality
                         )
-                        if (stitched !== bitmap) stitched.recycle()
+                        if (stitched !== idReadyBitmap) stitched.recycle()
                         outFile
                     }
-                    bitmap.recycle()
+                    if (idReadyBitmap !== bitmap && !idReadyBitmap.isRecycled) idReadyBitmap.recycle()
+                    if (!bitmap.isRecycled) bitmap.recycle()
                     idFrontTempPath = null
                     _idFrontCaptured.value = false
                     _pendingPages.value = listOf(
@@ -1754,6 +1800,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                             originalPath = stitchedFile.absolutePath,
                             quad = DocumentQuad.fullFrame(),
                             filter = ScanFilter.AUTO,
+                            shadowCleanEnabled = autoPerspectiveShadowFix || instantOneTapEnhance,
                             suggestedTitle = "Kimlik Kartı",
                             suggestedCategory = DocumentCategory.ID
                         )
@@ -1792,6 +1839,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         originalPath = splitResult[0].first.absolutePath,
                         quad = splitResult[0].second,
                         filter = initialFilter ?: settings.value.defaultFilter,
+                        shadowCleanEnabled = autoPerspectiveShadowFix || instantOneTapEnhance,
+                        autoDeskewOnWarp = autoPerspectiveShadowFix || instantOneTapEnhance,
                         suggestedTitle = "Kitap Taraması",
                         suggestedCategory = DocumentCategory.NOTES
                     ),
@@ -1800,6 +1849,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         originalPath = splitResult[1].first.absolutePath,
                         quad = splitResult[1].second,
                         filter = initialFilter ?: settings.value.defaultFilter,
+                        shadowCleanEnabled = autoPerspectiveShadowFix || instantOneTapEnhance,
+                        autoDeskewOnWarp = autoPerspectiveShadowFix || instantOneTapEnhance,
                         suggestedTitle = "Kitap Taraması",
                         suggestedCategory = DocumentCategory.NOTES
                     )
@@ -1813,8 +1864,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
             val initialQuad = when {
                 liveQuad != null && liveQuad.area() in 0.12f..0.96f -> liveQuad
-                settings.value.autoEdgeDetection -> withContext(Dispatchers.Default) {
-                    DocumentEdgeDetector.detectFromBitmap(bitmap).quad
+                settings.value.autoEdgeDetection || autoPerspectiveShadowFix || instantOneTapEnhance -> withContext(Dispatchers.Default) {
+                    val det = DocumentEdgeDetector.detectFromBitmap(bitmap)
+                    if (det.detected && det.quad.area() >= 0.18f) det.quad else DocumentQuad.defaultInset(0.04f)
                 }
                 else -> DocumentQuad.defaultInset(0.06f)
             }
@@ -1827,13 +1879,91 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     quality = quality.jpegQuality
                 )
             }
+
+            // Instant one-tap perspective + deskew + shadow correction straight from Camera HUD
+            if (instantOneTapEnhance && _captureMode.value != CaptureMode.BATCH) {
+                val activePreset = if (editingExistingPageId == null && appendTargetDocumentId == null) {
+                    _activeWorkflowPreset.value
+                } else null
+                val targetFilter = initialFilter ?: activePreset?.defaultFilter ?: ScanFilter.AUTO
+
+                val (cropPreviewBmp, rawDeskewed, enhancedPreview) = withContext(Dispatchers.Default) {
+                    val warped = DocumentImageProcessor.warpPerspective(
+                        bitmap,
+                        initialQuad,
+                        quality.maxDimPx
+                    )
+                    val straightened = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warped)
+                    if (straightened !== warped) warped.recycle()
+                    val preview = DocumentImageProcessor.applyFilter(
+                        straightened,
+                        targetFilter,
+                        0f,
+                        1f,
+                        cleanShadows = true
+                    )
+                    val cropThumb = DocumentImageProcessor.loadBitmapFromFile(uprightFile.absolutePath, 1600)
+                    Triple(cropThumb, straightened, preview)
+                }
+                if (!bitmap.isRecycled) bitmap.recycle()
+
+                val defaultCategory = activePreset?.targetCategory ?: DocumentCategory.OTHER
+                val defaultTitle = activePreset?.let { preset ->
+                    val stamp = SimpleDateFormat("dd MMM", Locale("tr", "TR")).format(Date())
+                    "${preset.name} • $stamp"
+                } ?: generateDefaultTitle(defaultCategory)
+                val defaultTags = listOfNotNull(activePreset?.autoTag?.trim()?.takeIf { it.isNotBlank() })
+
+                val instantPage = PendingScanPage(
+                    id = UUID.randomUUID().toString(),
+                    originalPath = uprightFile.absolutePath,
+                    quad = initialQuad,
+                    filter = targetFilter,
+                    shadowCleanEnabled = true,
+                    autoDeskewOnWarp = true,
+                    suggestedTitle = defaultTitle,
+                    suggestedCategory = defaultCategory
+                )
+
+                _pendingPages.value = listOf(instantPage)
+                _activePendingIndex.value = 0
+                preAiCleanupBitmap = null
+                _cropState.value = CropEditorState(
+                    sourcePath = uprightFile.absolutePath,
+                    bitmap = cropPreviewBmp,
+                    quad = initialQuad,
+                    rotationDegrees = 0,
+                    isLoadingImage = false
+                )
+                _enhanceState.value = EnhanceEditorState(
+                    rawCroppedBitmap = rawDeskewed,
+                    previewBitmap = enhancedPreview,
+                    filter = targetFilter,
+                    brightness = 0f,
+                    contrast = 1f,
+                    rotationDegrees = 0,
+                    shadowCleanEnabled = true,
+                    documentTitle = defaultTitle,
+                    documentCategory = defaultCategory,
+                    tags = defaultTags
+                )
+                onNavigateToEnhance()
+                _toastMessage.tryEmit("Tek dokunuşla perspektif ve gölgeler düzeltildi")
+                if (settings.value.autoAiRefine && editingExistingPageId == null && appendTargetDocumentId == null && activePreset == null) {
+                    suggestMetadataForEnhance(silent = true)
+                }
+                return@launch
+            }
+
             bitmap.recycle()
 
             val newPage = PendingScanPage(
                 id = UUID.randomUUID().toString(),
                 originalPath = uprightFile.absolutePath,
                 quad = initialQuad,
-                filter = initialFilter ?: settings.value.defaultFilter
+                filter = initialFilter ?: settings.value.defaultFilter,
+                shadowCleanEnabled = autoPerspectiveShadowFix,
+                autoDeskewOnWarp = autoPerspectiveShadowFix
             )
 
             if (_captureMode.value == CaptureMode.BATCH && _pendingPages.value.isNotEmpty()) {
@@ -2286,14 +2416,22 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 )
                 if (rotatedHiRes !== sourceBmp) rotatedHiRes.recycle()
 
+                val processedRaw = if (activePage.autoDeskewOnWarp) {
+                    val fixed = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warped)
+                    if (fixed !== warped) warped.recycle()
+                    fixed
+                } else {
+                    warped
+                }
+
                 val preview = DocumentImageProcessor.applyFilter(
-                    warped,
+                    processedRaw,
                     initialFilter,
                     activePage.brightness,
                     activePage.contrast,
                     cleanShadows = activePage.shadowCleanEnabled
                 )
-                warped to preview
+                processedRaw to preview
             }
 
             _pendingPages.update { list ->
@@ -2343,6 +2481,116 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * One-tap on-device perspective + deskew + shadow correction from CropScreen:
+     * snaps edges if currently full-frame, warps perspective, straightens text skew,
+     * enables shadow cleanup, applies crisp Auto Magic Color, and advances to EnhanceScreen.
+     */
+    fun oneTapCropFixAndEnhance(onNavigateToEnhance: () -> Unit) {
+        val currentCrop = _cropState.value
+        val sourceBmp = currentCrop.bitmap ?: return
+        val activePage = _pendingPages.value.getOrNull(_activePendingIndex.value) ?: return
+
+        viewModelScope.launch {
+            _cropState.update { it.copy(isWarping = true) }
+
+            val quality = settings.value.scanQuality
+            val activePreset = if (editingExistingPageId == null && appendTargetDocumentId == null) {
+                _activeWorkflowPreset.value
+            } else null
+            val targetFilter = when {
+                editingExistingPageId != null && activePage.filter != ScanFilter.ORIGINAL -> activePage.filter
+                activePreset != null -> activePreset.defaultFilter
+                else -> ScanFilter.AUTO
+            }
+
+            val (resolvedQuad, rawDeskewed, preview) = withContext(Dispatchers.Default) {
+                val snappedQuad = if (currentCrop.quad.isRoughlyEqual(DocumentQuad.fullFrame(), 0.025f)) {
+                    val det = DocumentEdgeDetector.detectFromBitmap(sourceBmp)
+                    if (det.detected && det.quad.area() >= 0.20f) det.quad else currentCrop.quad
+                } else {
+                    currentCrop.quad
+                }
+
+                val hiResBase = DocumentImageProcessor.loadBitmapFromFile(
+                    activePage.originalPath,
+                    quality.maxDimPx
+                ) ?: sourceBmp
+                val rotatedHiRes = if (currentCrop.rotationDegrees != 0) {
+                    DocumentImageProcessor.rotateBitmap(hiResBase, currentCrop.rotationDegrees)
+                } else {
+                    hiResBase
+                }
+                val warped = DocumentImageProcessor.warpPerspective(
+                    rotatedHiRes,
+                    snappedQuad,
+                    quality.maxDimPx
+                )
+                if (rotatedHiRes !== sourceBmp && rotatedHiRes !== hiResBase) rotatedHiRes.recycle()
+                if (hiResBase !== sourceBmp && !hiResBase.isRecycled) hiResBase.recycle()
+
+                val straightened = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warped)
+                if (straightened !== warped) warped.recycle()
+
+                val enhancedPreview = DocumentImageProcessor.applyFilter(
+                    straightened,
+                    targetFilter,
+                    activePage.brightness,
+                    activePage.contrast,
+                    cleanShadows = true
+                )
+                Triple(snappedQuad, straightened, enhancedPreview)
+            }
+
+            _pendingPages.update { list ->
+                list.mapIndexed { idx, p ->
+                    if (idx == _activePendingIndex.value) {
+                        p.copy(
+                            quad = resolvedQuad,
+                            rotationDegrees = currentCrop.rotationDegrees,
+                            filter = targetFilter,
+                            shadowCleanEnabled = true,
+                            aiDetected = currentCrop.aiApplied,
+                            suggestedTitle = currentCrop.suggestedTitle,
+                            suggestedCategory = currentCrop.suggestedCategory
+                        )
+                    } else p
+                }
+            }
+
+            val defaultCategory = activePreset?.targetCategory
+                ?: currentCrop.suggestedCategory
+                ?: DocumentCategory.OTHER
+            val defaultTitle = currentCrop.suggestedTitle?.takeIf { it.isNotBlank() }
+                ?: activePreset?.let { preset ->
+                    val stamp = SimpleDateFormat("dd MMM", Locale("tr", "TR")).format(Date())
+                    "${preset.name} • $stamp"
+                }
+                ?: generateDefaultTitle(defaultCategory)
+            val defaultTags = listOfNotNull(activePreset?.autoTag?.trim()?.takeIf { it.isNotBlank() })
+
+            preAiCleanupBitmap = null
+            _cropState.update { it.copy(quad = resolvedQuad, isWarping = false) }
+            _enhanceState.value = EnhanceEditorState(
+                rawCroppedBitmap = rawDeskewed,
+                previewBitmap = preview,
+                filter = targetFilter,
+                brightness = activePage.brightness,
+                contrast = activePage.contrast,
+                rotationDegrees = currentCrop.rotationDegrees,
+                shadowCleanEnabled = true,
+                documentTitle = defaultTitle,
+                documentCategory = defaultCategory,
+                tags = defaultTags
+            )
+            onNavigateToEnhance()
+            _toastMessage.tryEmit("Tek dokunuşla perspektif ve gölgeler düzeltildi")
+            if (settings.value.autoAiRefine && editingExistingPageId == null && appendTargetDocumentId == null && activePreset == null) {
+                suggestMetadataForEnhance(silent = true)
+            }
+        }
+    }
+
     fun selectPendingPageForEnhance(index: Int) {
         if (index !in _pendingPages.value.indices || index == _activePendingIndex.value) return
         persistActiveEnhanceToPending()
@@ -2364,14 +2612,21 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 val warped = DocumentImageProcessor.warpPerspective(rotated, target.quad, quality.maxDimPx)
                 if (rotated !== base) rotated.recycle()
                 if (base !== rotated) base.recycle()
+                val processedRaw = if (target.autoDeskewOnWarp) {
+                    val fixed = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warped)
+                    if (fixed !== warped) warped.recycle()
+                    fixed
+                } else {
+                    warped
+                }
                 val preview = DocumentImageProcessor.applyFilter(
-                    warped,
+                    processedRaw,
                     target.filter,
                     target.brightness,
                     target.contrast,
                     cleanShadows = target.shadowCleanEnabled
                 )
-                warped to preview
+                processedRaw to preview
             }
             if (result == null) {
                 _enhanceState.update { it.copy(isProcessing = false) }
@@ -2518,6 +2773,36 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _enhanceState.update { it.copy(shadowCleanEnabled = next) }
         persistActiveEnhanceToPending()
         recomputeEnhancePreview()
+    }
+
+    /**
+     * Instant offline one-tap correction in EnhanceScreen:
+     * auto-deskews tilted text lines, sharpens ink, enables shadow cleanup,
+     * and preserves Undo history via preAiCleanupBitmap.
+     */
+    fun applyOneTapLocalDeskewAndShadowClean() {
+        val currentRaw = _enhanceState.value.rawCroppedBitmap ?: return
+        if (_enhanceState.value.isProcessing || _enhanceState.value.isCleaningWithAi) return
+        viewModelScope.launch {
+            _enhanceState.update { it.copy(isProcessing = true, aiCleanupError = null) }
+            val fixed = withContext(Dispatchers.Default) {
+                DocumentImageProcessor.oneTapFixPerspectiveAndShadows(currentRaw)
+            }
+            preAiCleanupBitmap = currentRaw
+            _enhanceState.update { state ->
+                val nextFilter = if (state.filter == ScanFilter.ORIGINAL) ScanFilter.AUTO else state.filter
+                state.copy(
+                    rawCroppedBitmap = fixed,
+                    filter = nextFilter,
+                    shadowCleanEnabled = true,
+                    canUndoAiCleanup = true,
+                    isProcessing = false
+                )
+            }
+            persistActiveEnhanceToPending()
+            recomputeEnhancePreview()
+            _toastMessage.tryEmit("Tek dokunuşla eğik yazı, netlik ve gölgeler düzeltildi")
+        }
     }
 
     fun cleanEnhanceWithAi() {
@@ -2710,8 +2995,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                             pendingPage.quad,
                             quality.maxDimPx
                         )
+                        val extraRaw = if (pendingPage.autoDeskewOnWarp) {
+                            val fixed = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warped)
+                            if (fixed !== warped) warped.recycle()
+                            fixed
+                        } else {
+                            warped
+                        }
                         val filtered = DocumentImageProcessor.applyFilter(
-                            warped,
+                            extraRaw,
                             pendingPage.filter,
                             pendingPage.brightness,
                             pendingPage.contrast,
@@ -15123,6 +15415,54 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun restoreSingleCloudDocument(docSyncId: String) {
+        val user = firebaseAuth.currentUser
+        if (user == null || user.uid.isBlank()) {
+            val msg = "Buluttan belge indirmek için önce Google hesabınızla giriş yapın."
+            _firestoreSyncState.update { it.copy(errorMessage = msg) }
+            _toastMessage.tryEmit(msg)
+            return
+        }
+        viewModelScope.launch {
+            _firestoreSyncState.update {
+                it.copy(
+                    isSyncing = true,
+                    syncStatusText = "Seçilen bulut belgesi indiriliyor…",
+                    errorMessage = null
+                )
+            }
+            val result = firestoreSyncRepo.restoreSingleDocument(user.uid, docSyncId, repository)
+            result.onSuccess { report ->
+                refreshStorageStats()
+                refreshHomeWidget()
+                val msg = if (report.updatedDocuments > 0) {
+                    "Belge cihazdaki kopyayla güncellendi"
+                } else {
+                    "Belge (${report.restoredPages} sayfa) cihaza indirildi"
+                }
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        lastResultText = msg,
+                        errorMessage = null
+                    )
+                }
+                _toastMessage.tryEmit(msg)
+            }.onFailure { err ->
+                val friendly = friendlyFirestoreErrorMessage(err)
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        errorMessage = friendly
+                    )
+                }
+                _toastMessage.tryEmit(friendly)
+            }
+        }
+    }
+
     fun deleteCloudFirestoreDocument(docSyncId: String) {
         val user = firebaseAuth.currentUser ?: return
         viewModelScope.launch {
@@ -15143,6 +15483,182 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 _toastMessage.tryEmit("Bulut belgesi silindi")
+            }.onFailure { err ->
+                val friendly = friendlyFirestoreErrorMessage(err)
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        errorMessage = friendly
+                    )
+                }
+                _toastMessage.tryEmit(friendly)
+            }
+        }
+    }
+
+    fun updateCloudDocumentTags(docSyncId: String, tags: List<String>) {
+        val user = firebaseAuth.currentUser
+        if (user == null || user.uid.isBlank()) {
+            _toastMessage.tryEmit("Etiket güncellemek için Google hesabınızla giriş yapın")
+            return
+        }
+        viewModelScope.launch {
+            _firestoreSyncState.update {
+                it.copy(
+                    isSyncing = true,
+                    syncStatusText = "Bulut etiketleri güncelleniyor…",
+                    errorMessage = null
+                )
+            }
+            val result = firestoreSyncRepo.updateCloudDocumentTags(
+                userId = user.uid,
+                docSyncId = docSyncId,
+                tags = tags,
+                repository = repository
+            )
+            result.onSuccess { savedTags ->
+                val msg = if (savedTags.isEmpty()) {
+                    "Belgenin bulut etiketleri temizlendi"
+                } else {
+                    "Bulut etiketleri güncellendi (${savedTags.size})"
+                }
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        lastResultText = msg,
+                        errorMessage = null
+                    )
+                }
+                _toastMessage.tryEmit(msg)
+            }.onFailure { err ->
+                val friendly = friendlyFirestoreErrorMessage(err)
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        errorMessage = friendly
+                    )
+                }
+                _toastMessage.tryEmit(friendly)
+            }
+        }
+    }
+
+    fun batchUpdateCloudDocumentTags(
+        docSyncIds: List<String>,
+        tags: List<String>,
+        replaceExisting: Boolean
+    ) {
+        val user = firebaseAuth.currentUser
+        if (user == null || user.uid.isBlank() || docSyncIds.isEmpty()) return
+        viewModelScope.launch {
+            _firestoreSyncState.update {
+                it.copy(
+                    isSyncing = true,
+                    syncStatusText = "${docSyncIds.size} belgenin etiketleri güncelleniyor…",
+                    errorMessage = null
+                )
+            }
+            val result = firestoreSyncRepo.batchUpdateCloudDocumentTags(
+                userId = user.uid,
+                docSyncIds = docSyncIds,
+                tags = tags,
+                replaceExisting = replaceExisting,
+                repository = repository
+            )
+            result.onSuccess { updatedCount ->
+                val msg = "$updatedCount bulut belgesinin etiketleri güncellendi"
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        lastResultText = msg,
+                        errorMessage = null
+                    )
+                }
+                _toastMessage.tryEmit(msg)
+            }.onFailure { err ->
+                val friendly = friendlyFirestoreErrorMessage(err)
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        errorMessage = friendly
+                    )
+                }
+                _toastMessage.tryEmit(friendly)
+            }
+        }
+    }
+
+    fun batchRestoreCloudDocuments(docSyncIds: List<String>) {
+        val user = firebaseAuth.currentUser
+        if (user == null || user.uid.isBlank() || docSyncIds.isEmpty()) return
+        viewModelScope.launch {
+            _firestoreSyncState.update {
+                it.copy(
+                    isSyncing = true,
+                    syncStatusText = "${docSyncIds.size} seçili belge cihaza indiriliyor…",
+                    errorMessage = null
+                )
+            }
+            val result = firestoreSyncRepo.batchRestoreCloudDocuments(
+                userId = user.uid,
+                docSyncIds = docSyncIds,
+                repository = repository
+            )
+            result.onSuccess { report ->
+                refreshStorageStats()
+                refreshHomeWidget()
+                val msg = "${report.restoredDocuments} yeni, ${report.updatedDocuments} güncellenen belge (${report.restoredPages} sayfa) indirildi"
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        lastResultText = msg,
+                        errorMessage = null
+                    )
+                }
+                _toastMessage.tryEmit(msg)
+            }.onFailure { err ->
+                val friendly = friendlyFirestoreErrorMessage(err)
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        errorMessage = friendly
+                    )
+                }
+                _toastMessage.tryEmit(friendly)
+            }
+        }
+    }
+
+    fun batchDeleteCloudDocuments(docSyncIds: List<String>) {
+        val user = firebaseAuth.currentUser
+        if (user == null || user.uid.isBlank() || docSyncIds.isEmpty()) return
+        viewModelScope.launch {
+            _firestoreSyncState.update {
+                it.copy(
+                    isSyncing = true,
+                    syncStatusText = "${docSyncIds.size} belge buluttan siliniyor…",
+                    errorMessage = null
+                )
+            }
+            val result = firestoreSyncRepo.batchDeleteCloudDocuments(user.uid, docSyncIds)
+            result.onSuccess { deletedCount ->
+                val msg = "$deletedCount belge Firestore bulutundan silindi"
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        lastResultText = msg,
+                        errorMessage = null
+                    )
+                }
+                _toastMessage.tryEmit(msg)
             }.onFailure { err ->
                 val friendly = friendlyFirestoreErrorMessage(err)
                 _firestoreSyncState.update {

@@ -121,6 +121,7 @@ fun BackupSyncScreen(
     onRestoreFromFirestore: () -> Unit = {},
     onDeleteCloudDocument: (String) -> Unit = {},
     onToggleAutoFirestoreSync: (Boolean) -> Unit = {},
+    onOpenCloudArchive: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -338,6 +339,19 @@ fun BackupSyncScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Buluttan Al")
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenCloudArchive,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("backup_open_cloud_archive_button")
+                        ) {
+                            Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Bulut Arşivini Aç (Etiketle Filtrele)")
                         }
 
                         Surface(

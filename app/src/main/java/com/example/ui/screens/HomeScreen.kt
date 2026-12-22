@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -66,6 +67,8 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -85,6 +88,8 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
@@ -233,6 +238,7 @@ fun HomeScreen(
     var showWorkflowManagerDialog by remember { mutableStateOf(false) }
     var editingWorkflowPreset by remember { mutableStateOf<ScanWorkflowPreset?>(null) }
     var showCreateWorkflowDialog by remember { mutableStateOf(false) }
+    var showWorkspaceDetails by remember { mutableStateOf(false) }
 
     val sourceDocsForSummary = remember(allDocuments, documents) {
         if (allDocuments.isNotEmpty()) allDocuments else documents
@@ -569,74 +575,9 @@ fun HomeScreen(
                         .widthIn(max = 840.dp)
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        HomeUsageProfileStrip(
+                        HomeFastAccessDock(
                             usageProfile = usageProfile,
-                            onChangeProfile = onChangeUsageProfile,
-                            onOpenInventory = onOpenInventory,
-                            onOpenContactsDirectory = onOpenContactsDirectory,
-                            onOpenTemplateLibrary = onOpenTemplateLibrary,
-                            onOpenArchiveStats = onOpenArchiveStats,
-                            onOpenQuizStudio = onOpenQuizStudio,
-                            onOpenCatalogPdf = onOpenCatalogPdf,
-                            onOpenReceiptReport = onOpenReceiptReport,
-                            onOpenReminders = onOpenReminders
-                        )
-                    }
-
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        HomeDailyControlCard(
-                            reminderDocs = upcomingReminders,
-                            meetingRecords = meetingRecords,
-                            pendingDocTaskCount = pendingTaskPairs.size,
-                            onOpenControlCenter = onOpenDailyControlCenter,
-                            onOpenDocument = onOpenDocument,
-                            onOpenMeetingRecord = onOpenMeetingRecord,
-                            onToggleMeetingTask = onToggleMeetingTask,
-                            onExportOpenTasksPdf = onExportOpenMeetingTasksPdf
-                        )
-                    }
-
-                    if (sourceDocsForSummary.isNotEmpty() || pendingTaskPairs.isNotEmpty() || upcomingReminders.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            HomeSmartSummaryCard(
-                                totalDocCount = sourceDocsForSummary.size,
-                                totalPageCount = totalPageCount,
-                                ocrIndexedCount = ocrIndexedCount,
-                                invoiceCount = invoiceCount,
-                                monthlySpendTotal = monthlySpendTotal,
-                                pendingTaskCount = pendingTaskPairs.size,
-                                pendingStatusCount = pendingStatusDocs.size,
-                                upcomingReminderCount = upcomingReminders.size,
-                                onOpenTasks = { showPendingTasksSheet = true },
-                                onOpenPendingDocs = { showPendingDocsSheet = true },
-                                onOpenReminders = onOpenReminders,
-                                onOpenReceiptReport = onOpenReceiptReport,
-                                onOpenSmartRedaction = onOpenSmartRedaction
-                            )
-                        }
-                    }
-
-                    if (sourceDocsForSummary.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            HomeArchiveAssistantCard(
-                                docCount = sourceDocsForSummary.size,
-                                onClick = onOpenArchiveAssistant
-                            )
-                        }
-                    }
-
-                    if (upcomingReminders.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            HomeUpcomingDeadlinesStrip(
-                                reminderDocs = upcomingReminders,
-                                onOpenDocument = onOpenDocument,
-                                onSeeAll = onOpenReminders
-                            )
-                        }
-                    }
-
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        HomeQuickToolsGrid(
+                            presets = workflowPresets,
                             onScanSingle = { onStartScan(CaptureMode.SINGLE) },
                             onScanBatch = { onStartScan(CaptureMode.BATCH) },
                             onImportGallery = {
@@ -644,11 +585,50 @@ fun HomeScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            onScanOcr = { onStartScan(CaptureMode.OCR) },
-                            onScanId = { onStartScan(CaptureMode.ID) },
                             onImportPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+                            onScanId = { onStartScan(CaptureMode.ID) },
+                            onScanOcr = { onStartScan(CaptureMode.OCR) },
                             onOpenSignatures = onOpenSignatures,
-                            onOpenAllTools = onOpenToolsTab
+                            onOpenAllTools = onOpenToolsTab,
+                            onChangeProfile = onChangeUsageProfile,
+                            onRunPreset = onRunWorkflowPreset,
+                            onAddPreset = { showCreateWorkflowDialog = true },
+                            onManagePresets = { showWorkflowManagerDialog = true }
+                        )
+                    }
+
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        HomeCompactWorkspaceStrip(
+                            totalDocCount = sourceDocsForSummary.size,
+                            totalPageCount = totalPageCount,
+                            ocrIndexedCount = ocrIndexedCount,
+                            invoiceCount = invoiceCount,
+                            monthlySpendTotal = monthlySpendTotal,
+                            pendingTaskCount = pendingTaskPairs.size,
+                            pendingStatusCount = pendingStatusDocs.size,
+                            reminderDocs = upcomingReminders,
+                            meetingRecords = meetingRecords,
+                            usageProfile = usageProfile,
+                            expanded = showWorkspaceDetails,
+                            onToggleExpanded = { showWorkspaceDetails = !showWorkspaceDetails },
+                            onOpenArchiveAssistant = onOpenArchiveAssistant,
+                            onOpenControlCenter = onOpenDailyControlCenter,
+                            onOpenTasks = { showPendingTasksSheet = true },
+                            onOpenPendingDocs = { showPendingDocsSheet = true },
+                            onOpenReminders = onOpenReminders,
+                            onOpenReceiptReport = onOpenReceiptReport,
+                            onOpenSmartRedaction = onOpenSmartRedaction,
+                            onOpenDocument = onOpenDocument,
+                            onOpenMeetingRecord = onOpenMeetingRecord,
+                            onToggleMeetingTask = onToggleMeetingTask,
+                            onExportOpenTasksPdf = onExportOpenMeetingTasksPdf,
+                            onChangeProfile = onChangeUsageProfile,
+                            onOpenInventory = onOpenInventory,
+                            onOpenContactsDirectory = onOpenContactsDirectory,
+                            onOpenTemplateLibrary = onOpenTemplateLibrary,
+                            onOpenArchiveStats = onOpenArchiveStats,
+                            onOpenQuizStudio = onOpenQuizStudio,
+                            onOpenCatalogPdf = onOpenCatalogPdf
                         )
                     }
 
@@ -660,16 +640,6 @@ fun HomeScreen(
                                 onClearRecent = onClearRecentDocs
                             )
                         }
-                    }
-
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        HomeWorkflowPresetsStrip(
-                            presets = workflowPresets,
-                            folderNamesById = folderNamesById,
-                            onRunPreset = onRunWorkflowPreset,
-                            onAddPreset = { showCreateWorkflowDialog = true },
-                            onManagePresets = { showWorkflowManagerDialog = true }
-                        )
                     }
 
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -745,74 +715,9 @@ fun HomeScreen(
                         .widthIn(max = 840.dp)
                 ) {
                     item {
-                        HomeUsageProfileStrip(
+                        HomeFastAccessDock(
                             usageProfile = usageProfile,
-                            onChangeProfile = onChangeUsageProfile,
-                            onOpenInventory = onOpenInventory,
-                            onOpenContactsDirectory = onOpenContactsDirectory,
-                            onOpenTemplateLibrary = onOpenTemplateLibrary,
-                            onOpenArchiveStats = onOpenArchiveStats,
-                            onOpenQuizStudio = onOpenQuizStudio,
-                            onOpenCatalogPdf = onOpenCatalogPdf,
-                            onOpenReceiptReport = onOpenReceiptReport,
-                            onOpenReminders = onOpenReminders
-                        )
-                    }
-
-                    item {
-                        HomeDailyControlCard(
-                            reminderDocs = upcomingReminders,
-                            meetingRecords = meetingRecords,
-                            pendingDocTaskCount = pendingTaskPairs.size,
-                            onOpenControlCenter = onOpenDailyControlCenter,
-                            onOpenDocument = onOpenDocument,
-                            onOpenMeetingRecord = onOpenMeetingRecord,
-                            onToggleMeetingTask = onToggleMeetingTask,
-                            onExportOpenTasksPdf = onExportOpenMeetingTasksPdf
-                        )
-                    }
-
-                    if (sourceDocsForSummary.isNotEmpty() || pendingTaskPairs.isNotEmpty() || upcomingReminders.isNotEmpty()) {
-                        item {
-                            HomeSmartSummaryCard(
-                                totalDocCount = sourceDocsForSummary.size,
-                                totalPageCount = totalPageCount,
-                                ocrIndexedCount = ocrIndexedCount,
-                                invoiceCount = invoiceCount,
-                                monthlySpendTotal = monthlySpendTotal,
-                                pendingTaskCount = pendingTaskPairs.size,
-                                pendingStatusCount = pendingStatusDocs.size,
-                                upcomingReminderCount = upcomingReminders.size,
-                                onOpenTasks = { showPendingTasksSheet = true },
-                                onOpenPendingDocs = { showPendingDocsSheet = true },
-                                onOpenReminders = onOpenReminders,
-                                onOpenReceiptReport = onOpenReceiptReport,
-                                onOpenSmartRedaction = onOpenSmartRedaction
-                            )
-                        }
-                    }
-
-                    if (sourceDocsForSummary.isNotEmpty()) {
-                        item {
-                            HomeArchiveAssistantCard(
-                                docCount = sourceDocsForSummary.size,
-                                onClick = onOpenArchiveAssistant
-                            )
-                        }
-                    }
-
-                    if (upcomingReminders.isNotEmpty()) {
-                        item {
-                            HomeUpcomingDeadlinesStrip(
-                                reminderDocs = upcomingReminders,
-                                onOpenDocument = onOpenDocument,
-                                onSeeAll = onOpenReminders
-                            )
-                        }
-                    }
-
-                    item {
-                        HomeQuickToolsGrid(
+                            presets = workflowPresets,
                             onScanSingle = { onStartScan(CaptureMode.SINGLE) },
                             onScanBatch = { onStartScan(CaptureMode.BATCH) },
                             onImportGallery = {
@@ -820,11 +725,50 @@ fun HomeScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            onScanOcr = { onStartScan(CaptureMode.OCR) },
-                            onScanId = { onStartScan(CaptureMode.ID) },
                             onImportPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+                            onScanId = { onStartScan(CaptureMode.ID) },
+                            onScanOcr = { onStartScan(CaptureMode.OCR) },
                             onOpenSignatures = onOpenSignatures,
-                            onOpenAllTools = onOpenToolsTab
+                            onOpenAllTools = onOpenToolsTab,
+                            onChangeProfile = onChangeUsageProfile,
+                            onRunPreset = onRunWorkflowPreset,
+                            onAddPreset = { showCreateWorkflowDialog = true },
+                            onManagePresets = { showWorkflowManagerDialog = true }
+                        )
+                    }
+
+                    item {
+                        HomeCompactWorkspaceStrip(
+                            totalDocCount = sourceDocsForSummary.size,
+                            totalPageCount = totalPageCount,
+                            ocrIndexedCount = ocrIndexedCount,
+                            invoiceCount = invoiceCount,
+                            monthlySpendTotal = monthlySpendTotal,
+                            pendingTaskCount = pendingTaskPairs.size,
+                            pendingStatusCount = pendingStatusDocs.size,
+                            reminderDocs = upcomingReminders,
+                            meetingRecords = meetingRecords,
+                            usageProfile = usageProfile,
+                            expanded = showWorkspaceDetails,
+                            onToggleExpanded = { showWorkspaceDetails = !showWorkspaceDetails },
+                            onOpenArchiveAssistant = onOpenArchiveAssistant,
+                            onOpenControlCenter = onOpenDailyControlCenter,
+                            onOpenTasks = { showPendingTasksSheet = true },
+                            onOpenPendingDocs = { showPendingDocsSheet = true },
+                            onOpenReminders = onOpenReminders,
+                            onOpenReceiptReport = onOpenReceiptReport,
+                            onOpenSmartRedaction = onOpenSmartRedaction,
+                            onOpenDocument = onOpenDocument,
+                            onOpenMeetingRecord = onOpenMeetingRecord,
+                            onToggleMeetingTask = onToggleMeetingTask,
+                            onExportOpenTasksPdf = onExportOpenMeetingTasksPdf,
+                            onChangeProfile = onChangeUsageProfile,
+                            onOpenInventory = onOpenInventory,
+                            onOpenContactsDirectory = onOpenContactsDirectory,
+                            onOpenTemplateLibrary = onOpenTemplateLibrary,
+                            onOpenArchiveStats = onOpenArchiveStats,
+                            onOpenQuizStudio = onOpenQuizStudio,
+                            onOpenCatalogPdf = onOpenCatalogPdf
                         )
                     }
 
@@ -836,16 +780,6 @@ fun HomeScreen(
                                 onClearRecent = onClearRecentDocs
                             )
                         }
-                    }
-
-                    item {
-                        HomeWorkflowPresetsStrip(
-                            presets = workflowPresets,
-                            folderNamesById = folderNamesById,
-                            onRunPreset = onRunWorkflowPreset,
-                            onAddPreset = { showCreateWorkflowDialog = true },
-                            onManagePresets = { showWorkflowManagerDialog = true }
-                        )
                     }
 
                     item {
@@ -1277,128 +1211,479 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeWorkflowPresetsStrip(
+private fun HomeFastAccessDock(
+    usageProfile: String,
     presets: List<ScanWorkflowPreset>,
-    folderNamesById: Map<Long, String> = emptyMap(),
+    onScanSingle: () -> Unit,
+    onScanBatch: () -> Unit,
+    onImportGallery: () -> Unit,
+    onImportPdf: () -> Unit,
+    onScanId: () -> Unit,
+    onScanOcr: () -> Unit,
+    onOpenSignatures: () -> Unit,
+    onOpenAllTools: () -> Unit,
+    onChangeProfile: (String) -> Unit,
     onRunPreset: (ScanWorkflowPreset) -> Unit,
     onAddPreset: () -> Unit,
     onManagePresets: () -> Unit
 ) {
+    var profileMenuExpanded by remember { mutableStateOf(false) }
+    val profileLabel = when (usageProfile) {
+        "STUDENT" -> "Öğrenci"
+        "PERSONAL" -> "Kişisel"
+        else -> "İş"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 2.dp),
+            .padding(vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = Color(0xFFD97706),
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "Hızlı Tarama Profilleri",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            TextButton(
-                onClick = onManagePresets,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("home_manage_workflows_button")
-            ) {
-                Text("Yönet", style = MaterialTheme.typography.labelSmall)
-            }
+            QuickToolTile(
+                label = "Akıllı Tara",
+                icon = Icons.Rounded.DocumentScanner,
+                tint = MaterialTheme.colorScheme.primary,
+                isPrimary = true,
+                onClick = onScanSingle,
+                modifier = Modifier.weight(1f).testTag("quick_scan_button")
+            )
+            QuickToolTile(
+                label = "Çoklu Tara",
+                icon = Icons.Rounded.Collections,
+                tint = MaterialTheme.colorScheme.secondary,
+                isPrimary = false,
+                onClick = onScanBatch,
+                modifier = Modifier.weight(1f).testTag("quick_batch_button")
+            )
+            QuickToolTile(
+                label = "Görsel Aktar",
+                icon = Icons.Rounded.PhotoLibrary,
+                tint = MaterialTheme.colorScheme.tertiary,
+                isPrimary = false,
+                onClick = onImportGallery,
+                modifier = Modifier.weight(1f).testTag("quick_gallery_button")
+            )
+            QuickToolTile(
+                label = "PDF Aktar",
+                icon = Icons.Rounded.PictureAsPdf,
+                tint = MaterialTheme.colorScheme.error,
+                isPrimary = false,
+                onClick = onImportPdf,
+                modifier = Modifier.weight(1f).testTag("quick_pdf_import_button")
+            )
         }
 
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.testTag("home_workflow_presets_strip")
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.testTag("home_quick_chips_row")
         ) {
+            item {
+                AssistChip(
+                    onClick = onScanId,
+                    label = { Text("Kimlik", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Badge,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("quick_id_button")
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onScanOcr,
+                    label = { Text("OCR", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.TextFields,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("quick_ocr_button")
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onOpenSignatures,
+                    label = { Text("İmza", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Draw,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("quick_sign_button")
+                )
+            }
+            item {
+                Box {
+                    AssistChip(
+                        onClick = { profileMenuExpanded = true },
+                        label = { Text("Profil: $profileLabel", style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("home_profile_cycle_chip")
+                    )
+                    DropdownMenu(
+                        expanded = profileMenuExpanded,
+                        onDismissRequest = { profileMenuExpanded = false }
+                    ) {
+                        listOf("BUSINESS" to "İş", "STUDENT" to "Öğrenci", "PERSONAL" to "Kişisel").forEach { (key, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (usageProfile == key) "$label (Aktif)" else label,
+                                        fontWeight = if (usageProfile == key) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    profileMenuExpanded = false
+                                    onChangeProfile(key)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
             items(presets, key = { "wf_${it.id}" }) { preset ->
                 val tint = Color(preset.accentColorArgb)
-                val folderName = preset.targetFolderId?.let { folderNamesById[it] }
-                val metaParts = buildList {
-                    add(preset.captureMode.label)
-                    add(preset.defaultFilter.label)
-                    if (!folderName.isNullOrBlank()) add(folderName)
-                }
                 val modeIcon = when (preset.captureMode) {
                     CaptureMode.BATCH -> Icons.Rounded.Collections
                     CaptureMode.ID -> Icons.Rounded.Badge
                     CaptureMode.OCR -> Icons.Rounded.TextFields
                     else -> Icons.Rounded.Bolt
                 }
-                Surface(
+                AssistChip(
                     onClick = { onRunPreset(preset) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = tint.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, tint.copy(alpha = 0.30f)),
+                    label = {
+                        Text(
+                            text = preset.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = modeIcon,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = tint.copy(alpha = 0.08f)
+                    ),
+                    border = BorderStroke(1.dp, tint.copy(alpha = 0.32f)),
                     modifier = Modifier.testTag("home_workflow_chip_${preset.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onAddPreset,
+                    label = { Text("Akış Ekle", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("home_add_workflow_chip")
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onManagePresets,
+                    label = { Text("Akışlar", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("home_manage_workflows_button")
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = onOpenAllTools,
+                    label = { Text("Tümü", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Apps,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("quick_all_tools_button")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeCompactWorkspaceStrip(
+    totalDocCount: Int,
+    totalPageCount: Int,
+    ocrIndexedCount: Int,
+    invoiceCount: Int,
+    monthlySpendTotal: Double,
+    pendingTaskCount: Int,
+    pendingStatusCount: Int,
+    reminderDocs: List<DocumentWithPages>,
+    meetingRecords: List<SavedMeetingRecord>,
+    usageProfile: String,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onOpenArchiveAssistant: () -> Unit,
+    onOpenControlCenter: () -> Unit,
+    onOpenTasks: () -> Unit,
+    onOpenPendingDocs: () -> Unit,
+    onOpenReminders: () -> Unit,
+    onOpenReceiptReport: () -> Unit,
+    onOpenSmartRedaction: () -> Unit,
+    onOpenDocument: (Long) -> Unit,
+    onOpenMeetingRecord: (SavedMeetingRecord) -> Unit,
+    onToggleMeetingTask: (String, Int) -> Unit,
+    onExportOpenTasksPdf: () -> Unit,
+    onChangeProfile: (String) -> Unit,
+    onOpenInventory: () -> Unit,
+    onOpenContactsDirectory: () -> Unit,
+    onOpenTemplateLibrary: () -> Unit,
+    onOpenArchiveStats: () -> Unit,
+    onOpenQuizStudio: () -> Unit,
+    onOpenCatalogPdf: () -> Unit
+) {
+    val spendFmt = remember {
+        NumberFormat.getNumberInstance(Locale("tr", "TR")).apply {
+            minimumFractionDigits = 0
+            maximumFractionDigits = 0
+        }
+    }
+    val openMeetingTaskCount = remember(meetingRecords) {
+        meetingRecords.sumOf { rec ->
+            rec.result.actionItems.indices.count { it !in rec.completedActionIndices }
+        }
+    }
+    val totalOpenCount = pendingTaskCount + pendingStatusCount + openMeetingTaskCount + reminderDocs.size
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_workspace_strip")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (totalDocCount == 0) {
+                            "Çalışma Alanı • Başlamaya Hazır"
+                        } else {
+                            "$totalDocCount belge • $totalPageCount sayfa • $ocrIndexedCount OCR"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (totalOpenCount > 0) {
+                            "$totalOpenCount açık görev / vade • Günlük özet"
+                        } else {
+                            "Tüm görevler ve hatırlatıcılar güncel"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AssistChip(
+                        onClick = onOpenControlCenter,
+                        label = { Text("Kontrol", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) },
+                        modifier = Modifier.testTag("home_open_control_center_button")
+                    )
+                    IconButton(
+                        onClick = onToggleExpanded,
+                        modifier = Modifier.testTag("home_toggle_workspace_details")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(tint.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = modeIcon,
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = preset.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = preset.subtitle.ifBlank { metaParts.joinToString(" • ") },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (expanded) "Özeti daralt" else "Özeti genişlet"
+                        )
                     }
                 }
             }
-            item {
-                Surface(
-                    onClick = onAddPreset,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.testTag("home_add_workflow_chip")
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (totalDocCount > 0) {
+                    item {
+                        AssistChip(
+                            onClick = onOpenArchiveAssistant,
+                            label = { Text("Arşive YZ Sor", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.testTag("home_archive_assistant_card")
+                        )
+                    }
+                }
+                item {
+                    AssistChip(
+                        onClick = onOpenTasks,
+                        label = { Text("Görev ($pendingTaskCount)", style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Checklist,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("home_summary_tasks")
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = onOpenReminders,
+                        label = { Text("Vade (${reminderDocs.size})", style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("home_summary_reminders")
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = onOpenPendingDocs,
+                        label = { Text("Bekleyen ($pendingStatusCount)", style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.HourglassTop,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("home_summary_pending_status")
+                    )
+                }
+                item {
+                    AssistChip(
+                        onClick = onOpenSmartRedaction,
+                        label = { Text("Sansürle", style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.PrivacyTip,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("home_summary_redact_chip")
+                    )
+                }
+                if (invoiceCount > 0) {
+                    item {
+                        AssistChip(
+                            onClick = onOpenReceiptReport,
+                            label = {
+                                Text(
+                                    text = if (monthlySpendTotal > 0.0) {
+                                        "₺${spendFmt.format(monthlySpendTotal)}"
+                                    } else {
+                                        "Bütçe ($invoiceCount)"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.ReceiptLong,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("home_summary_budget_chip")
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                        Text("Profil Ekle", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HomeUsageProfileStrip(
+                        usageProfile = usageProfile,
+                        onChangeProfile = onChangeProfile,
+                        onOpenInventory = onOpenInventory,
+                        onOpenContactsDirectory = onOpenContactsDirectory,
+                        onOpenTemplateLibrary = onOpenTemplateLibrary,
+                        onOpenArchiveStats = onOpenArchiveStats,
+                        onOpenQuizStudio = onOpenQuizStudio,
+                        onOpenCatalogPdf = onOpenCatalogPdf,
+                        onOpenReceiptReport = onOpenReceiptReport,
+                        onOpenReminders = onOpenReminders
+                    )
+                    HomeDailyControlCard(
+                        reminderDocs = reminderDocs,
+                        meetingRecords = meetingRecords,
+                        pendingDocTaskCount = pendingTaskCount,
+                        onOpenControlCenter = onOpenControlCenter,
+                        onOpenDocument = onOpenDocument,
+                        onOpenMeetingRecord = onOpenMeetingRecord,
+                        onToggleMeetingTask = onToggleMeetingTask,
+                        onExportOpenTasksPdf = onExportOpenTasksPdf
+                    )
+                    if (reminderDocs.isNotEmpty()) {
+                        HomeUpcomingDeadlinesStrip(
+                            reminderDocs = reminderDocs,
+                            onOpenDocument = onOpenDocument,
+                            onSeeAll = onOpenReminders
+                        )
                     }
                 }
             }
@@ -1572,171 +1857,7 @@ private fun WorkflowPresetEditorDialog(
     )
 }
 
-@Composable
-private fun HomeSmartSummaryCard(
-    totalDocCount: Int,
-    totalPageCount: Int,
-    ocrIndexedCount: Int,
-    invoiceCount: Int,
-    monthlySpendTotal: Double,
-    pendingTaskCount: Int,
-    pendingStatusCount: Int,
-    upcomingReminderCount: Int,
-    onOpenTasks: () -> Unit,
-    onOpenPendingDocs: () -> Unit,
-    onOpenReminders: () -> Unit,
-    onOpenReceiptReport: () -> Unit,
-    onOpenSmartRedaction: () -> Unit
-) {
-    val spendFmt = remember {
-        NumberFormat.getNumberInstance(Locale("tr", "TR")).apply {
-            minimumFractionDigits = 0
-            maximumFractionDigits = 0
-        }
-    }
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_smart_summary_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Günlük Özet Panosu",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "$totalDocCount belge • $totalPageCount sayfa • $ocrIndexedCount OCR",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        onClick = onOpenSmartRedaction,
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                        modifier = Modifier.testTag("home_summary_redact_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PrivacyTip,
-                                contentDescription = "Gizli Veri Sansürle",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Sansürle",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
-                    if (invoiceCount > 0) {
-                        Surface(
-                            onClick = onOpenReceiptReport,
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                            modifier = Modifier.testTag("home_summary_budget_chip")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ReceiptLong,
-                                    contentDescription = "Harcama ve Bütçe",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = if (monthlySpendTotal > 0.0) {
-                                        "₺${spendFmt.format(monthlySpendTotal)}"
-                                    } else {
-                                        "Bütçe ($invoiceCount)"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SummaryStatPill(
-                    label = "Bekleyen Görev",
-                    count = pendingTaskCount,
-                    icon = Icons.Rounded.Checklist,
-                    tint = Color(0xFF0F766E),
-                    onClick = onOpenTasks,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_summary_tasks")
-                )
-                SummaryStatPill(
-                    label = "Bekliyor Durum",
-                    count = pendingStatusCount,
-                    icon = Icons.Rounded.HourglassTop,
-                    tint = Color(0xFFD97706),
-                    onClick = onOpenPendingDocs,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_summary_pending_status")
-                )
-                SummaryStatPill(
-                    label = "Yaklaşan Vade",
-                    count = upcomingReminderCount,
-                    icon = Icons.Rounded.NotificationsActive,
-                    tint = Color(0xFF2563EB),
-                    onClick = onOpenReminders,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_summary_reminders")
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun HomeUpcomingDeadlinesStrip(
@@ -1857,53 +1978,7 @@ private fun HomeUpcomingDeadlinesStrip(
     }
 }
 
-@Composable
-private fun SummaryStatPill(
-    label: String,
-    count: Int,
-    icon: ImageVector,
-    tint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = tint.copy(alpha = 0.09f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.22f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = tint,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "$count",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
+
 
 @Composable
 private fun HomeRecentDocsStrip(
@@ -2021,101 +2096,7 @@ private fun HomeRecentDocsStrip(
     }
 }
 
-@Composable
-private fun HomeQuickToolsGrid(
-    onScanSingle: () -> Unit,
-    onScanBatch: () -> Unit,
-    onImportGallery: () -> Unit,
-    onScanOcr: () -> Unit,
-    onScanId: () -> Unit,
-    onImportPdf: () -> Unit,
-    onOpenSignatures: () -> Unit,
-    onOpenAllTools: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickToolTile("Akıllı Tara", Icons.Rounded.DocumentScanner, Color(0xFF0F766E), true, onScanSingle, Modifier.weight(1f).testTag("quick_scan_button"))
-            QuickToolTile("Çoklu Tara", Icons.Rounded.Collections, Color(0xFF0D9488), false, onScanBatch, Modifier.weight(1f).testTag("quick_batch_button"))
-            QuickToolTile("Görsel Aktar", Icons.Rounded.PhotoLibrary, Color(0xFFD97706), false, onImportGallery, Modifier.weight(1f).testTag("quick_gallery_button"))
-            QuickToolTile("PDF İçe Aktar", Icons.Rounded.PictureAsPdf, Color(0xFFDC2626), false, onImportPdf, Modifier.weight(1f).testTag("quick_pdf_import_button"))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickToolTile("Kimlik Kartı", Icons.Rounded.Badge, Color(0xFF0284C7), false, onScanId, Modifier.weight(1f).testTag("quick_id_button"))
-            QuickToolTile("OCR Metin", Icons.Rounded.TextFields, Color(0xFF2563EB), false, onScanOcr, Modifier.weight(1f).testTag("quick_ocr_button"))
-            QuickToolTile("İmza Ekle", Icons.Rounded.Draw, Color(0xFF0F766E), false, onOpenSignatures, Modifier.weight(1f).testTag("quick_sign_button"))
-            QuickToolTile("Tümü", Icons.Rounded.Apps, Color(0xFF475569), false, onOpenAllTools, Modifier.weight(1f).testTag("quick_all_tools_button"))
-        }
-    }
-}
 
-@Composable
-private fun HomeArchiveAssistantCard(
-    docCount: Int,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_archive_assistant_card")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "Tüm Arşive YZ ile Sor",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Tüm Arşive YZ ile Sor",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Text(
-                    text = "$docCount belgede arama yap, özet ve kaynaklı yanıt al",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
 
 @Composable
 private fun QuickToolTile(

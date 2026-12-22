@@ -14,10 +14,13 @@ import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object DocumentImageProcessor {
 
@@ -233,6 +236,160 @@ object DocumentImageProcessor {
         val adjusted = applyBrightnessContrast(base, brightness, contrast)
         if (adjusted !== base) base.recycle()
         return adjusted
+    }
+
+    /**
+     * Estimates text-line skew angle (-5.5°..+5.5°) via horizontal projection variance
+     * and rotates the document smoothly against white paper background if skew >= 0.4°.
+     */
+    fun autoDeskewBitmap(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 64 || h < 64) return copyBitmap(source)
+
+        val scale = min(1f, 260f / max(w, h).toFloat())
+        val dw = (w * scale).roundToInt().coerceIn(48, w)
+        val dh = (h * scale).roundToInt().coerceIn(48, h)
+        val small = if (dw == w && dh == h) source else Bitmap.createScaledBitmap(source, dw, dh, true)
+        val smallPixels = IntArray(dw * dh)
+        small.getPixels(smallPixels, 0, dw, 0, 0, dw, dh)
+        if (small !== source) small.recycle()
+
+        var lumaSum = 0L
+        val luma = IntArray(dw * dh) { i ->
+            val p = smallPixels[i]
+            val g = (Color.red(p) * 77 + Color.green(p) * 150 + Color.blue(p) * 29) shr 8
+            lumaSum += g
+            g
+        }
+        val meanLuma = (lumaSum / luma.size.coerceAtLeast(1)).toInt()
+        val inkThresh = (meanLuma - 26).coerceIn(45, 190)
+        // Collect downsampled dark ink coordinates inside central 82% to ignore border artifacts
+        val xMargin = dw / 11
+        val yMargin = dh / 11
+        val xs = FloatArray(dw * dh)
+        val ys = FloatArray(dw * dh)
+        var ptCount = 0
+        val cx = dw / 2f
+        val cy = dh / 2f
+        for (y in yMargin until (dh - yMargin) step 2) {
+            val rowOff = y * dw
+            for (x in xMargin until (dw - xMargin) step 2) {
+                if (luma[rowOff + x] < inkThresh) {
+                    xs[ptCount] = x - cx
+                    ys[ptCount] = y - cy
+                    ptCount++
+                }
+            }
+        }
+        if (ptCount < 35) return copyBitmap(source)
+
+        fun scoreAngle(deg: Float): Double {
+            val rad = Math.toRadians(deg.toDouble())
+            val s = sin(rad).toFloat()
+            val c = cos(rad).toFloat()
+            val bins = IntArray(dh)
+            for (i in 0 until ptCount) {
+                val ry = (xs[i] * s + ys[i] * c + cy).roundToInt()
+                if (ry in 0 until dh) bins[ry]++
+            }
+            var sqSum = 0.0
+            for (b in bins) {
+                sqSum += b.toDouble() * b.toDouble()
+            }
+            return sqSum
+        }
+
+        var bestAngle = 0f
+        var bestScore = scoreAngle(0f)
+        var angle = -5.5f
+        while (angle <= 5.51f) {
+            val s = scoreAngle(angle)
+            if (s > bestScore) {
+                bestScore = s
+                bestAngle = angle
+            }
+            angle += 0.5f
+        }
+        val fineStart = (bestAngle - 0.6f).coerceAtLeast(-6f)
+        val fineEnd = (bestAngle + 0.6f).coerceAtMost(6f)
+        var fine = fineStart
+        while (fine <= fineEnd + 0.01f) {
+            val s = scoreAngle(fine)
+            if (s > bestScore) {
+                bestScore = s
+                bestAngle = fine
+            }
+            fine += 0.2f
+        }
+
+        if (abs(bestAngle) < 0.4f) {
+            return copyBitmap(source)
+        }
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val matrix = Matrix().apply {
+            postRotate(bestAngle, w / 2f, h / 2f)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, matrix, paint)
+        return out
+    }
+
+    /**
+     * Subtle high-pass unsharp filter so small scanned letters stay crisp after warping.
+     */
+    fun applyGentleTextSharpening(source: Bitmap, amount: Float = 0.28f): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 12 || h < 12 || amount <= 0.01f) return copyBitmap(source)
+
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val outPixels = pixels.copyOf()
+
+        for (y in 1 until h - 1) {
+            val row = y * w
+            val prev = row - w
+            val next = row + w
+            for (x in 1 until w - 1) {
+                val c = pixels[row + x]
+                val u = pixels[prev + x]
+                val d = pixels[next + x]
+                val l = pixels[row + x - 1]
+                val r = pixels[row + x + 1]
+
+                val cr = Color.red(c); val cg = Color.green(c); val cb = Color.blue(c)
+                val avgR = (Color.red(u) + Color.red(d) + Color.red(l) + Color.red(r)) * 0.25f
+                val avgG = (Color.green(u) + Color.green(d) + Color.green(l) + Color.green(r)) * 0.25f
+                val avgB = (Color.blue(u) + Color.blue(d) + Color.blue(l) + Color.blue(r)) * 0.25f
+
+                val nr = (cr + (cr - avgR) * amount).roundToInt().coerceIn(0, 255)
+                val ng = (cg + (cg - avgG) * amount).roundToInt().coerceIn(0, 255)
+                val nb = (cb + (cb - avgB) * amount).roundToInt().coerceIn(0, 255)
+                outPixels[row + x] = Color.rgb(nr, ng, nb)
+            }
+        }
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * One-tap on-device scan cleanup: straightens skew and gently sharpens ink edges
+     * so shadow normalization + Auto Magic Color deliver crisp, flat pages.
+     */
+    fun oneTapFixPerspectiveAndShadows(source: Bitmap): Bitmap {
+        val deskewed = autoDeskewBitmap(source)
+        val sharpened = try {
+            applyGentleTextSharpening(deskewed, amount = 0.26f)
+        } finally {
+            if (deskewed !== source) deskewed.recycle()
+        }
+        return sharpened
     }
 
     /**

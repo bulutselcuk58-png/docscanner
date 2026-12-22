@@ -91,6 +91,7 @@ import com.example.ui.screens.BatchQrSheetScreen
 import com.example.ui.screens.BilingualTranslateScreen
 import com.example.ui.screens.BusinessCardScreen
 import com.example.ui.screens.CameraScannerScreen
+import com.example.ui.screens.CloudArchiveScreen
 import com.example.ui.screens.ContactsDirectoryScreen
 import com.example.ui.screens.ContractAnalysisScreen
 import com.example.ui.screens.CropScreen
@@ -178,6 +179,7 @@ private object Routes {
     const val PIN_SETUP = "pin_setup"
     const val PIN_VAULT = "pin_vault"
     const val BACKUP = "backup"
+    const val CLOUD_ARCHIVE = "cloud_archive"
     const val ID_A4 = "id_a4"
     const val SPLIT_PAGES = "split_pages/{docId}"
     const val RECEIPT_REPORT = "receipt_report"
@@ -733,7 +735,8 @@ class MainActivity : FragmentActivity() {
                                         onSmartAutoTag = viewModel::smartAutoTagDocuments,
                                         onBatchToggleFavorite = viewModel::batchToggleFavorite,
                                         onBatchTogglePin = viewModel::batchTogglePin,
-                                        onBatchCatalogPdf = viewModel::shareDocumentCatalogPdfForDocs
+                                        onBatchCatalogPdf = viewModel::shareDocumentCatalogPdfForDocs,
+                                        onOpenCloudArchive = { navController.navigate(Routes.CLOUD_ARCHIVE) }
                                     )
 
                                     MainTab.MEETINGS -> MeetingsHubScreen(
@@ -1153,6 +1156,7 @@ class MainActivity : FragmentActivity() {
                                             viewModel.openTargetSizePackagerForDocument(doc)
                                             navController.navigate(Routes.PDF_COMPRESSOR)
                                         },
+                                        onOpenCloudArchive = { navController.navigate(Routes.CLOUD_ARCHIVE) },
                                         pinnedToolIds = pinnedToolIds,
                                         recentToolIds = recentToolIds,
                                         onTogglePinTool = viewModel::togglePinnedTool,
@@ -1220,13 +1224,19 @@ class MainActivity : FragmentActivity() {
                             onChangeMode = viewModel::setCaptureMode,
                             onToggleAutoCapture = viewModel::setAutoCapture,
                             onToggleAutoAi = viewModel::setAutoAiRefine,
-                            onCapturedFile = { file, liveQuad, previewFilter ->
+                            onCapturedFile = { file, liveQuad, previewFilter, autoFixPerspShadow, instantEnhance ->
                                 viewModel.handleCapturedFile(
                                     file = file,
                                     liveQuad = liveQuad,
                                     initialFilter = previewFilter,
+                                    autoPerspectiveShadowFix = autoFixPerspShadow,
+                                    instantOneTapEnhance = instantEnhance,
                                     onNavigateToCrop = { navController.navigate(Routes.CROP) },
-                                    onNavigateToOcr = { navController.navigate(Routes.OCR) }
+                                    onNavigateToOcr = { navController.navigate(Routes.OCR) },
+                                    onNavigateToEnhance = {
+                                        navController.navigate(Routes.CROP)
+                                        navController.navigate(Routes.ENHANCE)
+                                    }
                                 )
                             },
                             onImportGallery = { uris ->
@@ -1255,6 +1265,11 @@ class MainActivity : FragmentActivity() {
                             onFullFrame = viewModel::selectFullFrameQuad,
                             onRotate90 = viewModel::rotateCropImage90,
                             onSplitBookSpread = viewModel::splitActiveCropAsBookSpread,
+                            onOneTapFixAndProceed = {
+                                viewModel.oneTapCropFixAndEnhance {
+                                    navController.navigate(Routes.ENHANCE)
+                                }
+                            },
                             onConfirmCrop = {
                                 viewModel.confirmCropAndEnhance {
                                     navController.navigate(Routes.ENHANCE)
@@ -1281,6 +1296,7 @@ class MainActivity : FragmentActivity() {
                             onTagsChange = viewModel::updateEnhanceTags,
                             onSuggestMetadata = { viewModel.suggestMetadataForEnhance(silent = false) },
                             onToggleShadowClean = viewModel::toggleEnhanceShadowClean,
+                            onOneTapLocalFix = viewModel::applyOneTapLocalDeskewAndShadowClean,
                             onCleanWithAi = viewModel::cleanEnhanceWithAi,
                             onRestorePerspectiveSkewGlare = viewModel::restoreEnhancePerspectiveSkewAndGlareWithAi,
                             onUndoAiClean = viewModel::undoEnhanceAiCleanup,
@@ -1931,6 +1947,25 @@ class MainActivity : FragmentActivity() {
                             onRestoreFromFirestore = viewModel::restoreDocumentsFromFirestore,
                             onDeleteCloudDocument = viewModel::deleteCloudFirestoreDocument,
                             onToggleAutoFirestoreSync = viewModel::setAutoFirestoreSyncOnSave,
+                            onOpenCloudArchive = { navController.navigate(Routes.CLOUD_ARCHIVE) },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(Routes.CLOUD_ARCHIVE) {
+                        CloudArchiveScreen(
+                            firestoreSyncState = firestoreSyncState,
+                            onAttemptSilentFirestoreSignIn = { viewModel.attemptSilentFirestoreSignIn(context) },
+                            onSignInFirestore = { viewModel.signInWithGoogleForFirestore(context) },
+                            onSignOutFirestore = { viewModel.signOutFirestore(context) },
+                            onSyncToFirestore = { viewModel.syncDocumentsToFirestore(silent = false) },
+                            onRestoreAllFromFirestore = viewModel::restoreDocumentsFromFirestore,
+                            onRestoreSingleDocument = viewModel::restoreSingleCloudDocument,
+                            onDeleteCloudDocument = viewModel::deleteCloudFirestoreDocument,
+                            onUpdateCloudDocumentTags = viewModel::updateCloudDocumentTags,
+                            onBatchUpdateCloudTags = viewModel::batchUpdateCloudDocumentTags,
+                            onBatchRestoreCloudDocuments = viewModel::batchRestoreCloudDocuments,
+                            onBatchDeleteCloudDocuments = viewModel::batchDeleteCloudDocuments,
                             onBack = { navController.popBackStack() }
                         )
                     }

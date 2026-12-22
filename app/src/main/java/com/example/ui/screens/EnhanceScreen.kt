@@ -111,6 +111,7 @@ fun EnhanceScreen(
     onTagsChange: (List<String>) -> Unit = {},
     onSuggestMetadata: () -> Unit = {},
     onToggleShadowClean: () -> Unit = {},
+    onOneTapLocalFix: () -> Unit = {},
     onCleanWithAi: () -> Unit = {},
     onRestorePerspectiveSkewGlare: () -> Unit = {},
     onUndoAiClean: () -> Unit = {},
@@ -524,6 +525,36 @@ fun EnhanceScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                item {
+                    Surface(
+                        onClick = onOneTapLocalFix,
+                        enabled = !state.isProcessing && !state.isCleaningWithAi && !state.isSaving && state.rawCroppedBitmap != null,
+                        color = ScannerLaserCyan,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("enhance_instant_fix_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = "Tek dokunuşla eğik yazı ve gölge düzelt",
+                                tint = Color(0xFF042F2E),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Tek Dokunuş Düzelt",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF042F2E),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
                 item {
                     Surface(
                         onClick = onRestorePerspectiveSkewGlare,

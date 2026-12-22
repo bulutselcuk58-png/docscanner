@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -303,6 +304,7 @@ fun FilesScreen(
     onBatchToggleFavorite: (List<DocumentWithPages>) -> Unit = {},
     onBatchTogglePin: (List<DocumentWithPages>) -> Unit = {},
     onBatchCatalogPdf: (List<DocumentWithPages>) -> Unit = {},
+    onOpenCloudArchive: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showSearch by remember { mutableStateOf(false) }
@@ -821,9 +823,29 @@ fun FilesScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    TextButton(
+                        onClick = onOpenCloudArchive,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.testTag("files_open_cloud_archive_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Bulut",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                     TextButton(
                         onClick = onOpenVault,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.testTag("files_vault_button")
                     ) {
                         Icon(
@@ -839,6 +861,7 @@ fun FilesScreen(
                     }
                     TextButton(
                         onClick = onOpenTrash,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.testTag("files_trash_button")
                     ) {
                         Icon(
@@ -853,7 +876,10 @@ fun FilesScreen(
                         )
                     }
                     if (documents.isNotEmpty()) {
-                        TextButton(onClick = { isSelectionMode = true }) {
+                        TextButton(
+                            onClick = { isSelectionMode = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
                             Text("Toplu Seç", style = MaterialTheme.typography.labelMedium)
                         }
                     }

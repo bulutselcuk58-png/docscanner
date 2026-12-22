@@ -527,6 +527,163 @@ class FirestoreSyncRepository(
         }
     }
 
+    suspend fun restoreSingleDocument(
+        userId: String,
+        docSyncId: String,
+        repository: DocumentRepository
+    ): Result<CloudSyncRestoreReport> {
+        var currentPath = "users/$userId/cloud_documents/$docSyncId"
+        var currentOp = OperationType.GET
+        return try {
+            val uid = requireAuthenticatedUid(userId)
+            require(docSyncId.isNotBlank()) { "Geçersiz bulut belge kimliği" }
+            val userDoc = db.collection("users").document(uid)
+
+            val docSnap = userDoc.collection("cloud_documents").document(docSyncId).get().await()
+            val cd = docSnap.toObject(CloudDocument::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: throw IllegalStateException("Bulut belgesi bulunamadı.")
+            if (cd.deletedAt != null) {
+                throw IllegalStateException("Bu belge bulutta silinmiş olarak işaretli.")
+            }
+
+            var targetFolderId: Long? = null
+            var restoredFolders = 0
+            val folderSyncId = cd.folderSyncId
+            if (!folderSyncId.isNullOrBlank()) {
+                val folderRef = userDoc.collection("cloud_folders").document(folderSyncId)
+                currentPath = folderRef.path
+                currentOp = OperationType.GET
+                val cf = folderRef.get().await()
+                    .toObject(CloudFolder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                if (cf != null) {
+                    val localFolders = repository.getAllFoldersOnce()
+                    val existingFolderId = findLocalFolderId(uid, cf, localFolders)
+                    targetFolderId = if (existingFolderId != null) {
+                        saveFolderMapping(uid, existingFolderId, cf.id)
+                        existingFolderId
+                    } else {
+                        val createdId = repository.createFolder(cf.name, cf.colorHex)
+                        saveFolderMapping(uid, createdId, cf.id)
+                        restoredFolders = 1
+                        createdId
+                    }
+                }
+            }
+
+            val localDocs = repository.getAllActiveDocumentsOnce()
+            val existingLocal = findLocalDocument(uid, cd, localDocs)
+            if (existingLocal != null) {
+                val localId = existingLocal.document.id
+                saveDocumentMapping(uid, localId, cd.id)
+                repository.renameDocument(localId, cd.title)
+                val category = DocumentCategory.entries.firstOrNull {
+                    it.key.equals(cd.categoryKey, ignoreCase = true)
+                } ?: DocumentCategory.OTHER
+                repository.updateCategory(localId, category)
+                repository.moveDocumentToFolder(localId, targetFolderId)
+                repository.updateWatermark(localId, cd.watermarkText)
+                repository.updateExtractedText(localId, cd.extractedText)
+                repository.updateTags(localId, cd.tags)
+                repository.updateReceiptData(
+                    documentId = localId,
+                    merchant = cd.receiptMerchant,
+                    dateText = cd.receiptDate,
+                    vat = cd.receiptVat,
+                    total = cd.receiptTotal,
+                    currency = cd.receiptCurrency
+                )
+                repository.updateReminder(localId, cd.reminderAt, cd.reminderNote)
+                repository.toggleFavorite(localId, cd.favorite)
+                repository.togglePin(localId, cd.pinned)
+                return Result.success(
+                    CloudSyncRestoreReport(
+                        restoredFolders = restoredFolders,
+                        restoredDocuments = 0,
+                        updatedDocuments = 1,
+                        restoredPages = 0
+                    )
+                )
+            }
+
+            val pagesCol = userDoc.collection("cloud_pages")
+            currentPath = pagesCol.path
+            currentOp = OperationType.LIST
+            val docPages = pagesCol.whereEqualTo("docSyncId", cd.id).get().await()
+                .toObjects(CloudPage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { it.pageIndex }
+
+            val restoredPageEntities = withContext(Dispatchers.IO) {
+                val scansDir = DocumentImageProcessor.getScansDir(appContext)
+                docPages.mapIndexedNotNull { idx, cp ->
+                    val b64 = cp.imageBase64 ?: return@mapIndexedNotNull null
+                    val savedFile = decodeImageFromFirestore(scansDir, b64) ?: return@mapIndexedNotNull null
+                    PageEntity(
+                        documentId = 0L,
+                        pageIndex = idx,
+                        originalPath = savedFile.absolutePath,
+                        processedPath = savedFile.absolutePath,
+                        filterName = cp.filterName,
+                        brightness = cp.brightness.toFloat(),
+                        contrast = cp.contrast.toFloat(),
+                        rotationDegrees = cp.rotationDegrees.toInt(),
+                        quadTopLeftX = cp.quadTopLeftX.toFloat(),
+                        quadTopLeftY = cp.quadTopLeftY.toFloat(),
+                        quadTopRightX = cp.quadTopRightX.toFloat(),
+                        quadTopRightY = cp.quadTopRightY.toFloat(),
+                        quadBottomRightX = cp.quadBottomRightX.toFloat(),
+                        quadBottomRightY = cp.quadBottomRightY.toFloat(),
+                        quadBottomLeftX = cp.quadBottomLeftX.toFloat(),
+                        quadBottomLeftY = cp.quadBottomLeftY.toFloat(),
+                        aiDetected = cp.aiDetected,
+                        createdAt = cd.clientCreatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                }
+            }
+
+            if (restoredPageEntities.isEmpty() && cd.locked) {
+                throw IllegalStateException("Bu kilitli kasa belgesinin görselleri gizlilik için yalnızca orijinal cihazda saklanır.")
+            }
+
+            val docEntity = DocumentEntity(
+                title = cd.title.ifBlank { "Belge" },
+                categoryKey = cd.categoryKey.ifBlank { "OTHER" },
+                folderId = targetFolderId,
+                watermarkText = cd.watermarkText,
+                extractedText = cd.extractedText,
+                tags = cd.tags.joinToString(","),
+                receiptMerchant = cd.receiptMerchant,
+                receiptDate = cd.receiptDate,
+                receiptVat = cd.receiptVat,
+                receiptTotal = cd.receiptTotal,
+                receiptCurrency = cd.receiptCurrency.ifBlank { "TL" },
+                reminderAt = cd.reminderAt,
+                reminderNote = cd.reminderNote,
+                isFavorite = cd.favorite,
+                isPinned = cd.pinned,
+                isLocked = false,
+                deletedAt = null,
+                createdAt = cd.clientCreatedAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                updatedAt = cd.clientUpdatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+            val newLocalId = repository.insertRestoredDocument(docEntity, restoredPageEntities)
+            saveDocumentMapping(uid, newLocalId, cd.id)
+
+            Result.success(
+                CloudSyncRestoreReport(
+                    restoredFolders = restoredFolders,
+                    restoredDocuments = 1,
+                    updatedDocuments = 0,
+                    restoredPages = restoredPageEntities.size
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, currentOp, currentPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteCloudDocument(userId: String, docSyncId: String): Result<Unit> {
         var currentPath = "users/$userId/cloud_documents/$docSyncId"
         var currentOp = OperationType.DELETE
@@ -556,6 +713,203 @@ class FirestoreSyncRepository(
             handleFirestoreError(e, currentOp, currentPath)
             Result.failure(e)
         }
+    }
+
+    suspend fun updateCloudDocumentTags(
+        userId: String,
+        docSyncId: String,
+        tags: List<String>,
+        repository: DocumentRepository
+    ): Result<List<String>> {
+        var currentPath = "users/$userId/cloud_documents/$docSyncId"
+        var currentOp = OperationType.UPDATE
+        return try {
+            val uid = requireAuthenticatedUid(userId)
+            require(docSyncId.isNotBlank()) { "Geçersiz bulut belge kimliği" }
+            val safeTags = sanitizeTags(tags)
+            val docRef = db.collection("users").document(uid)
+                .collection("cloud_documents").document(docSyncId)
+            currentPath = docRef.path
+
+            currentOp = OperationType.GET
+            val snap = docRef.get().await()
+            val cloudDoc = snap.toObject(
+                CloudDocument::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: throw IllegalStateException("Bulut belgesi bulunamadı.")
+
+            val nowMs = System.currentTimeMillis().coerceAtLeast(0L)
+            currentOp = OperationType.UPDATE
+            docRef.update(
+                mapOf(
+                    "tags" to safeTags,
+                    "clientUpdatedAt" to nowMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val localDocs = repository.getAllActiveDocumentsOnce()
+            findLocalDocument(uid, cloudDoc, localDocs)?.let { local ->
+                saveDocumentMapping(uid, local.document.id, cloudDoc.id)
+                repository.updateTags(local.document.id, safeTags)
+            }
+
+            Result.success(safeTags)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, currentOp, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun batchUpdateCloudDocumentTags(
+        userId: String,
+        docSyncIds: List<String>,
+        tags: List<String>,
+        replaceExisting: Boolean,
+        repository: DocumentRepository
+    ): Result<Int> {
+        var currentPath = "users/$userId/cloud_documents"
+        var currentOp = OperationType.UPDATE
+        return try {
+            val uid = requireAuthenticatedUid(userId)
+            val uniqueIds = docSyncIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            require(uniqueIds.isNotEmpty()) { "En az bir bulut belgesi seçilmelidir." }
+            val inputTags = sanitizeTags(tags)
+            if (!replaceExisting && inputTags.isEmpty()) {
+                throw IllegalArgumentException("Eklenecek en az bir etiket girin.")
+            }
+
+            val docsCol = db.collection("users").document(uid).collection("cloud_documents")
+            val localDocs = repository.getAllActiveDocumentsOnce()
+            var updatedCount = 0
+
+            for (docId in uniqueIds) {
+                val docRef = docsCol.document(docId)
+                currentPath = docRef.path
+                currentOp = OperationType.GET
+                val cloudDoc = docRef.get().await().toObject(
+                    CloudDocument::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: continue
+
+                val nextTags = if (replaceExisting) {
+                    inputTags
+                } else {
+                    mergeTagsCaseInsensitive(cloudDoc.tags, inputTags)
+                }
+                val nowMs = System.currentTimeMillis().coerceAtLeast(0L)
+                currentOp = OperationType.UPDATE
+                docRef.update(
+                    mapOf(
+                        "tags" to nextTags,
+                        "clientUpdatedAt" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+
+                findLocalDocument(uid, cloudDoc, localDocs)?.let { local ->
+                    saveDocumentMapping(uid, local.document.id, cloudDoc.id)
+                    repository.updateTags(local.document.id, nextTags)
+                }
+                updatedCount++
+            }
+            Result.success(updatedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, currentOp, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun batchRestoreCloudDocuments(
+        userId: String,
+        docSyncIds: List<String>,
+        repository: DocumentRepository
+    ): Result<CloudSyncRestoreReport> {
+        return try {
+            val uid = requireAuthenticatedUid(userId)
+            val uniqueIds = docSyncIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            require(uniqueIds.isNotEmpty()) { "İndirilecek en az bir belge seçin." }
+
+            var totalFolders = 0
+            var totalRestored = 0
+            var totalUpdated = 0
+            var totalPages = 0
+
+            for (docId in uniqueIds) {
+                val single = restoreSingleDocument(uid, docId, repository)
+                single.onSuccess { rep ->
+                    totalFolders += rep.restoredFolders
+                    totalRestored += rep.restoredDocuments
+                    totalUpdated += rep.updatedDocuments
+                    totalPages += rep.restoredPages
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    return Result.failure(err)
+                }
+            }
+
+            Result.success(
+                CloudSyncRestoreReport(
+                    restoredFolders = totalFolders,
+                    restoredDocuments = totalRestored,
+                    updatedDocuments = totalUpdated,
+                    restoredPages = totalPages
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun batchDeleteCloudDocuments(
+        userId: String,
+        docSyncIds: List<String>
+    ): Result<Int> {
+        return try {
+            val uid = requireAuthenticatedUid(userId)
+            val uniqueIds = docSyncIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            require(uniqueIds.isNotEmpty()) { "Silinecek en az bir belge seçin." }
+
+            var deleted = 0
+            for (docId in uniqueIds) {
+                val res = deleteCloudDocument(uid, docId)
+                res.onSuccess { deleted++ }
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        return Result.failure(err)
+                    }
+            }
+            Result.success(deleted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun sanitizeTags(rawTags: List<String>): List<String> {
+        val seenLower = hashSetOf<String>()
+        val result = ArrayList<String>(rawTags.size)
+        for (raw in rawTags) {
+            val clean = raw.trim().replace(",", "").take(40)
+            if (clean.isEmpty()) continue
+            val key = clean.lowercase()
+            if (seenLower.add(key)) {
+                result.add(clean)
+                if (result.size >= 20) break
+            }
+        }
+        return result
+    }
+
+    private fun mergeTagsCaseInsensitive(existing: List<String>, additions: List<String>): List<String> {
+        return sanitizeTags(existing + additions)
     }
 
     private fun resolveFolderSyncId(

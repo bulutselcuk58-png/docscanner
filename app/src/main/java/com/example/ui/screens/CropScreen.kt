@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -48,6 +49,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -104,6 +106,7 @@ fun CropScreen(
     onFullFrame: () -> Unit,
     onRotate90: () -> Unit,
     onSplitBookSpread: () -> Unit = {},
+    onOneTapFixAndProceed: () -> Unit = {},
     onConfirmCrop: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -292,41 +295,75 @@ fun CropScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Button(
-                onClick = onConfirmCrop,
-                enabled = state.bitmap != null && !state.isWarping,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ScannerLaserCyan,
-                    contentColor = Color(0xFF042F2E)
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("crop_confirm_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (state.isWarping) {
-                    CircularProgressIndicator(
-                        color = Color(0xFF042F2E),
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Perspektif düzeltiliyor…", style = MaterialTheme.typography.labelLarge)
-                } else {
-                    Text(
-                        text = stringResource(R.string.crop_confirm_btn),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onOneTapFixAndProceed,
+                    enabled = state.bitmap != null && !state.isWarping,
+                    border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.72f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .testTag("crop_one_tap_fix_button")
+                ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        imageVector = Icons.Rounded.AutoFixHigh,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        tint = ScannerLaserCyan,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Oto Düzelt & Gölge",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ScannerLaserCyan,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Button(
+                    onClick = onConfirmCrop,
+                    enabled = state.bitmap != null && !state.isWarping,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ScannerLaserCyan,
+                        contentColor = Color(0xFF042F2E)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .testTag("crop_confirm_button")
+                ) {
+                    if (state.isWarping) {
+                        CircularProgressIndicator(
+                            color = Color(0xFF042F2E),
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Düzeltiliyor…", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    } else {
+                        Text(
+                            text = stringResource(R.string.crop_confirm_btn),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

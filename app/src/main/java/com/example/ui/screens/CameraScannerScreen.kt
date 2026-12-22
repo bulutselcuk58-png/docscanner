@@ -24,6 +24,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -41,6 +42,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -61,11 +63,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -104,6 +108,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -131,6 +136,7 @@ import com.example.ui.theme.ScannerMaskScrim
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.roundToInt
@@ -239,7 +245,7 @@ fun CameraScannerScreen(
     onChangeMode: (CaptureMode) -> Unit,
     onToggleAutoCapture: (Boolean) -> Unit,
     onToggleAutoAi: (Boolean) -> Unit,
-    onCapturedFile: (File, DocumentQuad?, ScanFilter?) -> Unit,
+    onCapturedFile: (File, DocumentQuad?, ScanFilter?, Boolean, Boolean) -> Unit,
     onImportGallery: (List<Uri>) -> Unit,
     onOpenBatchReview: () -> Unit,
     onClose: () -> Unit
@@ -291,9 +297,12 @@ fun CameraScannerScreen(
     var gridGuide by remember { mutableStateOf(CameraGridGuide.THIRDS) }
     var showSpiritLevel by remember { mutableStateOf(true) }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var exposureStep by remember { mutableIntStateOf(0) }
+    var autoPerspectiveShadowFix by remember { mutableStateOf(true) }
     var previewFilter by remember { mutableStateOf(CameraPreviewFilter.NORMAL) }
     var isCapturing by remember { mutableStateOf(false) }
     var flashFeedback by remember { mutableStateOf(false) }
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
     // Live accelerometer spirit-level state (degrees)
     var rollDegrees by remember { mutableFloatStateOf(0f) }
@@ -313,6 +322,7 @@ fun CameraScannerScreen(
             .build()
     }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
     DisposableEffect(Unit) {
@@ -348,7 +358,7 @@ fun CameraScannerScreen(
         }
     }
 
-    fun triggerCapture() {
+    fun triggerCapture(instantOneTapEnhance: Boolean = false) {
         if (isCapturing) return
         isCapturing = true
         flashFeedback = true
@@ -358,6 +368,7 @@ fun CameraScannerScreen(
         )
         val outputOpts = ImageCapture.OutputFileOptions.Builder(outputFile).build()
         val capturedQuad = if (isDocDetected) detectedQuad else null
+        val applyPerspShadow = autoPerspectiveShadowFix || instantOneTapEnhance
 
         imageCapture.takePicture(
             outputOpts,
@@ -367,7 +378,13 @@ fun CameraScannerScreen(
                     isCapturing = false
                     stableFrames = 0
                     autoCaptureProgress = 0f
-                    onCapturedFile(outputFile, capturedQuad, previewFilter.mappedScanFilter)
+                    onCapturedFile(
+                        outputFile,
+                        capturedQuad,
+                        previewFilter.mappedScanFilter,
+                        applyPerspShadow,
+                        instantOneTapEnhance
+                    )
                 }
 
                 override fun onError(exception: ImageCaptureException) {
@@ -397,6 +414,23 @@ fun CameraScannerScreen(
         runCatching { cam.cameraControl.setZoomRatio(zoomRatio.coerceIn(1f, maxZoom)) }
     }
 
+    LaunchedEffect(exposureStep, cameraRef) {
+        val cam = cameraRef ?: return@LaunchedEffect
+        val state = cam.cameraInfo.exposureState
+        if (state.isExposureCompensationSupported) {
+            val range = state.exposureCompensationRange
+            val targetIdx = (exposureStep * 2).coerceIn(range.lower, range.upper)
+            runCatching { cam.cameraControl.setExposureCompensationIndex(targetIdx) }
+        }
+    }
+
+    LaunchedEffect(focusTapOffset) {
+        if (focusTapOffset != null) {
+            delay(1350L)
+            focusTapOffset = null
+        }
+    }
+
     val isCameraLevel = abs(rollDegrees) <= 2.5f && abs(pitchDegrees) <= 2.5f
     val baseStatusText = when {
         cameraError != null -> cameraError!!
@@ -409,10 +443,12 @@ fun CameraScannerScreen(
         isDocDetected -> stringResource(R.string.camera_detected_hold)
         else -> stringResource(R.string.camera_searching)
     }
-    val statusText = if (previewFilter != CameraPreviewFilter.NORMAL && cameraError == null && !isCapturing) {
-        "$baseStatusText • ${previewFilter.label}"
-    } else {
-        baseStatusText
+    val statusText = buildString {
+        append(baseStatusText)
+        if (cameraError == null && !isCapturing) {
+            if (autoPerspectiveShadowFix) append(" • Oto Düzelt")
+            if (previewFilter != CameraPreviewFilter.NORMAL) append(" • ${previewFilter.label}")
+        }
     }
 
     Box(
@@ -515,13 +551,49 @@ fun CameraScannerScreen(
                     }
                 }, ContextCompat.getMainExecutor(ctx))
 
+                previewViewRef = previewView
                 previewView
             },
             update = { previewView ->
+                previewViewRef = previewView
                 applyLivePreviewFilter(previewView, previewFilter)
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(cameraRef, previewViewRef) {
+                    detectTapGestures { tapOffset ->
+                        val cam = cameraRef ?: return@detectTapGestures
+                        val pv = previewViewRef ?: return@detectTapGestures
+                        focusTapOffset = tapOffset
+                        runCatching {
+                            val point = pv.meteringPointFactory.createPoint(tapOffset.x, tapOffset.y)
+                            val action = FocusMeteringAction.Builder(
+                                point,
+                                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                            ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                            cam.cameraControl.startFocusAndMetering(action)
+                        }
+                    }
+                }
         )
+
+        // Tap-to-Focus Reticle Indicator
+        focusTapOffset?.let { pt ->
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = 26.dp.toPx()
+                drawCircle(
+                    color = ScannerLaserCyan,
+                    radius = radius,
+                    center = pt,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+                drawCircle(
+                    color = ScannerLaserCyan.copy(alpha = 0.22f),
+                    radius = 6.dp.toPx(),
+                    center = pt
+                )
+            }
+        }
 
         // Smooth Live Polygon & Grid Guide Overlay
         LiveDocumentOverlay(
@@ -767,6 +839,38 @@ fun CameraScannerScreen(
                 )
 
                 OneHandQuickControlPill(
+                    selected = exposureStep != 0,
+                    activeColor = Color(0xFFFDE047),
+                    icon = Icons.Rounded.Exposure,
+                    label = when (exposureStep) {
+                        1 -> "+1 EV"
+                        2 -> "+2 EV"
+                        -1 -> "-1 EV"
+                        else -> "Işık 0"
+                    },
+                    contentDescription = "Pozlama parlaklığını ayarla",
+                    onClick = {
+                        exposureStep = when (exposureStep) {
+                            0 -> 1
+                            1 -> 2
+                            2 -> -1
+                            else -> 0
+                        }
+                    },
+                    testTag = "camera_exposure_button"
+                )
+
+                OneHandQuickControlPill(
+                    selected = autoPerspectiveShadowFix,
+                    activeColor = ScannerLaserCyan,
+                    icon = Icons.Rounded.AutoFixHigh,
+                    label = "Oto Perspektif",
+                    contentDescription = "Otomatik perspektif ve gölge düzeltmeyi aç veya kapat",
+                    onClick = { autoPerspectiveShadowFix = !autoPerspectiveShadowFix },
+                    testTag = "camera_auto_fix_toggle"
+                )
+
+                OneHandQuickControlPill(
                     selected = settings.autoCapture,
                     activeColor = ScannerLaserCyan,
                     icon = Icons.Rounded.DocumentScanner,
@@ -836,7 +940,7 @@ fun CameraScannerScreen(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .size(width = 68.dp, height = 68.dp)
+                        .size(width = 72.dp, height = 68.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             galleryLauncher.launch(
@@ -865,7 +969,7 @@ fun CameraScannerScreen(
                     modifier = Modifier
                         .size(82.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = !isCapturing) { triggerCapture() }
+                        .clickable(enabled = !isCapturing) { triggerCapture(instantOneTapEnhance = false) }
                         .testTag("camera_shutter_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -898,9 +1002,9 @@ fun CameraScannerScreen(
                     )
                 }
 
-                // Batch Thumbnail Stack / Proceed Button
+                // Batch Thumbnail Stack / One-Tap Instant Perspective & Shadow Capture
                 Box(
-                    modifier = Modifier.size(width = 68.dp, height = 68.dp),
+                    modifier = Modifier.size(width = 72.dp, height = 68.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (pendingPages.isNotEmpty()) {
@@ -943,6 +1047,38 @@ fun CameraScannerScreen(
                                     color = Color.Black,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    } else if (captureMode != CaptureMode.BATCH) {
+                        Surface(
+                            onClick = { if (!isCapturing) triggerCapture(instantOneTapEnhance = true) },
+                            enabled = !isCapturing,
+                            color = ScannerLaserCyan.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .size(width = 72.dp, height = 64.dp)
+                                .testTag("camera_one_tap_fix_capture")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoFixHigh,
+                                    contentDescription = "Tek dokunuşla çek, perspektif ve gölge düzelt",
+                                    tint = ScannerLaserCyan,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = "Oto Düzelt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ScannerLaserCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
                             }
                         }
