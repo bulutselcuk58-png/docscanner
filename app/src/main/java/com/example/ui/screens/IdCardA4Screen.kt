@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -8,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -46,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -54,6 +58,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -85,7 +91,11 @@ fun IdCardA4Screen(
         title: String,
         includeBorder: Boolean,
         includeLabels: Boolean,
-        watermarkText: String
+        watermarkText: String,
+        watermarkColorArgb: Int,
+        watermarkOpacity: Float,
+        watermarkTiled: Boolean,
+        watermarkIncludeDate: Boolean
     ) -> Unit,
     onSharePdf: (
         frontUri: Uri,
@@ -93,7 +103,11 @@ fun IdCardA4Screen(
         title: String,
         includeBorder: Boolean,
         includeLabels: Boolean,
-        watermarkText: String
+        watermarkText: String,
+        watermarkColorArgb: Int,
+        watermarkOpacity: Float,
+        watermarkTiled: Boolean,
+        watermarkIncludeDate: Boolean
     ) -> Unit,
     onBack: () -> Unit
 ) {
@@ -105,10 +119,21 @@ fun IdCardA4Screen(
     var title by remember { mutableStateOf(defaultTitle) }
     var includeBorder by remember { mutableStateOf(true) }
     var includeLabels by remember { mutableStateOf(true) }
-    var watermarkEnabled by remember { mutableStateOf(false) }
-    var watermarkText by remember { mutableStateOf("SADECE İLGİLİ KURUM İÇİN") }
+    var watermarkEnabled by remember { mutableStateOf(true) }
+    var watermarkText by remember { mutableStateOf("SADECE BANKA BAŞVURUSU İÇİNDİR") }
+    var watermarkColorArgb by remember { mutableIntStateOf(AndroidColor.rgb(185, 28, 28)) }
+    var watermarkOpacity by remember { mutableFloatStateOf(0.36f) }
+    var watermarkTiled by remember { mutableStateOf(true) }
+    var watermarkIncludeDate by remember { mutableStateOf(true) }
     var previewBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var isRenderingPreview by remember { mutableStateOf(false) }
+
+    val colorOptions = listOf(
+        AndroidColor.rgb(185, 28, 28) to "Kırmızı",
+        AndroidColor.rgb(29, 78, 216) to "Lacivert",
+        AndroidColor.rgb(15, 118, 110) to "Yeşil",
+        AndroidColor.rgb(51, 65, 85) to "Koyu Gri"
+    )
 
     val frontPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -120,7 +145,17 @@ fun IdCardA4Screen(
 
     val effectiveWatermark = if (watermarkEnabled) watermarkText.trim() else ""
 
-    LaunchedEffect(frontUri, backUri, includeBorder, includeLabels, effectiveWatermark) {
+    LaunchedEffect(
+        frontUri,
+        backUri,
+        includeBorder,
+        includeLabels,
+        effectiveWatermark,
+        watermarkColorArgb,
+        watermarkOpacity,
+        watermarkTiled,
+        watermarkIncludeDate
+    ) {
         val fUri = frontUri
         val bUri = backUri
         if (fUri == null || bUri == null) {
@@ -139,7 +174,11 @@ fun IdCardA4Screen(
                     includeLabels = includeLabels,
                     watermarkText = effectiveWatermark,
                     outW = 827,
-                    outH = 1170
+                    outH = 1170,
+                    watermarkColorArgb = watermarkColorArgb,
+                    watermarkOpacity = watermarkOpacity,
+                    watermarkTiled = watermarkTiled,
+                    watermarkIncludeDate = watermarkIncludeDate
                 )
                 frontBmp.recycle()
                 backBmp.recycle()
@@ -275,7 +314,7 @@ fun IdCardA4Screen(
                                 color = Color(0xFF475569)
                             )
                             Text(
-                                text = "A4 sayfasına oranlı olarak yerleştirilir",
+                                text = "A4 sayfasına oranlı ve güvenlik şeritli yerleştirilir",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFF94A3B8)
                             )
@@ -296,14 +335,17 @@ fun IdCardA4Screen(
                     .testTag("id_a4_title_input")
             )
 
-            // Layout & Security Options
+            // Layout & Purpose-Bound Security Strip Options
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -318,7 +360,6 @@ fun IdCardA4Screen(
                         }
                         Switch(checked = includeBorder, onCheckedChange = { includeBorder = it })
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -333,38 +374,43 @@ fun IdCardA4Screen(
                         }
                         Switch(checked = includeLabels, onCheckedChange = { includeLabels = it })
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Güvenlik Filigranı", style = MaterialTheme.typography.titleSmall)
+                            Text("Amaca Özel Güvenlik Şeridi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Kimlik kopyasına çapraz koruma metni ekler.",
+                                text = "Kimliğin başka amaçla kullanımını önleyen çapraz şerit.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(checked = watermarkEnabled, onCheckedChange = { watermarkEnabled = it })
+                        Switch(
+                            checked = watermarkEnabled,
+                            onCheckedChange = { watermarkEnabled = it },
+                            modifier = Modifier.testTag("id_a4_watermark_switch")
+                        )
                     }
                     if (watermarkEnabled) {
                         val presets = listOf(
-                            "SADECE İLGİLİ KURUM İÇİN",
-                            "BANKA KOPYASI",
-                            "KOPYA",
-                            "GİZLİ"
+                            "SADECE BANKA BAŞVURUSU İÇİNDİR",
+                            "SADECE KİRA SÖZLEŞMESİ İÇİNDİR",
+                            "SADECE İŞ BAŞVURUSU İÇİNDİR",
+                            "SADECE GSM / ABONELİK İÇİNDİR",
+                            "SADECE NOTER İŞLEMİ İÇİNDİR",
+                            "SADECE E-DEVLET / KURUM İÇİNDİR"
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
                             value = watermarkText,
-                            onValueChange = { watermarkText = it },
-                            label = { Text("Filigran Metni") },
+                            onValueChange = { watermarkText = it.take(48) },
+                            label = { Text("Kullanım Amacı Metni") },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("id_a4_watermark_input")
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(presets) { preset ->
                                 FilterChip(
@@ -373,6 +419,74 @@ fun IdCardA4Screen(
                                     label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Tekrarlı çapraz şerit (kırpmaya karşı)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = watermarkTiled,
+                                onCheckedChange = { watermarkTiled = it },
+                                modifier = Modifier.testTag("id_a4_watermark_tiled_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Bugünün tarihini şeride ekle", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = watermarkIncludeDate,
+                                onCheckedChange = { watermarkIncludeDate = it },
+                                modifier = Modifier.testTag("id_a4_watermark_date_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Şerit Rengi", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                colorOptions.forEach { (argb, name) ->
+                                    val selected = watermarkColorArgb == argb
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable { watermarkColorArgb = argb }
+                                            .testTag("id_a4_wm_color_$name"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (selected) 28.dp else 22.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(argb))
+                                                .border(
+                                                    width = if (selected) 2.5.dp else 1.dp,
+                                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White,
+                                                    shape = CircleShape
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Column {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Şerit Yoğunluğu", style = MaterialTheme.typography.labelMedium)
+                                Text("${(watermarkOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                            }
+                            Slider(
+                                value = watermarkOpacity,
+                                onValueChange = { watermarkOpacity = it },
+                                valueRange = 0.18f..0.65f
+                            )
                         }
                     }
                 }
@@ -388,7 +502,10 @@ fun IdCardA4Screen(
                     onClick = {
                         val f = frontUri ?: return@OutlinedButton
                         val b = backUri ?: return@OutlinedButton
-                        onSharePdf(f, b, title.ifBlank { defaultTitle }, includeBorder, includeLabels, effectiveWatermark)
+                        onSharePdf(
+                            f, b, title.ifBlank { defaultTitle }, includeBorder, includeLabels,
+                            effectiveWatermark, watermarkColorArgb, watermarkOpacity, watermarkTiled, watermarkIncludeDate
+                        )
                     },
                     enabled = canExport,
                     shape = RoundedCornerShape(14.dp),
@@ -405,7 +522,10 @@ fun IdCardA4Screen(
                     onClick = {
                         val f = frontUri ?: return@Button
                         val b = backUri ?: return@Button
-                        onSaveDocument(f, b, title.ifBlank { defaultTitle }, includeBorder, includeLabels, effectiveWatermark)
+                        onSaveDocument(
+                            f, b, title.ifBlank { defaultTitle }, includeBorder, includeLabels,
+                            effectiveWatermark, watermarkColorArgb, watermarkOpacity, watermarkTiled, watermarkIncludeDate
+                        )
                     },
                     enabled = canExport,
                     shape = RoundedCornerShape(14.dp),

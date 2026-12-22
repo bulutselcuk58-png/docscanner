@@ -540,6 +540,9 @@ enum class PiiCategory(val key: String, val label: String) {
     TAX_NO("TAX_NO", "Vergi No"),
     EMAIL("EMAIL", "E-posta"),
     ADDRESS("ADDRESS", "Adres"),
+    LICENSE_PLATE("LICENSE_PLATE", "Araç Plakası"),
+    BIRTH_DATE("BIRTH_DATE", "Doğum Tarihi"),
+    PERSON_NAME("PERSON_NAME", "Ad Soyad"),
     SIGNATURE("SIGNATURE", "İmza"),
     OTHER("OTHER", "Gizli Bilgi");
 
@@ -595,7 +598,8 @@ data class DetectedPiiItem(
     val top: Float,
     val right: Float,
     val bottom: Float,
-    val isSelected: Boolean = true
+    val isSelected: Boolean = true,
+    val isManual: Boolean = false
 )
 
 enum class ContractRiskLevel(val key: String, val label: String) {
@@ -636,6 +640,13 @@ data class AiContractAnalysis(
     val keyObligations: List<String>,
     val riskyClauses: List<AiContractClause>,
     val questionsBeforeSigning: List<String>
+)
+
+data class AiContractRevisionDraft(
+    val clauseTitle: String,
+    val proposedClause: String,
+    val rationale: String,
+    val replyMessage: String
 )
 
 data class OcrTextBlock(
@@ -689,6 +700,57 @@ data class AiHandwritingResult(
     val readabilityNote: String
 )
 
+enum class TaskPriority(val key: String, val label: String) {
+    HIGH("HIGH", "Yüksek"),
+    MEDIUM("MEDIUM", "Orta"),
+    NORMAL("NORMAL", "Normal");
+
+    companion object {
+        fun fromKey(raw: String?): TaskPriority =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: NORMAL
+    }
+}
+
+data class HandwritingTaskItem(
+    val id: String,
+    val title: String,
+    val dueDateIso: String = "",
+    val timeText: String = "",
+    val priority: TaskPriority = TaskPriority.NORMAL,
+    val notes: String = "",
+    val isDone: Boolean = false
+)
+
+data class HandwritingChecklistItem(
+    val id: String,
+    val text: String,
+    val group: String = "",
+    val isDone: Boolean = false
+)
+
+data class HandwritingSummaryResult(
+    val headline: String = "",
+    val executiveSummary: String = "",
+    val keyTakeaways: List<String> = emptyList(),
+    val checklistItems: List<HandwritingChecklistItem> = emptyList()
+)
+
+enum class SignatureStampPreset(
+    val key: String,
+    val chipLabel: String,
+    val stampText: String,
+    val defaultIncludeDate: Boolean,
+    val defaultColorArgb: Long
+) {
+    NONE("NONE", "Yok", "", false, 0xFF1E3A8A),
+    DATE_ONLY("DATE_ONLY", "Tarih", "", true, 0xFF0F172A),
+    APPROVED("APPROVED", "ONAYLANDI", "ONAYLANDI", true, 0xFF0F766E),
+    REVIEWED("REVIEWED", "İNCELENDİ", "İNCELENDİ", true, 0xFF1E3A8A),
+    PAID("PAID", "ÖDENDİ", "ÖDENDİ", true, 0xFFB91C1C),
+    CERTIFIED_COPY("CERTIFIED_COPY", "ASLI GİBİDİR", "ASLI GİBİDİR", true, 0xFF1E3A8A),
+    CUSTOM("CUSTOM", "Özel", "KONTROL EDİLDİ", true, 0xFFB91C1C)
+}
+
 enum class PdfSecurityMode(val label: String) {
     ENCRYPT("Şifre Koy"),
     UNLOCK("Şifre Kaldır")
@@ -724,8 +786,20 @@ data class AiDeadlineAnalysis(
 )
 
 enum class PdfImageExtractMode(val label: String) {
-    EMBEDDED_IMAGES("Gömülü Görseller"),
-    RENDER_PAGES("Tüm Sayfalar")
+    EMBEDDED_IMAGES("Görseller"),
+    RENDER_PAGES("Sayfalar"),
+    TEXT_CONTENT("Metin (.txt)")
+}
+
+data class ExtractedPdfPageText(
+    val pageNumber: Int,
+    val text: String
+)
+
+enum class OcrRepairMode(val key: String, val label: String, val subtitle: String) {
+    SPELLING_PUNCTUATION("SPELLING", "Yazım & İmla", "Hatalı harf ve noktalama düzelt"),
+    FORMAT_CLEAN("FORMAT", "Başlık & Paragraf", "Kırık satırları birleştir ve düzenle"),
+    TABLE_REPAIR("TABLE", "Tablo Onarımı", "Sütunları düzgün tabloya çevir")
 }
 
 enum class DiffChangeType(val key: String, val label: String) {
@@ -812,6 +886,14 @@ data class AiPlainLanguageResult(
     val keyPoints: List<String>,
     val glossary: List<GlossaryTerm>,
     val actionSteps: List<String>
+)
+
+data class PlainLanguageExampleItem(
+    val excerptOrClause: String,
+    val whatItMeans: String,
+    val realLifeExample: String,
+    val watchOutNote: String = "",
+    val riskLevel: String = "ORTA"
 )
 
 data class AiAudioSummaryResult(
@@ -910,17 +992,35 @@ data class MeetingActionItem(
     val dueDate: String = ""
 )
 
+data class MeetingSpeakerSegment(
+    val speaker: String,
+    val timestamp: String = "",
+    val statement: String
+)
+
 data class AiMeetingMinutesResult(
     val title: String,
     val summary: String,
     val attendees: List<String>,
     val decisions: List<String>,
     val actionItems: List<MeetingActionItem>,
-    val nextMeetingDate: String = ""
+    val nextMeetingDate: String = "",
+    val speakerTranscript: List<MeetingSpeakerSegment> = emptyList(),
+    val durationHint: String = ""
 ) {
     val hasContent: Boolean
-        get() = summary.isNotBlank() || decisions.isNotEmpty() || actionItems.isNotEmpty()
+        get() = summary.isNotBlank() || decisions.isNotEmpty() || actionItems.isNotEmpty() || speakerTranscript.isNotEmpty()
 }
+
+data class SavedMeetingRecord(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val title: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val audioFilePath: String? = null,
+    val audioDisplayName: String = "",
+    val result: AiMeetingMinutesResult,
+    val completedActionIndices: Set<Int> = emptySet()
+)
 
 enum class PdfSplitMode(val key: String, val label: String) {
     PAGE_RANGE("PAGE_RANGE", "Sayfa Aralığı Çıkar"),
@@ -1037,8 +1137,12 @@ data class PortfolioPdfConfig(
     val title: String = "Belge Dosyası",
     val subtitle: String = "",
     val preparedFor: String = "",
+    val projectCode: String = "",
+    val executiveNote: String = "",
+    val accentHex: String = "#0F766E",
     val includeCover: Boolean = true,
     val includeToc: Boolean = true,
+    val includeSectionDividers: Boolean = false,
     val includePageNumbers: Boolean = true,
     val compression: PdfCompressionPreset = PdfCompressionPreset.BALANCED
 )
@@ -1075,13 +1179,23 @@ enum class PdfBatesPosition(val key: String, val label: String) {
     TOP_RIGHT("TOP_RIGHT", "Üst Sağ")
 }
 
+enum class PdfStampPosition(val key: String, val label: String) {
+    TOP_RIGHT("TOP_RIGHT", "Üst Sağ"),
+    TOP_LEFT("TOP_LEFT", "Üst Sol"),
+    BOTTOM_LEFT("BOTTOM_LEFT", "Alt Sol")
+}
+
 data class PdfWatermarkStampConfig(
     val watermarkText: String = "GİZLİDİR",
     val watermarkOpacity: Float = 0.25f,
     val watermarkColorArgb: Long = 0xFFB91C1C,
+    val watermarkAngleDeg: Float = 36f,
+    val repeatTiledWatermark: Boolean = false,
     val includeStampBadge: Boolean = true,
     val stampText: String = "ARŞİV KOPYASI",
     val includeDateInStamp: Boolean = true,
+    val includeTimeInStamp: Boolean = false,
+    val stampPosition: PdfStampPosition = PdfStampPosition.TOP_RIGHT,
     val includePageNumbers: Boolean = true,
     val batesPrefix: String = "",
     val pageNumPosition: PdfBatesPosition = PdfBatesPosition.BOTTOM_RIGHT
@@ -1120,6 +1234,24 @@ data class AiBilingualTranslateResult(
         get() = sections.isNotEmpty() || comparativeSummary.isNotBlank()
 }
 
+data class BilingualGlossaryTerm(
+    val sourceTerm: String,
+    val translatedTerm: String,
+    val explanation: String,
+    val category: String = ""
+)
+
+data class BilingualSentenceNote(
+    val sectionIndex: Int,
+    val sentenceFocus: String,
+    val explanation: String
+)
+
+data class AiBilingualStudyResult(
+    val glossary: List<BilingualGlossaryTerm> = emptyList(),
+    val sentenceNotes: List<BilingualSentenceNote> = emptyList()
+)
+
 enum class PdfNormalizeOrientation(val key: String, val label: String) {
     PORTRAIT("PORTRAIT", "Dikey A4"),
     LANDSCAPE("LANDSCAPE", "Yatay A4"),
@@ -1146,3 +1278,281 @@ data class PdfNormalizeConfig(
     val autoRotateToMatch: Boolean = true,
     val includePageNumbers: Boolean = false
 )
+
+enum class AnomalySeverity(val key: String, val label: String, val colorArgb: Long) {
+    HIGH("HIGH", "Yüksek Risk", 0xFFDC2626),
+    MEDIUM("MEDIUM", "Dikkat", 0xFFD97706),
+    LOW("LOW", "Bilgi", 0xFF0F766E);
+
+    companion object {
+        fun fromKey(raw: String?): AnomalySeverity =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+enum class AnomalyCategory(val key: String, val label: String) {
+    HIDDEN_FEE("HIDDEN_FEE", "Gizli Ücret / Komisyon"),
+    MATH_ERROR("MATH_ERROR", "Matematik / KDV Hatası"),
+    AUTO_RENEWAL("AUTO_RENEWAL", "Otomatik Yenileme / Cayma"),
+    PRICE_SPIKE("PRICE_SPIKE", "Olağandışı Artış / Ek Bedel"),
+    UNFAIR_TERM("UNFAIR_TERM", "Tek Taraflı Şart");
+
+    companion object {
+        fun fromKey(raw: String?): AnomalyCategory =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: HIDDEN_FEE
+    }
+}
+
+data class DocumentAnomalyFinding(
+    val id: String,
+    val title: String,
+    val category: AnomalyCategory,
+    val severity: AnomalySeverity,
+    val amountOrImpact: String = "",
+    val evidenceQuote: String = "",
+    val explanation: String = "",
+    val actionAdvice: String = ""
+)
+
+data class AiAnomalyScanResult(
+    val documentTitle: String = "",
+    val documentKind: String = "",
+    val trustScore: Int = 100,
+    val verdictSummary: String = "",
+    val totalSuspiciousAmount: String = "",
+    val findings: List<DocumentAnomalyFinding> = emptyList(),
+    val verifiedCleanPoints: List<String> = emptyList()
+) {
+    val hasContent: Boolean
+        get() = verdictSummary.isNotBlank() || findings.isNotEmpty() || verifiedCleanPoints.isNotEmpty()
+}
+
+enum class PdfNupGrid(
+    val columnsPortrait: Int,
+    val rowsPortrait: Int,
+    val columnsLandscape: Int,
+    val rowsLandscape: Int,
+    val pagesPerSheet: Int,
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    TWO_UP(1, 2, 2, 1, 2, "2'li Dizim (Sayfada 2)", "2'li", "Sözleşme, fatura ve sunum notları"),
+    FOUR_UP(2, 2, 2, 2, 4, "4'lü Dizim (2×2 A4)", "4'lü", "Kompakt baskı ve arşiv özeti"),
+    SIX_UP(2, 3, 3, 2, 6, "6'lı Dizim (2×3 / 3×2)", "6'lı", "Maksimum kağıt ve toner tasarrufu")
+}
+
+enum class PdfNupOrientation(val key: String, val label: String) {
+    AUTO("AUTO", "Otomatik"),
+    PORTRAIT("PORTRAIT", "Dikey A4"),
+    LANDSCAPE("LANDSCAPE", "Yatay A4")
+}
+
+data class PdfNupConfig(
+    val grid: PdfNupGrid = PdfNupGrid.TWO_UP,
+    val orientation: PdfNupOrientation = PdfNupOrientation.AUTO,
+    val drawCellBorders: Boolean = true,
+    val drawCutGuides: Boolean = false,
+    val includeCellPageNumbers: Boolean = true,
+    val marginPt: Float = 16f,
+    val cellGapPt: Float = 10f
+)
+
+enum class AiOpticalRestoreMode(val label: String, val progressText: String) {
+    FINGERS_AND_CREASES("Parmak & Leke Sil (YZ)", "YZ parmak, gölge ve kırışıklıkları temizliyor…"),
+    PERSPECTIVE_SKEW_GLARE("Perspektif, Eğik & Parlama (YZ)", "YZ eğik yazıyı, perspektifi ve ışık parlamasını düzeltiyor…")
+}
+
+data class PdfMetadataField(
+    val key: String,
+    val label: String,
+    val value: String
+)
+
+data class PdfPrivacyPackageConfig(
+    val stripInfoDict: Boolean = true,
+    val stripXmpStream: Boolean = true,
+    val stripAnnotations: Boolean = true,
+    val flattenToCleanImages: Boolean = false,
+    val applyPasswordLock: Boolean = false,
+    val password: String = "",
+    val allowPrint: Boolean = true,
+    val allowCopy: Boolean = false
+)
+
+data class AiExpenseCategoryInsight(
+    val categoryName: String,
+    val totalAmountText: String,
+    val sharePercent: Int = 0,
+    val vatRateHint: String = "",
+    val note: String = ""
+)
+
+data class AiSpendingAnomalyItem(
+    val title: String,
+    val amountText: String = "",
+    val reason: String = "",
+    val severity: String = "ORTA"
+)
+
+data class AiBudgetAnalysisResult(
+    val summary: String = "",
+    val totalSpendText: String = "",
+    val totalVatText: String = "",
+    val effectiveVatRateText: String = "",
+    val monthlyAverageText: String = "",
+    val projectedMonthSpendText: String = "",
+    val budgetStatusLabel: String = "",
+    val taxDeductionSummary: String = "",
+    val potentialSavingsText: String = "",
+    val categoryBreakdown: List<AiExpenseCategoryInsight> = emptyList(),
+    val anomalies: List<AiSpendingAnomalyItem> = emptyList(),
+    val alerts: List<String> = emptyList(),
+    val savingsTips: List<String> = emptyList()
+) {
+    val hasContent: Boolean
+        get() = summary.isNotBlank() || categoryBreakdown.isNotEmpty() || savingsTips.isNotEmpty() || anomalies.isNotEmpty()
+}
+
+enum class PdfBookletPrintOrder(val key: String, val label: String, val subtitle: String) {
+    DUPLEX_INTERLEAVED("DUPLEX_INTERLEAVED", "Tam Kitapçık (Ön+Arka)", "Çift yönlü yazıcılar için yaprak sırası: Ön-1, Arka-1, Ön-2…"),
+    FRONTS_THEN_BACKS("FRONTS_THEN_BACKS", "Önler → Arkalar", "Tek yönlü yazıcı için önce tüm ön yüzler, sonra arka yüzler"),
+    TRIM_ONLY_SINGLE("TRIM_ONLY_SINGLE", "Sadece Kenar Kırp", "Sayfaları kitapçık yapmadan beyaz kenarlarından kırpıp A4'e oturt")
+}
+
+enum class PdfBookletBindingEdge(val key: String, val label: String) {
+    LEFT_TO_RIGHT("LEFT_TO_RIGHT", "Soldan Ciltli (Standart)"),
+    RIGHT_TO_LEFT("RIGHT_TO_LEFT", "Sağdan Ciltli")
+}
+
+data class PdfBookletTrimConfig(
+    val autoTrimWhiteMargins: Boolean = true,
+    val manualTrimPercent: Int = 0,
+    val extraPadPercent: Int = 2,
+    val printOrder: PdfBookletPrintOrder = PdfBookletPrintOrder.DUPLEX_INTERLEAVED,
+    val bindingEdge: PdfBookletBindingEdge = PdfBookletBindingEdge.LEFT_TO_RIGHT,
+    val drawFoldGuide: Boolean = true,
+    val includePageNumbers: Boolean = true
+)
+
+data class AiOrganizeSuggestion(
+    val documentId: Long,
+    val originalTitle: String,
+    val suggestedTitle: String,
+    val suggestedCategory: DocumentCategory,
+    val suggestedTags: List<String> = emptyList(),
+    val suggestedFolderName: String = "",
+    val reason: String = "",
+    val isSelected: Boolean = true
+)
+
+enum class PdfFormElementType(val key: String, val label: String) {
+    TEXT("TEXT", "Metin"),
+    CHECKMARK("CHECKMARK", "Tik ✓"),
+    CROSS("CROSS", "Çarpı ✗"),
+    DATE("DATE", "Tarih"),
+    STAMP("STAMP", "Damga")
+}
+
+enum class PdfFormInkColor(val key: String, val label: String, val colorArgb: Long) {
+    NAVY("NAVY", "Lacivert", 0xFF1E3A8A),
+    BLACK("BLACK", "Siyah", 0xFF111827),
+    RED("RED", "Kırmızı", 0xFFB91C1C),
+    GREEN("GREEN", "Yeşil", 0xFF15803D)
+}
+
+enum class PdfFormSizePreset(val key: String, val label: String, val textPt: Float, val symbolPt: Float) {
+    SMALL("SMALL", "Küçük", 10.5f, 13f),
+    MEDIUM("MEDIUM", "Orta", 13.5f, 18f),
+    LARGE("LARGE", "Büyük", 17f, 24f)
+}
+
+enum class PdfFormStampPreset(val label: String) {
+    APPROVED("ONAYLANDI"),
+    PAID("ÖDENDİ"),
+    RECEIVED("TESLİM ALINDI"),
+    VERIFIED("KONTROL EDİLDİ"),
+    CONFIDENTIAL("GİZLİDİR")
+}
+
+data class PdfFormAnnotation(
+    val id: String,
+    val pageIndex: Int,
+    val type: PdfFormElementType,
+    val xFraction: Float,
+    val yFraction: Float,
+    val text: String = "",
+    val inkColor: PdfFormInkColor = PdfFormInkColor.NAVY,
+    val sizePreset: PdfFormSizePreset = PdfFormSizePreset.MEDIUM
+)
+
+enum class AutoLockTimeout(val key: String, val label: String, val timeoutMs: Long) {
+    IMMEDIATE("IMMEDIATE", "Hemen (arka planda)", 0L),
+    THIRTY_SECONDS("THIRTY_SECONDS", "30 saniye sonra", 30_000L),
+    ONE_MINUTE("ONE_MINUTE", "1 dakika sonra", 60_000L),
+    FIVE_MINUTES("FIVE_MINUTES", "5 dakika sonra", 300_000L),
+    FIFTEEN_MINUTES("FIFTEEN_MINUTES", "15 dakika sonra", 900_000L)
+}
+
+enum class PdfTargetSizePreset(val key: String, val label: String, val targetMb: Float) {
+    NONE("NONE", "Serbest Kalite", 0f),
+    UNDER_1_MB("UNDER_1_MB", "1 MB Altı", 1.0f),
+    UNDER_2_MB("UNDER_2_MB", "2 MB Altı", 2.0f),
+    UNDER_5_MB("UNDER_5_MB", "5 MB Altı", 5.0f),
+    UNDER_10_MB("UNDER_10_MB", "10 MB Altı", 10.0f)
+}
+
+data class ArchiveCitation(
+    val documentId: Long,
+    val title: String,
+    val categoryLabel: String = "",
+    val excerpt: String = ""
+)
+
+data class ArchiveChatMessage(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val isUser: Boolean,
+    val text: String,
+    val citations: List<ArchiveCitation> = emptyList(),
+    val isError: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class FormValidationIssue(
+    val fieldLabel: String,
+    val issue: String,
+    val severity: String = "EKSIK", // KRITIK, EKSIK, KONTROL
+    val suggestion: String = ""
+)
+
+data class AiFormValidationResult(
+    val readinessScore: Int = 0,
+    val statusLabel: String = "",
+    val summary: String = "",
+    val issues: List<FormValidationIssue> = emptyList(),
+    val verifiedChecks: List<String> = emptyList()
+) {
+    val hasContent: Boolean
+        get() = summary.isNotBlank() || issues.isNotEmpty() || verifiedChecks.isNotEmpty()
+}
+
+data class BatchSecureArchivePdfConfig(
+    val archiveTitle: String = "Güvenli Belge Arşivi",
+    val watermarkText: String = "GİZLİ",
+    val watermarkOpacity: Float = 0.22f,
+    val password: String = "",
+    val allowPrinting: Boolean = true,
+    val includeCoverAndIndex: Boolean = true
+)
+
+data class ArchiveFormWarning(
+    val documentId: Long,
+    val documentTitle: String,
+    val severity: String = "EKSIK", // KRITIK, EKSIK, KONTROL
+    val missingFields: List<String> = emptyList(),
+    val summaryNote: String = "",
+    val isAiVerified: Boolean = false
+)
+
+
+

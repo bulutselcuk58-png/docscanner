@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.scanner.AutoLockTimeout
 import com.example.scanner.DocumentCategory
 import com.example.scanner.NamingTemplate
 import com.example.scanner.PdfCompressionPreset
@@ -50,7 +51,11 @@ data class AppSettings(
     val driveAccountName: String = "",
     val autoDriveBackupOnSave: Boolean = false,
     val autoMoveByCategoryEnabled: Boolean = true,
-    val categoryFolderRules: Map<DocumentCategory, Long> = emptyMap()
+    val categoryFolderRules: Map<DocumentCategory, Long> = emptyMap(),
+    val autoLockTimeout: AutoLockTimeout = AutoLockTimeout.IMMEDIATE,
+    val autoFirestoreSyncOnSave: Boolean = false,
+    val lastFirestoreSyncAt: Long = 0L,
+    val lastFirestoreSyncCount: Int = 0
 ) {
     val hasPinSet: Boolean get() = pinHash.isNotBlank() && pinSalt.isNotBlank()
     val isDriveConnected: Boolean get() = driveAccountEmail.isNotBlank()
@@ -88,6 +93,10 @@ class SettingsPreferences(private val context: Context) {
         val AUTO_DRIVE_BACKUP_ON_SAVE = booleanPreferencesKey("auto_drive_backup_on_save")
         val AUTO_MOVE_BY_CATEGORY = booleanPreferencesKey("auto_move_by_category")
         val CATEGORY_FOLDER_RULES = stringPreferencesKey("category_folder_rules")
+        val AUTO_LOCK_TIMEOUT = stringPreferencesKey("auto_lock_timeout")
+        val AUTO_FIRESTORE_SYNC_ON_SAVE = booleanPreferencesKey("auto_firestore_sync_on_save")
+        val LAST_FIRESTORE_SYNC_AT = longPreferencesKey("last_firestore_sync_at")
+        val LAST_FIRESTORE_SYNC_COUNT = intPreferencesKey("last_firestore_sync_count")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -134,7 +143,13 @@ class SettingsPreferences(private val context: Context) {
             driveAccountName = prefs[Keys.DRIVE_ACCOUNT_NAME] ?: "",
             autoDriveBackupOnSave = prefs[Keys.AUTO_DRIVE_BACKUP_ON_SAVE] ?: false,
             autoMoveByCategoryEnabled = prefs[Keys.AUTO_MOVE_BY_CATEGORY] ?: true,
-            categoryFolderRules = parseCategoryFolderRules(prefs[Keys.CATEGORY_FOLDER_RULES])
+            categoryFolderRules = parseCategoryFolderRules(prefs[Keys.CATEGORY_FOLDER_RULES]),
+            autoLockTimeout = prefs[Keys.AUTO_LOCK_TIMEOUT]
+                ?.let { runCatching { AutoLockTimeout.valueOf(it) }.getOrNull() }
+                ?: AutoLockTimeout.IMMEDIATE,
+            autoFirestoreSyncOnSave = prefs[Keys.AUTO_FIRESTORE_SYNC_ON_SAVE] ?: false,
+            lastFirestoreSyncAt = prefs[Keys.LAST_FIRESTORE_SYNC_AT] ?: 0L,
+            lastFirestoreSyncCount = prefs[Keys.LAST_FIRESTORE_SYNC_COUNT] ?: 0
         )
     }
 
@@ -285,6 +300,21 @@ class SettingsPreferences(private val context: Context) {
                 current[category] = folderId
             }
             prefs[Keys.CATEGORY_FOLDER_RULES] = serializeCategoryFolderRules(current)
+        }
+    }
+
+    suspend fun setAutoLockTimeout(timeout: AutoLockTimeout) {
+        context.settingsDataStore.edit { it[Keys.AUTO_LOCK_TIMEOUT] = timeout.name }
+    }
+
+    suspend fun setAutoFirestoreSyncOnSave(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTO_FIRESTORE_SYNC_ON_SAVE] = enabled }
+    }
+
+    suspend fun recordFirestoreSyncComplete(timestampMs: Long, syncedDocCount: Int) {
+        context.settingsDataStore.edit {
+            it[Keys.LAST_FIRESTORE_SYNC_AT] = timestampMs
+            it[Keys.LAST_FIRESTORE_SYNC_COUNT] = syncedDocCount
         }
     }
 

@@ -40,7 +40,11 @@ sealed interface PdfCompressResult {
         val originalSizeBytes: Long,
         val compressedSizeBytes: Long,
         val pageCount: Int,
-        val afterPreviewPath: String?
+        val afterPreviewPath: String?,
+        val targetBytes: Long = 0L,
+        val hitTargetSize: Boolean = true,
+        val appliedQuality: Int = 60,
+        val appliedMaxSidePx: Int = 1240
     ) : PdfCompressResult
 
     data class Error(val message: String) : PdfCompressResult
@@ -134,6 +138,88 @@ object PdfCompressorHelper {
         )
     }
 
+    private data class TargetRenderProfile(val maxSidePx: Int, val jpegQuality: Int)
+
+    private val TARGET_PROFILES = listOf(
+        TargetRenderProfile(1650, 82),
+        TargetRenderProfile(1400, 70),
+        TargetRenderProfile(1240, 58),
+        TargetRenderProfile(1040, 48),
+        TargetRenderProfile(880, 38),
+        TargetRenderProfile(740, 30),
+        TargetRenderProfile(620, 24)
+    )
+
+    fun compressPdfToTargetSize(
+        context: Context,
+        sourcePdfPath: String,
+        baseName: String,
+        targetBytes: Long,
+        grayscale: Boolean
+    ): PdfCompressResult {
+        val sourceFile = File(sourcePdfPath)
+        if (!sourceFile.exists()) {
+            return PdfCompressResult.Error("Kaynak PDF bulunamadı. Lütfen yeniden seçin.")
+        }
+        val safeTarget = targetBytes.coerceAtLeast(200L * 1024L)
+        val pageCount = try {
+            ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { it.pageCount.coerceIn(1, MAX_PAGES) }
+            }
+        } catch (e: SecurityException) {
+            return PdfCompressResult.Error("Bu PDF şifre korumalı. Önce PDF Şifre Kaldırma aracını kullanın.")
+        } catch (e: Exception) {
+            return PdfCompressResult.Error("PDF okunamadı.")
+        }
+
+        val perPageBudget = safeTarget / pageCount
+        var idx = when {
+            perPageBudget >= 280_000L -> 0
+            perPageBudget >= 145_000L -> 1
+            perPageBudget >= 85_000L -> 2
+            perPageBudget >= 48_000L -> 3
+            perPageBudget >= 28_000L -> 4
+            else -> 5
+        }
+
+        var bestResult: PdfCompressResult.Success? = null
+        var attempts = 0
+        while (idx < TARGET_PROFILES.size && attempts < 4) {
+            val profile = TARGET_PROFILES[idx]
+            val res = renderAndPackPdf(
+                context = context,
+                sourceFile = sourceFile,
+                baseName = baseName,
+                maxSide = profile.maxSidePx,
+                quality = profile.jpegQuality,
+                grayscale = grayscale,
+                targetBytes = safeTarget
+            )
+            when (res) {
+                is PdfCompressResult.Error -> return res
+                is PdfCompressResult.Success -> {
+                    if (bestResult == null || res.compressedSizeBytes < bestResult.compressedSizeBytes) {
+                        bestResult?.outputFile?.delete()
+                        bestResult = res
+                    } else {
+                        res.outputFile.delete()
+                    }
+                    if (res.compressedSizeBytes <= safeTarget) {
+                        return bestResult
+                    }
+                    val ratio = res.compressedSizeBytes.toFloat() / safeTarget.toFloat()
+                    val step = when {
+                        ratio > 2.4f -> 2
+                        else -> 1
+                    }
+                    idx += step
+                    attempts++
+                }
+            }
+        }
+        return bestResult ?: PdfCompressResult.Error("Hedef boyutlu PDF oluşturulamadı.")
+    }
+
     fun compressPdf(
         context: Context,
         sourcePdfPath: String,
@@ -146,9 +232,29 @@ object PdfCompressorHelper {
         if (!sourceFile.exists()) {
             return PdfCompressResult.Error("Kaynak PDF bulunamadı. Lütfen yeniden seçin.")
         }
-        val originalSize = sourceFile.length()
         val quality = (customJpegQuality ?: level.jpegQuality).coerceIn(22, 92)
         val maxSide = level.maxSidePx
+        return renderAndPackPdf(
+            context = context,
+            sourceFile = sourceFile,
+            baseName = baseName,
+            maxSide = maxSide,
+            quality = quality,
+            grayscale = grayscale,
+            targetBytes = 0L
+        )
+    }
+
+    private fun renderAndPackPdf(
+        context: Context,
+        sourceFile: File,
+        baseName: String,
+        maxSide: Int,
+        quality: Int,
+        grayscale: Boolean,
+        targetBytes: Long
+    ): PdfCompressResult {
+        val originalSize = sourceFile.length()
         val dir = workDir(context)
 
         PDFBoxResourceLoader.init(context.applicationContext)
@@ -160,7 +266,8 @@ object PdfCompressorHelper {
             .replace(Regex("\\s+"), "_")
             .ifBlank { "Kucultulmus_PDF" }
             .take(36)
-        val outFile = File(DocumentImageProcessor.getExportDir(context), "${safeName}_kucultuldu_${System.currentTimeMillis()}.pdf")
+        val suffix = if (targetBytes > 0L) "hedef" else "kucultuldu"
+        val outFile = File(DocumentImageProcessor.getExportDir(context), "${safeName}_${suffix}_${System.currentTimeMillis()}.pdf")
 
         return try {
             val pfd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -219,12 +326,17 @@ object PdfCompressorHelper {
                 }
                 dstDoc.save(outFile)
             }
+            val outLen = outFile.length()
             PdfCompressResult.Success(
                 outputFile = outFile,
                 originalSizeBytes = originalSize,
-                compressedSizeBytes = outFile.length(),
+                compressedSizeBytes = outLen,
                 pageCount = outPageCount,
-                afterPreviewPath = afterPreviewPath
+                afterPreviewPath = afterPreviewPath,
+                targetBytes = targetBytes,
+                hitTargetSize = targetBytes <= 0L || outLen <= targetBytes,
+                appliedQuality = quality,
+                appliedMaxSidePx = maxSide
             )
         } catch (e: SecurityException) {
             outFile.delete()

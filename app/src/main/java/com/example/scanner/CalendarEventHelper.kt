@@ -166,4 +166,204 @@ object CalendarEventHelper {
             false
         }
     }
+
+    fun formatShortTurkishDate(dateIso: String): String {
+        val millis = parseIsoDateToMillis(dateIso) ?: return dateIso
+        return SimpleDateFormat("d MMM", Locale("tr", "TR")).format(millis)
+    }
+
+    /**
+     * Parses common Turkish & ISO date expressions (e.g., "2027-01-15", "25.12.2026",
+     * "15 Ocak 2027", "24 Aralık", "yarın", "bugün", "gelecek hafta", "pazartesi").
+     */
+    fun parseFlexibleTurkishDateIso(
+        rawText: String,
+        baseMillis: Long = System.currentTimeMillis()
+    ): String? {
+        val tr = Locale("tr", "TR")
+        val clean = rawText.trim()
+        if (clean.isEmpty()) return null
+        val lower = clean.lowercase(tr)
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+        // 1. ISO date yyyy-MM-dd
+        Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(clean)?.let { m ->
+            val y = m.groupValues[1].toIntOrNull() ?: return@let
+            val mo = m.groupValues[2].toIntOrNull() ?: return@let
+            val d = m.groupValues[3].toIntOrNull() ?: return@let
+            if (mo in 1..12 && d in 1..31) {
+                return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            }
+        }
+
+        // 2. Numeric dd.MM.yyyy / dd/MM/yyyy / dd-MM-yyyy
+        Regex("(\\d{1,2})[./-](\\d{1,2})[./-](\\d{2,4})").find(clean)?.let { m ->
+            val d = m.groupValues[1].toIntOrNull() ?: return@let
+            val mo = m.groupValues[2].toIntOrNull() ?: return@let
+            val yRaw = m.groupValues[3].toIntOrNull() ?: return@let
+            val y = if (yRaw < 100) 2000 + yRaw else yRaw
+            if (mo in 1..12 && d in 1..31) {
+                return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
+            }
+        }
+
+        // 3. Turkish month names (e.g. "15 Ocak 2027" or "24 Aralık")
+        val months = mapOf(
+            "ocak" to 1, "oca" to 1,
+            "şubat" to 2, "subat" to 2, "şub" to 2, "sub" to 2,
+            "mart" to 3, "mar" to 3,
+            "nisan" to 4, "nis" to 4,
+            "mayıs" to 5, "mayis" to 5, "may" to 5,
+            "haziran" to 6, "haz" to 6,
+            "temmuz" to 7, "tem" to 7,
+            "ağustos" to 8, "agustos" to 8, "ağu" to 8, "agu" to 8,
+            "eylül" to 9, "eylul" to 9, "eyl" to 9,
+            "ekim" to 10, "eki" to 10,
+            "kasım" to 11, "kasim" to 11, "kas" to 11,
+            "aralık" to 12, "aralik" to 12, "ara" to 12
+        )
+        val monthRegex = Regex("(\\d{1,2})\\s+([a-zçğıöşü]+)(?:\\s+(\\d{4}))?")
+        monthRegex.find(lower)?.let { m ->
+            val d = m.groupValues[1].toIntOrNull()
+            val mo = months[m.groupValues[2]]
+            if (d != null && d in 1..31 && mo != null) {
+                val nowCal = Calendar.getInstance().apply { timeInMillis = baseMillis }
+                val explicitYear = m.groupValues[3].toIntOrNull()
+                val year = explicitYear ?: run {
+                    val candidate = Calendar.getInstance().apply {
+                        set(nowCal.get(Calendar.YEAR), mo - 1, d, 9, 0, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    if (candidate.timeInMillis < baseMillis - 24 * 60 * 60 * 1000L) {
+                        nowCal.get(Calendar.YEAR) + 1
+                    } else {
+                        nowCal.get(Calendar.YEAR)
+                    }
+                }
+                return String.format(Locale.US, "%04d-%02d-%02d", year, mo, d)
+            }
+        }
+
+        // 4. Relative Turkish expressions
+        val cal = Calendar.getInstance().apply { timeInMillis = baseMillis }
+        when {
+            lower.contains("bugün") || lower.contains("bugun") -> return isoFmt.format(cal.time)
+            lower.contains("yarın") || lower.contains("yarin") -> {
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                return isoFmt.format(cal.time)
+            }
+            lower.contains("öbür gün") || lower.contains("ertesi gün") -> {
+                cal.add(Calendar.DAY_OF_YEAR, 2)
+                return isoFmt.format(cal.time)
+            }
+            lower.contains("haftaya") || lower.contains("gelecek hafta") || lower.contains("bir hafta") -> {
+                cal.add(Calendar.DAY_OF_YEAR, 7)
+                return isoFmt.format(cal.time)
+            }
+            lower.contains("iki hafta") || lower.contains("2 hafta") -> {
+                cal.add(Calendar.DAY_OF_YEAR, 14)
+                return isoFmt.format(cal.time)
+            }
+            lower.contains("gelecek ay") || lower.contains("bir ay") -> {
+                cal.add(Calendar.MONTH, 1)
+                return isoFmt.format(cal.time)
+            }
+        }
+
+        // 5. Turkish weekday names ("pazartesi", "salı", ...)
+        val weekdays = listOf(
+            "pazar" to Calendar.SUNDAY,
+            "pazartesi" to Calendar.MONDAY,
+            "salı" to Calendar.TUESDAY,
+            "sali" to Calendar.TUESDAY,
+            "çarşamba" to Calendar.WEDNESDAY,
+            "carsamba" to Calendar.WEDNESDAY,
+            "perşembe" to Calendar.THURSDAY,
+            "persembe" to Calendar.THURSDAY,
+            "cuma" to Calendar.FRIDAY,
+            "cumartesi" to Calendar.SATURDAY
+        ).sortedByDescending { it.first.length } // check "pazartesi" before "pazar"
+
+        weekdays.firstOrNull { lower.contains(it.first) }?.let { (_, targetDay) ->
+            var diff = targetDay - cal.get(Calendar.DAY_OF_WEEK)
+            if (diff <= 0) diff += 7
+            cal.add(Calendar.DAY_OF_YEAR, diff)
+            return isoFmt.format(cal.time)
+        }
+
+        return null
+    }
+
+    /**
+     * Converts meeting minutes (next meeting date, action items, dated decisions)
+     * into structured calendar events ready for Android Calendar insert or `.ics` export.
+     */
+    fun buildMeetingCalendarEvents(
+        result: AiMeetingMinutesResult,
+        baseMillis: Long = System.currentTimeMillis()
+    ): List<AiExtractedDeadline> {
+        val events = mutableListOf<AiExtractedDeadline>()
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+        if (result.nextMeetingDate.isNotBlank()) {
+            val nextIso = parseFlexibleTurkishDateIso(result.nextMeetingDate, baseMillis)
+            if (nextIso != null) {
+                val timeMatch = Regex("(\\d{1,2}:\\d{2})").find(result.nextMeetingDate)?.groupValues?.get(1).orEmpty()
+                events.add(
+                    AiExtractedDeadline(
+                        title = "Sonraki Toplantı: ${result.title.ifBlank { "Ekip Toplantısı" }}",
+                        dateIso = nextIso,
+                        timeText = timeMatch,
+                        eventType = DeadlineEventType.APPOINTMENT,
+                        notes = result.summary.take(180),
+                        suggestedReminderDaysBefore = 1
+                    )
+                )
+            }
+        }
+
+        val defaultTaskDate = Calendar.getInstance().apply {
+            timeInMillis = baseMillis
+            add(Calendar.DAY_OF_YEAR, 1)
+            if (get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY) add(Calendar.DAY_OF_YEAR, 2)
+            if (get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY) add(Calendar.DAY_OF_YEAR, 1)
+        }.let { isoFmt.format(it.time) }
+
+        result.actionItems.forEach { item ->
+            val parsedIso = parseFlexibleTurkishDateIso(item.dueDate, baseMillis)
+            val dateIso = parsedIso ?: defaultTaskDate
+            val timeMatch = Regex("(\\d{1,2}:\\d{2})").find(item.dueDate)?.groupValues?.get(1).orEmpty()
+            val notes = buildList {
+                if (item.owner.isNotBlank()) add("Sorumlu: ${item.owner}")
+                if (item.dueDate.isNotBlank() && parsedIso == null) add("Not tarihi: ${item.dueDate}")
+                if (result.title.isNotBlank()) add("Toplantı: ${result.title}")
+            }.joinToString(" • ")
+            events.add(
+                AiExtractedDeadline(
+                    title = item.task.take(90),
+                    dateIso = dateIso,
+                    timeText = timeMatch,
+                    eventType = DeadlineEventType.OTHER,
+                    notes = notes,
+                    suggestedReminderDaysBefore = 1
+                )
+            )
+        }
+
+        result.decisions.forEachIndexed { idx, decision ->
+            val parsedIso = parseFlexibleTurkishDateIso(decision, baseMillis) ?: return@forEachIndexed
+            events.add(
+                AiExtractedDeadline(
+                    title = "Karar ${idx + 1}: ${decision.take(70)}",
+                    dateIso = parsedIso,
+                    timeText = "",
+                    eventType = DeadlineEventType.OTHER,
+                    notes = decision,
+                    suggestedReminderDaysBefore = 0
+                )
+            )
+        }
+
+        return events
+    }
 }

@@ -1,0 +1,285 @@
+{
+  "entities": {
+    "CloudFolder": {
+      "title": "CloudFolder",
+      "description": "A user-owned document folder synchronized to Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the folder owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the folder."
+        },
+        "colorHex": {
+          "type": "string",
+          "description": "Hex color code for the folder badge."
+        },
+        "clientCreatedAt": {
+          "type": "integer",
+          "description": "Original client creation epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp (submitted via FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp (submitted via FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "colorHex",
+        "clientCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudDocument": {
+      "title": "CloudDocument",
+      "description": "A scanned document record with OCR text, tags, receipt metadata, and sync timestamps.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the document owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Document title."
+        },
+        "categoryKey": {
+          "type": "string",
+          "description": "DocumentCategory key (e.g. ALL, INVOICE, CONTRACT, ID, NOTE, OTHER)."
+        },
+        "folderSyncId": {
+          "type": "string",
+          "description": "Optional sync ID referencing a CloudFolder under users/{userId}/cloud_folders."
+        },
+        "watermarkText": {
+          "type": "string",
+          "description": "Optional watermark text."
+        },
+        "extractedText": {
+          "type": "string",
+          "description": "OCR extracted text bounded to 50,000 characters."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 20 string tags attached to this document."
+        },
+        "receiptMerchant": {
+          "type": "string",
+          "description": "Extracted receipt merchant name."
+        },
+        "receiptDate": {
+          "type": "string",
+          "description": "Extracted receipt date string."
+        },
+        "receiptVat": {
+          "type": "string",
+          "description": "Extracted VAT/KDV amount string."
+        },
+        "receiptTotal": {
+          "type": "string",
+          "description": "Extracted receipt total amount string."
+        },
+        "receiptCurrency": {
+          "type": "string",
+          "description": "Currency code (e.g. TL, USD, EUR)."
+        },
+        "reminderAt": {
+          "type": "integer",
+          "description": "Optional reminder timestamp in epoch milliseconds."
+        },
+        "reminderNote": {
+          "type": "string",
+          "description": "Optional reminder note."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the document is marked favorite."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the document is pinned."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether the document belongs to the locked vault."
+        },
+        "pageCount": {
+          "type": "integer",
+          "description": "Number of pages belonging to this document."
+        },
+        "deletedAt": {
+          "type": "integer",
+          "description": "Optional soft-delete timestamp in epoch milliseconds."
+        },
+        "clientCreatedAt": {
+          "type": "integer",
+          "description": "Original client creation epoch milliseconds."
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "Latest client modification epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp (submitted via FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp (submitted via FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "categoryKey",
+        "watermarkText",
+        "extractedText",
+        "tags",
+        "receiptMerchant",
+        "receiptDate",
+        "receiptVat",
+        "receiptTotal",
+        "receiptCurrency",
+        "reminderNote",
+        "favorite",
+        "pinned",
+        "locked",
+        "pageCount",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudPage": {
+      "title": "CloudPage",
+      "description": "An individual scanned page belonging to a CloudDocument, carrying transform metadata and bounded JPEG Base64 image data.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the page owner."
+        },
+        "docSyncId": {
+          "type": "string",
+          "description": "Sync ID of the parent CloudDocument."
+        },
+        "pageIndex": {
+          "type": "integer",
+          "description": "Zero-based page index inside the document."
+        },
+        "filterName": {
+          "type": "string",
+          "description": "Applied ScanFilter enum name."
+        },
+        "brightness": {
+          "type": "number",
+          "description": "Brightness adjustment (-1.0 to 1.0)."
+        },
+        "contrast": {
+          "type": "number",
+          "description": "Contrast multiplier (0.0 to 5.0)."
+        },
+        "rotationDegrees": {
+          "type": "integer",
+          "description": "Rotation in degrees (0 to 360)."
+        },
+        "quadTopLeftX": {
+          "type": "number"
+        },
+        "quadTopLeftY": {
+          "type": "number"
+        },
+        "quadTopRightX": {
+          "type": "number"
+        },
+        "quadTopRightY": {
+          "type": "number"
+        },
+        "quadBottomRightX": {
+          "type": "number"
+        },
+        "quadBottomRightY": {
+          "type": "number"
+        },
+        "quadBottomLeftX": {
+          "type": "number"
+        },
+        "quadBottomLeftY": {
+          "type": "number"
+        },
+        "aiDetected": {
+          "type": "boolean",
+          "description": "Whether corners were refined using AI."
+        },
+        "imageBase64": {
+          "type": "string",
+          "description": "Optional JPEG image encoded in Base64, compressed to stay safely below Firestore's 1MB document limit."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp (submitted via FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp (submitted via FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "docSyncId",
+        "pageIndex",
+        "filterName",
+        "brightness",
+        "contrast",
+        "rotationDegrees",
+        "quadTopLeftX",
+        "quadTopLeftY",
+        "quadTopRightX",
+        "quadTopRightY",
+        "quadBottomRightX",
+        "quadBottomRightY",
+        "quadBottomLeftX",
+        "quadBottomLeftY",
+        "aiDetected",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/cloud_folders/{folderSyncId}": {
+      "schema": {
+        "$ref": "#/entities/CloudFolder"
+      },
+      "description": "User-scoped folders synchronized with Firestore."
+    },
+    "/users/{userId}/cloud_documents/{docSyncId}": {
+      "schema": {
+        "$ref": "#/entities/CloudDocument"
+      },
+      "description": "User-scoped scanned documents metadata and OCR content synchronized with Firestore."
+    },
+    "/users/{userId}/cloud_pages/{pageSyncId}": {
+      "schema": {
+        "$ref": "#/entities/CloudPage"
+      },
+      "description": "User-scoped scanned page visuals and crop metadata synchronized with Firestore."
+    }
+  }
+}

@@ -97,6 +97,11 @@ sealed interface AiContractOutcome {
     data class Error(val message: String) : AiContractOutcome
 }
 
+sealed interface AiContractRevisionOutcome {
+    data class Success(val draft: AiContractRevisionDraft) : AiContractRevisionOutcome
+    data class Error(val message: String) : AiContractRevisionOutcome
+}
+
 sealed interface AiSearchableOcrOutcome {
     data class Success(val pageOcr: AiSearchablePageOcr) : AiSearchableOcrOutcome
     data class Error(val message: String) : AiSearchableOcrOutcome
@@ -110,6 +115,16 @@ sealed interface AiReplyDraftOutcome {
 sealed interface AiHandwritingOutcome {
     data class Success(val result: AiHandwritingResult) : AiHandwritingOutcome
     data class Error(val message: String) : AiHandwritingOutcome
+}
+
+sealed interface AiHandwritingTasksOutcome {
+    data class Success(val tasks: List<HandwritingTaskItem>) : AiHandwritingTasksOutcome
+    data class Error(val message: String) : AiHandwritingTasksOutcome
+}
+
+sealed interface AiHandwritingSummaryOutcome {
+    data class Success(val result: HandwritingSummaryResult) : AiHandwritingSummaryOutcome
+    data class Error(val message: String) : AiHandwritingSummaryOutcome
 }
 
 sealed interface AiDeadlineOutcome {
@@ -130,6 +145,11 @@ sealed interface AiStudyPackOutcome {
 sealed interface AiPlainLanguageOutcome {
     data class Success(val result: AiPlainLanguageResult) : AiPlainLanguageOutcome
     data class Error(val message: String) : AiPlainLanguageOutcome
+}
+
+sealed interface AiPlainExamplesOutcome {
+    data class Success(val items: List<PlainLanguageExampleItem>) : AiPlainExamplesOutcome
+    data class Error(val message: String) : AiPlainExamplesOutcome
 }
 
 sealed interface AiAudioSummaryOutcome {
@@ -177,10 +197,64 @@ sealed interface AiFormExtractOutcome {
     data class Error(val message: String) : AiFormExtractOutcome
 }
 
+sealed interface AiFormValidationOutcome {
+    data class Success(val result: AiFormValidationResult) : AiFormValidationOutcome
+    data class Error(val message: String) : AiFormValidationOutcome
+}
+
 sealed interface AiBilingualOutcome {
     data class Success(val result: AiBilingualTranslateResult) : AiBilingualOutcome
     data class Error(val message: String) : AiBilingualOutcome
 }
+
+sealed interface AiBilingualStudyOutcome {
+    data class Success(val result: AiBilingualStudyResult) : AiBilingualStudyOutcome
+    data class Error(val message: String) : AiBilingualStudyOutcome
+}
+
+sealed interface AiAnomalyScanOutcome {
+    data class Success(val result: AiAnomalyScanResult) : AiAnomalyScanOutcome
+    data class Error(val message: String) : AiAnomalyScanOutcome
+}
+
+sealed interface AiBudgetAnalysisOutcome {
+    data class Success(val result: AiBudgetAnalysisResult) : AiBudgetAnalysisOutcome
+    data class Error(val message: String) : AiBudgetAnalysisOutcome
+}
+
+data class AiOrganizeDocInput(
+    val documentId: Long,
+    val currentTitle: String,
+    val currentCategoryKey: String,
+    val ocrSnippet: String,
+    val currentTags: List<String>,
+    val coverBitmap: Bitmap? = null
+)
+
+sealed interface AiBatchOrganizeOutcome {
+    data class Success(val suggestions: List<AiOrganizeSuggestion>) : AiBatchOrganizeOutcome
+    data class Error(val message: String) : AiBatchOrganizeOutcome
+}
+
+data class ArchiveDocContext(
+    val documentId: Long,
+    val title: String,
+    val categoryLabel: String,
+    val dateLabel: String,
+    val tags: List<String>,
+    val ocrText: String
+)
+
+data class ArchiveAssistantReply(
+    val answerText: String,
+    val citedIds: List<Long>
+)
+
+sealed interface AiArchiveAskOutcome {
+    data class Success(val reply: ArchiveAssistantReply) : AiArchiveAskOutcome
+    data class Error(val message: String) : AiArchiveAskOutcome
+}
+
 
 
 /**
@@ -319,6 +393,37 @@ class AiDocumentAnalyzer {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL,
             generationConfig = textModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val contractRevisionSchema = Schema.obj(
+        properties = mapOf(
+            "proposedClause" to Schema.string(description = "Balanced, safer revised Turkish contract clause wording ready to replace the risky clause"),
+            "rationale" to Schema.string(description = "Short 1-2 sentence Turkish explanation of why this revision reduces risk"),
+            "replyMessage" to Schema.string(description = "Polite, professional Turkish message or email excerpt proposing this change to the counterparty")
+        )
+    )
+
+    private fun contractRevisionConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = contractRevisionSchema
+        maxOutputTokens = 2048
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryContractRevisionModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = contractRevisionConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackContractRevisionModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = contractRevisionConfig(ThinkingLevel.MINIMAL)
         )
     }
 
@@ -492,7 +597,7 @@ class AiDocumentAnalyzer {
                 items = Schema.obj(
                     properties = mapOf(
                         "category" to Schema.enumeration(
-                            values = listOf("TC_KIMLIK", "IBAN", "PHONE", "CARD_NO", "TAX_NO", "EMAIL", "ADDRESS", "SIGNATURE", "OTHER"),
+                            values = listOf("TC_KIMLIK", "IBAN", "PHONE", "CARD_NO", "TAX_NO", "EMAIL", "ADDRESS", "LICENSE_PLATE", "BIRTH_DATE", "PERSON_NAME", "SIGNATURE", "OTHER"),
                             description = "Type of sensitive personal or financial identifier detected"
                         ),
                         "maskedPreview" to Schema.string(
@@ -749,6 +854,89 @@ class AiDocumentAnalyzer {
         )
     }
 
+    private val handwritingTasksSchema = Schema.obj(
+        properties = mapOf(
+            "tasks" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string(description = "Actionable, concise Turkish task or event title"),
+                        "dueDateIso" to Schema.string(description = "Optional yyyy-MM-dd date if explicitly mentioned or clearly implied, else empty string"),
+                        "timeText" to Schema.string(description = "Optional HH:mm time if mentioned, else empty string"),
+                        "priority" to Schema.string(description = "One of: HIGH, MEDIUM, NORMAL"),
+                        "notes" to Schema.string(description = "Short Turkish context, person name, location, or amount")
+                    )
+                ),
+                description = "Extracted actionable tasks and calendar items from handwritten or typed notes"
+            )
+        )
+    )
+
+    private fun handwritingTasksModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = handwritingTasksSchema
+        maxOutputTokens = 3072
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryHandwritingTasksModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = handwritingTasksModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackHandwritingTasksModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = handwritingTasksModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val handwritingSummarySchema = Schema.obj(
+        properties = mapOf(
+            "headline" to Schema.string(description = "Clean short Turkish headline summarizing the handwritten notes"),
+            "executiveSummary" to Schema.string(description = "Structured, clear 2-4 sentence Turkish summary turning messy notes into polished prose"),
+            "keyTakeaways" to Schema.array(
+                items = Schema.string(description = "Concise key insight or decision in Turkish"),
+                description = "3 to 6 key takeaways"
+            ),
+            "checklistItems" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "text" to Schema.string(description = "Concrete checkable action item in Turkish"),
+                        "group" to Schema.string(description = "Short topic/category label such as Acil, Takip, Hazırlık, or Alışveriş")
+                    )
+                ),
+                description = "Actionable checklist extracted from the notes (up to 12 items)"
+            )
+        )
+    )
+
+    private fun handwritingSummaryModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = handwritingSummarySchema
+        maxOutputTokens = 3072
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryHandwritingSummaryModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = handwritingSummaryModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackHandwritingSummaryModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = handwritingSummaryModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
     private val compareSchema = Schema.obj(
         properties = mapOf(
             "summary" to Schema.string(description = "Concise 2-sentence Turkish summary of the overall differences between Document A and Document B"),
@@ -891,6 +1079,46 @@ class AiDocumentAnalyzer {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL,
             generationConfig = plainLanguageModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val plainExamplesSchema = Schema.obj(
+        properties = mapOf(
+            "examples" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "excerptOrClause" to Schema.string(description = "Risky, dense, or confusing passage/term from the document in Turkish"),
+                        "whatItMeans" to Schema.string(description = "Direct everyday Turkish explanation of what this means for the reader"),
+                        "realLifeExample" to Schema.string(description = "Concrete realistic daily-life scenario in Turkish (e.g. with simple numbers, dates, or 'Örneğin...')"),
+                        "watchOutNote" to Schema.string(description = "Short practical warning or question to double-check in Turkish"),
+                        "riskLevel" to Schema.string(description = "YUKSEK, ORTA, or BILGI")
+                    )
+                ),
+                description = "3 to 6 concrete examples clarifying the riskiest or hardest parts of the document"
+            )
+        )
+    )
+
+    private fun plainExamplesModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = plainExamplesSchema
+        maxOutputTokens = 3072
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryPlainExamplesModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = plainExamplesModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackPlainExamplesModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = plainExamplesModelConfig(ThinkingLevel.MINIMAL)
         )
     }
 
@@ -1066,14 +1294,25 @@ class AiDocumentAnalyzer {
                     )
                 )
             ),
-            "nextMeetingDate" to Schema.string(description = "Next meeting date/time if mentioned, else empty string")
+            "nextMeetingDate" to Schema.string(description = "Next meeting date/time if mentioned, else empty string"),
+            "durationHint" to Schema.string(description = "Estimated recording or meeting duration if discernible (e.g. '12 dk'), else empty string"),
+            "speakerTranscript" to Schema.array(
+                Schema.obj(
+                    properties = mapOf(
+                        "speaker" to Schema.string(description = "Speaker label in Turkish (e.g. 'Konuşmacı 1', or actual name/role if spoken)"),
+                        "timestamp" to Schema.string(description = "Timestamp hint if audio is provided (e.g. '00:45'), else empty string"),
+                        "statement" to Schema.string(description = "Concise, faithful Turkish summary/quote of what this speaker said")
+                    )
+                ),
+                description = "Speaker-separated chronological breakdown of key statements from audio or dialogue notes"
+            )
         )
     )
 
     private fun meetingMinutesModelConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = meetingMinutesSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = 6144
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -1274,6 +1513,51 @@ class AiDocumentAnalyzer {
         )
     }
 
+    private val formValidationSchema = Schema.obj(
+        properties = mapOf(
+            "readinessScore" to Schema.integer(description = "0 to 100 completeness and validity score of the form/ID data"),
+            "statusLabel" to Schema.string(description = "Short Turkish status label e.g. 'Başvuruya Hazır', 'Eksik Alan Var', 'Kritik Hata'"),
+            "summary" to Schema.string(description = "2 sentence Turkish executive assessment of completeness, format errors, and missing mandatory fields"),
+            "issues" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "fieldLabel" to Schema.string(description = "Affected or missing field name in Turkish"),
+                        "issue" to Schema.string(description = "Clear explanation of what is missing, illegible, expired, or improperly formatted"),
+                        "severity" to Schema.string(description = "Strictly one of: KRITIK, EKSIK, KONTROL"),
+                        "suggestion" to Schema.string(description = "Concrete action the user should take before submitting")
+                    )
+                ),
+                description = "List of missing mandatory fields, format mistakes (IBAN, TC Kimlik No, e-mail, phone, dates), or expired document warnings"
+            ),
+            "verifiedChecks" to Schema.array(
+                items = Schema.string(description = "Turkish confirmation of a field or check that looks valid and complete")
+            )
+        )
+    )
+
+    private fun formValidationModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = formValidationSchema
+        maxOutputTokens = 3072
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryFormValidationModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = formValidationModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackFormValidationModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = formValidationModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
     private val bilingualSchema = Schema.obj(
         properties = mapOf(
             "detectedSourceLanguage" to Schema.string(description = "Detected primary language name in Turkish (e.g., İngilizce, Almanca, Türkçe)"),
@@ -1320,6 +1604,204 @@ class AiDocumentAnalyzer {
     }
 
 
+
+    private val anomalyScanSchema = Schema.obj(
+        properties = mapOf(
+            "documentKind" to Schema.string(description = "Detected document kind in Turkish (e.g., Fatura, Abonelik Sözleşmesi, Banka Ekstresi, Kira Sözleşmesi)"),
+            "trustScore" to Schema.integer(description = "Financial transparency score from 0 to 100 (100 = completely transparent, lower = more hidden fees or anomalies)"),
+            "verdictSummary" to Schema.string(description = "2-3 sentence Turkish audit summary explaining overall fairness, billing accuracy, and red flags"),
+            "totalSuspiciousAmount" to Schema.string(description = "Estimated total suspicious/extra fee or discrepancy with currency if measurable (e.g., '1.450,00 TL'), or empty string if none"),
+            "findings" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string(description = "Short Turkish title of the anomaly or hidden fee"),
+                        "category" to Schema.string(description = "One of: HIDDEN_FEE, MATH_ERROR, AUTO_RENEWAL, PRICE_SPIKE, UNFAIR_TERM"),
+                        "severity" to Schema.string(description = "One of: HIGH, MEDIUM, LOW"),
+                        "amountOrImpact" to Schema.string(description = "Monetary amount, percentage, or penalty impact if stated; empty string otherwise"),
+                        "evidenceQuote" to Schema.string(description = "Exact short excerpt or line item from the document proving this finding"),
+                        "explanation" to Schema.string(description = "Clear Turkish explanation of why this is suspicious, inconsistent, or costly"),
+                        "actionAdvice" to Schema.string(description = "Concrete Turkish step the user can take (e.g., ask for fee waiver, verify VAT, send cancellation notice)")
+                    )
+                ),
+                description = "List of up to 12 detected hidden fees, math discrepancies, automatic renewal traps, or abnormal charges"
+            ),
+            "verifiedCleanPoints" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 5 things that checked out cleanly (e.g., VAT calculation matches subtotal, clear cancellation period)"
+            )
+        )
+    )
+
+    private fun anomalyModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = anomalyScanSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryAnomalyModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = anomalyModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackAnomalyModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = anomalyModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val budgetAnalysisSchema = Schema.obj(
+        properties = mapOf(
+            "summary" to Schema.string(description = "2-3 sentence Turkish executive summary of total expenses, VAT tax load, and monthly spending trend"),
+            "totalSpendText" to Schema.string(description = "Formatted total expense sum with currency (e.g., '14.850,00 TL')"),
+            "totalVatText" to Schema.string(description = "Formatted total VAT/KDV sum with currency (e.g., '2.475,00 TL')"),
+            "effectiveVatRateText" to Schema.string(description = "Effective overall VAT rate percentage (e.g., '%18,4 KDV')"),
+            "monthlyAverageText" to Schema.string(description = "Estimated monthly average spend with currency"),
+            "projectedMonthSpendText" to Schema.string(description = "Estimated end-of-month total spend with currency based on current month pace"),
+            "budgetStatusLabel" to Schema.string(description = "Short Turkish status label comparing pace vs budget target (e.g., 'Bütçe İçinde', 'Limite Yaklaşıyor', 'Bütçe Aşımı Riski', 'Hedef Girilmedi')"),
+            "taxDeductionSummary" to Schema.string(description = "1-2 sentence Turkish note on deductible business/tax VAT items vs non-deductible personal expenses"),
+            "potentialSavingsText" to Schema.string(description = "Estimated monthly savings range with currency if tips are followed (e.g., '1.200 – 1.800 TL/ay')"),
+            "categoryBreakdown" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "categoryName" to Schema.string(description = "Clear Turkish expense category name (e.g., Market & Gıda, Akaryakıt, Fatura & Abonelik, Yeme-İçme, Sağlık, Ofis/Teknoloji)"),
+                        "totalAmountText" to Schema.string(description = "Formatted category total with currency"),
+                        "sharePercent" to Schema.integer(description = "Percentage share of total spend (0..100)"),
+                        "vatRateHint" to Schema.string(description = "Typical VAT rate observed in this category (e.g., '%1 / %10 KDV', '%20 KDV')"),
+                        "note" to Schema.string(description = "Short Turkish insight on category cost or tax deductibility")
+                    )
+                ),
+                description = "Grouped expense breakdown sorted by highest spend first"
+            ),
+            "anomalies" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "title" to Schema.string(description = "Short Turkish title of the unusual expense, duplicate receipt, or spending spike"),
+                        "amountText" to Schema.string(description = "Amount involved with currency"),
+                        "reason" to Schema.string(description = "Concise Turkish explanation of why this stands out compared to the rest of the receipts"),
+                        "severity" to Schema.string(description = "YUKSEK, ORTA, or BILGI")
+                    )
+                ),
+                description = "Up to 5 detected spending anomalies, possible duplicate receipts, sudden spikes, or unusually high merchant totals"
+            ),
+            "alerts" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 4 Turkish budget, VAT discrepancy, or unusually high vendor spending alerts"
+            ),
+            "savingsTips" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 5 concrete Turkish actionable tips to reduce recurring bills, avoid spikes, or optimize VAT tracking"
+            )
+        )
+    )
+
+    private fun budgetModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = budgetAnalysisSchema
+        maxOutputTokens = 6144
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryBudgetModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = budgetModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackBudgetModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = budgetModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val batchOrganizeSchema = Schema.obj(
+        properties = mapOf(
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "documentId" to Schema.integer(description = "Exact numeric documentId from the input list"),
+                        "suggestedTitle" to Schema.string(description = "Clean, standardized concise Turkish title (2-6 words, e.g. 'Elektrik Faturası - Aralık', 'Kira Sözleşmesi')"),
+                        "suggestedCategory" to Schema.enumeration(
+                            values = listOf("INVOICE", "CONTRACT", "ID", "NOTES", "REPORT", "OTHER"),
+                            description = "Best matching document category code"
+                        ),
+                        "suggestedTags" to Schema.array(
+                            items = Schema.string(),
+                            description = "2 to 3 concise Turkish tags (1-2 words each)"
+                        ),
+                        "suggestedFolderName" to Schema.string(description = "Best matching existing folder name from the user's folder list, or a concise clean Turkish folder name like 'Faturalar', 'Sözleşmeler', 'Kimlik & Resmi'"),
+                        "reason" to Schema.string(description = "Very brief 1-phrase Turkish note explaining the suggestion")
+                    )
+                ),
+                description = "One organization suggestion per input document"
+            )
+        )
+    )
+
+    private fun batchOrganizeModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = batchOrganizeSchema
+        maxOutputTokens = 6144
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryBatchOrganizeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = batchOrganizeModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackBatchOrganizeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = batchOrganizeModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val archiveAskSchema = Schema.obj(
+        properties = mapOf(
+            "answer" to Schema.string(description = "Sorunun belgelere dayalı, net ve düzenli Türkçe yanıtı"),
+            "citedDocumentIds" to Schema.array(
+                items = Schema.integer(),
+                description = "Yanıtın dayandığı veya soruda referans verilen belgelerin documentId listesi"
+            )
+        )
+    )
+
+    private fun archiveAskModelConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = archiveAskSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryArchiveAskModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = archiveAskModelConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackArchiveAskModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = archiveAskModelConfig(ThinkingLevel.MINIMAL)
+        )
+    }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
@@ -1548,10 +2030,27 @@ class AiDocumentAnalyzer {
     }
 
     suspend fun polishOcrText(text: String): AiTextOutcome {
+        return repairOcrText(text, OcrRepairMode.SPELLING_PUNCTUATION)
+    }
+
+    suspend fun repairOcrText(text: String, mode: OcrRepairMode): AiTextOutcome {
         if (text.isBlank()) return AiTextOutcome.Error("Düzenlenecek metin boş.")
         return try {
-            val prompt = "Aşağıdaki OCR tarama çıktısındaki gereksiz satır kırılmalarını, bariz karakter/harf okuma hatalarını ve noktalama bozukluklarını " +
-                "metnin orijinal dilini ve anlamını koruyarak profesyonelce düzelt. Yeni bilgi ekleme, sadece temizlenmiş metni döndür:\n\n$text"
+            val instruction = when (mode) {
+                OcrRepairMode.SPELLING_PUNCTUATION ->
+                    "Aşağıdaki OCR tarama çıktısındaki bariz harf/karakter okuma hatalarını (ör. 0/O, 1/l/I, rn/m, bozuk Türkçe karakterler), " +
+                        "gereksiz boşlukları ve noktalama bozukluklarını metnin orijinal dilini ve anlamını koruyarak düzelt. " +
+                        "Yeni bilgi ekleme, sadece temizlenmiş metni döndür:"
+                OcrRepairMode.FORMAT_CLEAN ->
+                    "Aşağıdaki OCR tarama çıktısında satır sonlarında yanlışlıkla bölünmüş cümleleri birleştir, başlıkları belirginleştir, " +
+                        "maddeli listeleri ve paragrafları okunaklı ve düzenli hale getir. Sayıları, tarihleri ve anlamı kesinlikle değiştirme, " +
+                        "sadece düzenlenmiş metni döndür:"
+                OcrRepairMode.TABLE_REPAIR ->
+                    "Aşağıdaki OCR tarama çıktısında bozulmuş veya düz metne dönüşmüş tablo/sütun satırları varsa bunları temiz ve hizalı " +
+                        "Markdown tablosuna (| Sütun 1 | Sütun 2 | ...) dönüştür. Tablo dışı paragrafları ve tüm sayı/tarih/tutarları aynen koru, " +
+                        "yalnızca onarılmış metni döndür:"
+            }
+            val prompt = "$instruction\n\n$text"
             val result = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
                 val buffer = StringBuilder()
                 model.generateContentStream(prompt).collect { chunk ->
@@ -1565,13 +2064,13 @@ class AiDocumentAnalyzer {
                 AiTextOutcome.Success(result.trim())
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "AI polish timed out", e)
-            AiTextOutcome.Error("Metin düzenleme zaman aşımına uğradı.")
+            Log.e(TAG, "AI OCR repair timed out", e)
+            AiTextOutcome.Error("Akıllı metin onarımı zaman aşımına uğradı.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "AI polish failed", e)
-            AiTextOutcome.Error(e.localizedMessage ?: "Metin düzenlenemedi.")
+            Log.e(TAG, "AI OCR repair failed", e)
+            AiTextOutcome.Error(e.localizedMessage ?: "Metin onarılamadı.")
         }
     }
 
@@ -1703,7 +2202,8 @@ class AiDocumentAnalyzer {
         extractedText: String,
         sourceBitmap: Bitmap?,
         history: List<DocumentChatMessage>,
-        question: String
+        question: String,
+        formAuditSummary: String = ""
     ): AiTextOutcome {
         val trimmedQ = question.trim()
         if (trimmedQ.isEmpty()) return AiTextOutcome.Error("Lütfen bir soru yazın.")
@@ -1717,8 +2217,14 @@ class AiDocumentAnalyzer {
             val promptText = buildString {
                 appendLine("Sen bir belge analiz asistanısın. Yalnızca aşağıdaki belge içeriğine dayanarak açık, net ve Türkçe yanıt ver.")
                 appendLine("Belgede yer olmayan bilgileri uydurma; bulunmuyorsa \"Bu bilgi belgede yer almıyor\" şeklinde kısaca belirt.")
+                appendLine("Eğer bu belge bir form, dilekçe, sözleşme veya başvuru evrakıysa ve eksik/boş alan (imza, tarih, T.C. Kimlik No, adres, IBAN, boş satır vb.) görürsen kullanıcıyı mutlaka uyar.")
                 appendLine()
                 appendLine("Belge adı: $documentTitle")
+                if (formAuditSummary.isNotBlank()) {
+                    appendLine("Otomatik Form Eksik Alan Denetimi Özeti:")
+                    appendLine(formAuditSummary.take(1500))
+                    appendLine()
+                }
                 if (ocrBlock.isNotEmpty()) {
                     appendLine("Belgeden çıkarılan metin:")
                     appendLine(ocrBlock)
@@ -1859,6 +2365,47 @@ class AiDocumentAnalyzer {
         }
     }
 
+    suspend fun restorePerspectiveSkewAndGlareWithAi(sourceBitmap: Bitmap): AiImageCleanupOutcome {
+        val resized = DocumentImageProcessor.downscaleIfNeeded(sourceBitmap, 1536)
+        return try {
+            val promptContent = content {
+                image(resized)
+                text(
+                    "Perform full optical document restoration on this scanned page: " +
+                        "1) Rectify any remaining trapezoidal perspective distortion or camera tilt so page borders and paragraphs are strictly rectangular and flat. " +
+                        "2) Deskew crooked, slanted, or curved text lines so all lines run perfectly horizontal and parallel. " +
+                        "3) Completely eliminate flash hotspots, specular glare, glossy reflections, and uneven lighting across paper and ink. " +
+                        "Strictly preserve 100% of all original text, numbers, barcodes, stamps, tables, and signatures accurately without inventing, rewriting, or omitting any detail."
+                )
+            }
+            val response = withTimeout(60_000L) {
+                imageCleanupModel.generateContent(promptContent)
+            }
+            val imagePart = response.candidates.firstOrNull()
+                ?.content?.parts?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+            val restored = imagePart?.image
+            if (restored == null) {
+                AiImageCleanupOutcome.Error("Yapay zeka perspektif ve parlama düzeltmesi döndürmedi.")
+            } else {
+                AiImageCleanupOutcome.Success(restored)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "AI optical restore timed out", e)
+            AiImageCleanupOutcome.Error("YZ optik düzeltme zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: QuotaExceededException) {
+            Log.e(TAG, "AI optical restore quota exceeded", e)
+            AiImageCleanupOutcome.Error("YZ görsel düzeltme kotası aşıldı. Lütfen daha sonra tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "AI optical restore failed", e)
+            AiImageCleanupOutcome.Error(e.localizedMessage ?: "YZ ile perspektif, eğik yazı ve parlama düzeltilemedi.")
+        } finally {
+            if (resized !== sourceBitmap) resized.recycle()
+        }
+    }
+
     suspend fun extractTableData(sourceBitmap: Bitmap): AiTableOutcome {
         val resized = DocumentImageProcessor.downscaleIfNeeded(sourceBitmap, 1600)
         return try {
@@ -1952,18 +2499,21 @@ class AiDocumentAnalyzer {
             val promptContent = content {
                 image(resized)
                 text(
-                    "Bu belge görselindeki hassas kişisel, iletişim ve finansal verileri tespit et: " +
-                        "1) T.C. Kimlik Numarası / Kimlik Seri No (TC_KIMLIK), " +
+                    "Bu belge görselindeki hassas kişisel, iletişim, araç ve finansal verileri eksiksiz tespit et: " +
+                        "1) T.C. Kimlik Numarası / Kimlik Seri No / Pasaport No (TC_KIMLIK), " +
                         "2) IBAN / Banka Hesap Numarası (IBAN), " +
                         "3) Telefon / Cep / Faks Numarası (PHONE), " +
                         "4) Kredi veya Banka Kartı Numarası (CARD_NO), " +
                         "5) Vergi Numarası / MERSİS / Sicil No (TAX_NO), " +
                         "6) E-posta Adresi (EMAIL), " +
                         "7) Açık Ev / İş Adresi satırları (ADDRESS), " +
-                        "8) Islak İmza veya Kaşe Alanı (SIGNATURE). " +
+                        "8) Türkiye Araç Plakası (örn. 34 ABC 123) (LICENSE_PLATE), " +
+                        "9) Doğum Tarihi (BIRTH_DATE), " +
+                        "10) Kişi Adı ve Soyadı (özellikle kimlik, sözleşme, dilekçe veya imza üstü kişisel adlar) (PERSON_NAME), " +
+                        "11) Islak İmza veya Kaşe Alanı (SIGNATURE). " +
                         "Sadece hassas değerin bulunduğu kutuyu 0..1000 aralığında (left, top, right, bottom) tam kapsayacak şekilde döndür; " +
-                        "sayfanın başlık etiketini veya ilgisiz satırları kapsama. " +
-                        "maskedPreview alanında gizlilik için ortasını yıldızla (örn. 12***89 veya ah***@mail.com)."
+                        "alan etiketini veya ilgisiz satırları kapsama. " +
+                        "maskedPreview alanında gizlilik için ortasını yıldızla (örn. 12***89, TR45***12, 34***23 veya ah***@mail.com)."
                 )
             }
             val jsonString = runWithFallback(primaryPiiModel, fallbackPiiModel) { model ->
@@ -1980,7 +2530,7 @@ class AiDocumentAnalyzer {
             val itemsJson = json.optJSONArray("items")
             val detected = buildList {
                 if (itemsJson != null) {
-                    for (i in 0 until minOf(itemsJson.length(), 30)) {
+                    for (i in 0 until minOf(itemsJson.length(), 40)) {
                         val obj = itemsJson.optJSONObject(i) ?: continue
                         val rawLeft = (obj.optDouble("left", -1.0) / 1000.0).toFloat()
                         val rawTop = (obj.optDouble("top", -1.0) / 1000.0).toFloat()
@@ -2029,6 +2579,98 @@ class AiDocumentAnalyzer {
             AiPiiOutcome.Error(e.localizedMessage ?: "Gizli bilgiler taranamadı.")
         } finally {
             if (resized !== sourceBitmap) resized.recycle()
+        }
+    }
+
+    suspend fun generateContractRevision(
+        contractType: String,
+        summary: String,
+        clause: AiContractClause
+    ): AiContractRevisionOutcome {
+        return try {
+            val promptText = buildString {
+                appendLine("Bir sözleşme müzakere danışmanı gibi davran. Aşağıdaki riskli madde için dengeli ve daha güvenli bir revizyon metni ile karşı tarafa gönderilebilecek kibar bir yanıt taslağı hazırla.")
+                if (contractType.isNotBlank()) appendLine("Sözleşme türü: $contractType")
+                if (summary.isNotBlank()) appendLine("Kısa bağlam: $summary")
+                appendLine()
+                appendLine("Madde başlığı: ${clause.title}")
+                appendLine("Risk derecesi: ${clause.severity.label}")
+                if (clause.excerpt.isNotBlank()) appendLine("Mevcut metin: ${clause.excerpt}")
+                if (clause.explanation.isNotBlank()) appendLine("Risk açıklaması: ${clause.explanation}")
+                if (clause.recommendation.isNotBlank()) appendLine("Ön öneri: ${clause.recommendation}")
+                appendLine()
+                appendLine("Kurallar: Türkçe, açık ve resmi ama yapıcı bir dil kullan. Hukuki danışmanlık iddiası olmadan doğrudan kullanılabilir taslak metinler üret.")
+            }
+            val jsonString = runWithFallback(primaryContractRevisionModel, fallbackContractRevisionModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiContractRevisionOutcome.Error("Revizyon önerisi oluşturulamadı.")
+            }
+            val json = JSONObject(jsonString)
+            AiContractRevisionOutcome.Success(
+                AiContractRevisionDraft(
+                    clauseTitle = clause.title,
+                    proposedClause = json.optString("proposedClause", "").trim(),
+                    rationale = json.optString("rationale", "").trim(),
+                    replyMessage = json.optString("replyMessage", "").trim()
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            AiContractRevisionOutcome.Error("Revizyon önerisi zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Contract clause revision failed", e)
+            AiContractRevisionOutcome.Error(e.localizedMessage ?: "Revizyon önerisi üretilemedi.")
+        }
+    }
+
+    suspend fun generateContractNegotiationReply(
+        contractType: String,
+        summary: String,
+        clauses: List<AiContractClause>
+    ): AiTextOutcome {
+        if (clauses.isEmpty()) {
+            return AiTextOutcome.Error("Yanıt taslağı için riskli madde bulunamadı.")
+        }
+        return try {
+            val promptText = buildString {
+                appendLine("Aşağıdaki sözleşme incelemesinde tespit edilen riskli maddeler için karşı tarafa gönderilebilecek profesyonel, yapıcı ve maddeler halinde düzenlenmiş bir Türkçe revizyon/müzakere e-posta taslağı yaz.")
+                if (contractType.isNotBlank()) appendLine("Sözleşme türü: $contractType")
+                if (summary.isNotBlank()) appendLine("Genel özet: $summary")
+                appendLine()
+                appendLine("Revizyon istenecek maddeler:")
+                clauses.forEachIndexed { idx, c ->
+                    appendLine("${idx + 1}. [${c.severity.label}] ${c.title}: ${c.explanation}")
+                    if (c.recommendation.isNotBlank()) appendLine("   Öneri: ${c.recommendation}")
+                }
+                appendLine()
+                appendLine("E-posta konusu ile başla, kısa bir selamlama, numaralı madde değişiklik talepleri ve nazik bir kapanış içersin. Markdown kullanma.")
+            }
+            val result = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }.trim()
+            if (result.isBlank()) {
+                AiTextOutcome.Error("Müzakere taslağı boş döndü.")
+            } else {
+                AiTextOutcome.Success(result)
+            }
+        } catch (e: TimeoutCancellationException) {
+            AiTextOutcome.Error("Müzakere taslağı zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Contract negotiation reply failed", e)
+            AiTextOutcome.Error(e.localizedMessage ?: "Müzakere taslağı oluşturulamadı.")
         }
     }
 
@@ -2370,6 +3012,155 @@ class AiDocumentAnalyzer {
         }
     }
 
+    suspend fun extractTasksFromNotes(
+        notesText: String,
+        title: String = ""
+    ): AiHandwritingTasksOutcome {
+        val clean = notesText.trim().take(10_000)
+        if (clean.isBlank()) {
+            return AiHandwritingTasksOutcome.Error("Görev çıkarmak için metin boş olamaz.")
+        }
+        val todayIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        return try {
+            val promptText = buildString {
+                appendLine("Aşağıdaki el yazısı veya toplantı notlarını incele. Tüm yapılacak görevleri, takip maddelerini, randevuları ve ödemeleri düzenli bir görev listesi ve takvim öğesi olarak çıkar.")
+                appendLine("Bugünün tarihi: $todayIso")
+                if (title.isNotBlank()) appendLine("Not başlığı: $title")
+                appendLine()
+                appendLine("Metin:")
+                appendLine(clean)
+                appendLine()
+                appendLine("Kurallar:")
+                appendLine("1. Başlıklar kısa, eylem odaklı ve Türkçe olsun.")
+                appendLine("2. Metinde tarih/gün (örn. yarın, gelecek pazartesi, 25 Mayıs) varsa yyyy-MM-dd olarak dueDateIso alanına yaz; tarih yoksa dueDateIso boş kalsın.")
+                appendLine("3. Saat varsa HH:mm olarak timeText alanına yaz; yoksa boş kalsın.")
+                appendLine("4. Acil/son tarih/ödeme/kritik işler için priority = HIGH, olağan takip için MEDIUM, bilgi/düşük öncelik için NORMAL seç.")
+                appendLine("5. Sadece metinde gerçekten geçen maddeleri çıkar, uydurma madde ekleme.")
+            }
+            val jsonString = runWithFallback(primaryHandwritingTasksModel, fallbackHandwritingTasksModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiHandwritingTasksOutcome.Error("Görev analizi boş yanıt döndürdü.")
+            }
+            val json = JSONObject(jsonString)
+            val arr = json.optJSONArray("tasks")
+            val tasks = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val taskTitle = o.optString("title", "").trim()
+                        if (taskTitle.isBlank()) continue
+                        val rawDate = o.optString("dueDateIso", "").trim()
+                        val validDate = if (rawDate.isNotBlank() && CalendarEventHelper.parseIsoDateToMillis(rawDate) != null) rawDate else ""
+                        add(
+                            HandwritingTaskItem(
+                                id = "hw_task_${i}_${taskTitle.hashCode()}",
+                                title = taskTitle,
+                                dueDateIso = validDate,
+                                timeText = o.optString("timeText", "").trim(),
+                                priority = TaskPriority.fromKey(o.optString("priority", "NORMAL")),
+                                notes = o.optString("notes", "").trim()
+                            )
+                        )
+                    }
+                }
+            }.take(20)
+            AiHandwritingTasksOutcome.Success(tasks)
+        } catch (e: TimeoutCancellationException) {
+            AiHandwritingTasksOutcome.Error("Görev çıkarma zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Task extraction from notes failed", e)
+            AiHandwritingTasksOutcome.Error(e.localizedMessage ?: "Görevler çıkarılamadı.")
+        }
+    }
+
+    suspend fun generateHandwritingSummaryAndChecklist(
+        notesText: String,
+        title: String = ""
+    ): AiHandwritingSummaryOutcome {
+        val clean = notesText.trim().take(12_000)
+        if (clean.isBlank()) {
+            return AiHandwritingSummaryOutcome.Error("Özet ve kontrol listesi için metin boş olamaz.")
+        }
+        return try {
+            val promptText = buildString {
+                appendLine("Aşağıdaki el yazısı notlarını düzenle. Dağınık cümleleri akıcı ve temiz bir DÜZENLİ ÖZET haline getir, ana çıkarımları listele ve hemen uygulanabilir bir KONTROL LİSTESİ çıkar.")
+                if (title.isNotBlank()) appendLine("Not başlığı: $title")
+                appendLine()
+                appendLine("Not metni:")
+                appendLine(clean)
+                appendLine()
+                appendLine("Kurallar:")
+                appendLine("1. headline kısa ve açıklayıcı Türkçe başlık olsun.")
+                appendLine("2. executiveSummary 2-4 net cümlede notun bütününü toplasın.")
+                appendLine("3. keyTakeaways 3-6 maddelik önemli karar/bilgi listesi olsun.")
+                appendLine("4. checklistItems alanındaki her öğe işaretlenebilir kısa bir aksiyon/kontrol maddesi olsun ve group alanında kısa kategori etiketi (örn. Acil, Hazırlık, Takip, Genel) taşısın.")
+                appendLine("5. Metinde olmayan bilgi veya tarih uydurma.")
+            }
+            val jsonString = runWithFallback(primaryHandwritingSummaryModel, fallbackHandwritingSummaryModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiHandwritingSummaryOutcome.Error("Düzenli özet yanıtı boş döndü.")
+            }
+            val json = JSONObject(jsonString)
+            val takeArr = json.optJSONArray("keyTakeaways")
+            val takeaways = buildList {
+                if (takeArr != null) {
+                    for (i in 0 until minOf(takeArr.length(), 8)) {
+                        val s = takeArr.optString(i, "").trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+            val checkArr = json.optJSONArray("checklistItems")
+            val checklist = buildList {
+                if (checkArr != null) {
+                    for (i in 0 until minOf(checkArr.length(), 15)) {
+                        val o = checkArr.optJSONObject(i) ?: continue
+                        val text = o.optString("text", "").trim()
+                        if (text.isEmpty()) continue
+                        add(
+                            HandwritingChecklistItem(
+                                id = "hw_chk_${i}_${text.hashCode()}",
+                                text = text,
+                                group = o.optString("group", "").trim()
+                            )
+                        )
+                    }
+                }
+            }
+            val result = HandwritingSummaryResult(
+                headline = json.optString("headline", "").trim().ifBlank { title.ifBlank { "Düzenli Not Özeti" } },
+                executiveSummary = json.optString("executiveSummary", "").trim(),
+                keyTakeaways = takeaways,
+                checklistItems = checklist
+            )
+            if (result.executiveSummary.isBlank() && result.checklistItems.isEmpty() && result.keyTakeaways.isEmpty()) {
+                return AiHandwritingSummaryOutcome.Error("Notlardan özet veya kontrol listesi üretilemedi.")
+            }
+            AiHandwritingSummaryOutcome.Success(result)
+        } catch (e: TimeoutCancellationException) {
+            AiHandwritingSummaryOutcome.Error("Özet ve kontrol listesi zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Handwriting summary failed", e)
+            AiHandwritingSummaryOutcome.Error(e.localizedMessage ?: "Düzenli özet oluşturulamadı.")
+        }
+    }
+
     suspend fun extractDeadlines(
         sourceBitmap: Bitmap?,
         extraOcrText: String = "",
@@ -2564,6 +3355,131 @@ class AiDocumentAnalyzer {
         }
     }
 
+    suspend fun generateTargetedStudyPack(
+        sourceBitmap: Bitmap?,
+        extraOcrText: String = "",
+        documentTitle: String = "",
+        weakTopics: List<String>,
+        missedQuestions: List<String>,
+        flashcardCount: Int = 5,
+        quizCount: Int = 4
+    ): AiStudyPackOutcome {
+        val cleanText = extraOcrText.trim().take(10_000)
+        if (sourceBitmap == null && cleanText.isEmpty() && weakTopics.isEmpty() && missedQuestions.isEmpty()) {
+            return AiStudyPackOutcome.Error("Pekiştirme üretmek için belge veya zorlanılan konu bilgisi gereklidir.")
+        }
+        val resized = sourceBitmap?.let { DocumentImageProcessor.downscaleIfNeeded(it, 1536) }
+        return try {
+            val promptText = buildString {
+                appendLine("Öğrencinin zorlandığı veya yanlış yanıtladığı konulara özel Türkçe PEKİŞTİRME çalışma seti ve sade konu anlatımı oluştur.")
+                if (documentTitle.isNotBlank()) appendLine("Belge başlığı: $documentTitle")
+                if (weakTopics.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Zorlanılan kart / konu başlıkları:")
+                    weakTopics.take(12).forEach { appendLine("- $it") }
+                }
+                if (missedQuestions.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Yanlış yanıtlanan test soruları:")
+                    missedQuestions.take(10).forEach { appendLine("- $it") }
+                }
+                if (cleanText.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Kaynak ders metni:")
+                    appendLine(cleanText)
+                }
+                appendLine()
+                appendLine("Kurallar:")
+                appendLine("1. title alanında 'Pekiştirme: ...' şeklinde odak başlığı ver.")
+                appendLine("2. overview alanında zorlanılan noktaları en sade, akılda kalıcı ve adım adım dille açıkla (3-5 net cümle).")
+                appendLine("3. Tam olarak $flashcardCount adet hedefe yönelik yeni pekiştirme kartı üret (front: soru/ipucu, back: akılda kalıcı net açıklama, topic: alt başlık).")
+                appendLine("4. Tam olarak $quizCount adet önceki sorulardan farklı, 4 şıklı yeni çoktan seçmeli test sorusu üret; her soruya öğretici explanation ekle.")
+            }
+
+            val promptContent = content {
+                if (resized != null) image(resized)
+                text(promptText)
+            }
+
+            val jsonString = runWithFallback(primaryStudyPackModel, fallbackStudyPackModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiStudyPackOutcome.Error("Pekiştirme seti yanıtı boş döndü.")
+            }
+            val json = JSONObject(jsonString)
+            val cardsArr = json.optJSONArray("flashcards")
+            val flashcards = buildList {
+                if (cardsArr != null) {
+                    for (i in 0 until cardsArr.length()) {
+                        val o = cardsArr.optJSONObject(i) ?: continue
+                        val front = o.optString("front", "").trim()
+                        val back = o.optString("back", "").trim()
+                        if (front.isNotEmpty() && back.isNotEmpty()) {
+                            add(
+                                StudyFlashcard(
+                                    front = front,
+                                    back = back,
+                                    topic = o.optString("topic", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            val quizArr = json.optJSONArray("quizQuestions")
+            val quizQuestions = buildList {
+                if (quizArr != null) {
+                    for (i in 0 until quizArr.length()) {
+                        val o = quizArr.optJSONObject(i) ?: continue
+                        val q = o.optString("question", "").trim()
+                        val optArr = o.optJSONArray("options") ?: continue
+                        val opts = buildList {
+                            for (j in 0 until optArr.length()) {
+                                val opt = optArr.optString(j, "").trim()
+                                if (opt.isNotEmpty()) add(opt)
+                            }
+                        }
+                        if (q.isNotEmpty() && opts.size >= 2) {
+                            add(
+                                StudyQuizQuestion(
+                                    question = q,
+                                    options = opts.take(4),
+                                    correctIndex = o.optInt("correctIndex", 0).coerceIn(0, (opts.size - 1).coerceAtMost(3)),
+                                    explanation = o.optString("explanation", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            if (flashcards.isEmpty() && quizQuestions.isEmpty()) {
+                return AiStudyPackOutcome.Error("Bu konular için pekiştirme içeriği üretilemedi.")
+            }
+            AiStudyPackOutcome.Success(
+                AiStudyPackResult(
+                    title = json.optString("title", "Pekiştirme Çalışma Seti").trim().ifBlank { "Pekiştirme Çalışma Seti" },
+                    overview = json.optString("overview", "").trim(),
+                    flashcards = flashcards,
+                    quizQuestions = quizQuestions
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            AiStudyPackOutcome.Error("Pekiştirme üretimi zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Targeted study pack generation failed", e)
+            AiStudyPackOutcome.Error(e.localizedMessage ?: "Pekiştirme seti oluşturulamadı.")
+        } finally {
+            if (resized !== sourceBitmap) resized?.recycle()
+        }
+    }
+
     suspend fun generateStudyPack(
         sourceBitmap: Bitmap?,
         extraOcrText: String = "",
@@ -2685,6 +3601,133 @@ class AiDocumentAnalyzer {
         }
     }
 
+    suspend fun generateMultipleChoiceQuiz(
+        sourceBitmap: Bitmap?,
+        extraOcrText: String = "",
+        documentTitle: String = "",
+        quizCount: Int = 8,
+        difficultyLabel: String = "Orta"
+    ): AiStudyPackOutcome {
+        val cleanText = extraOcrText.trim().take(14_000)
+        if (sourceBitmap == null && cleanText.isEmpty()) {
+            return AiStudyPackOutcome.Error("Quiz oluşturmak için belge görseli veya metin gereklidir.")
+        }
+        val clampedCount = quizCount.coerceIn(3, 15)
+        val resized = sourceBitmap?.let { DocumentImageProcessor.downscaleIfNeeded(it, 1536) }
+        return try {
+            val promptText = buildString {
+                appendLine("Bu belge veya ders/toplantı notunu dikkatle analiz et ve Türkçe olarak tam $clampedCount adet çoktan seçmeli quiz sorusu üret.")
+                appendLine("Zorluk seviyesi: $difficultyLabel")
+                if (documentTitle.isNotBlank()) {
+                    appendLine("Kaynak başlık: $documentTitle")
+                }
+                if (cleanText.isNotEmpty()) {
+                    appendLine()
+                    appendLine("İçerik metni:")
+                    appendLine(cleanText)
+                }
+                appendLine()
+                appendLine("Kurallar:")
+                appendLine("1. flashcards dizisine en fazla 3 adet kısa özet kavram kartı ekle (asıl odak quizQuestions olsun).")
+                appendLine("2. quizQuestions dizisinde TAM OLARAK $clampedCount adet 4 şıklı çoktan seçmeli soru üret.")
+                appendLine("3. Her soruda options tam 4 gerçekçi şık içersin, correctIndex 0..3 arası olsun.")
+                appendLine("4. Doğru şıkları dengeli dağıt; her soruda tek bir kesin doğru yanıt olsun.")
+                appendLine("5. Her sorunun explanation alanında neden doğru olduğunu 1-2 net cümleyle açıkla.")
+                appendLine("6. Sadece verilen metin veya görselde geçen bilgilere dayan, uydurma bilgi ekleme.")
+            }
+
+            val promptContent = content {
+                if (resized != null) image(resized)
+                text(promptText)
+            }
+
+            val jsonString = runWithFallback(primaryStudyPackModel, fallbackStudyPackModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiStudyPackOutcome.Error("Quiz yanıtı boş döndü.")
+            }
+
+            val json = JSONObject(jsonString)
+            val cardsArr = json.optJSONArray("flashcards")
+            val flashcards = buildList {
+                if (cardsArr != null) {
+                    for (i in 0 until cardsArr.length()) {
+                        val o = cardsArr.optJSONObject(i) ?: continue
+                        val front = o.optString("front", "").trim()
+                        val back = o.optString("back", "").trim()
+                        if (front.isNotEmpty() && back.isNotEmpty()) {
+                            add(
+                                StudyFlashcard(
+                                    front = front,
+                                    back = back,
+                                    topic = o.optString("topic", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            val quizArr = json.optJSONArray("quizQuestions")
+            val quizQuestions = buildList {
+                if (quizArr != null) {
+                    for (i in 0 until quizArr.length()) {
+                        val o = quizArr.optJSONObject(i) ?: continue
+                        val q = o.optString("question", "").trim()
+                        val optArr = o.optJSONArray("options") ?: continue
+                        val opts = buildList {
+                            for (j in 0 until optArr.length()) {
+                                val opt = optArr.optString(j, "").trim()
+                                if (opt.isNotEmpty()) add(opt)
+                            }
+                        }
+                        if (q.isNotEmpty() && opts.size >= 2) {
+                            add(
+                                StudyQuizQuestion(
+                                    question = q,
+                                    options = opts.take(4),
+                                    correctIndex = o.optInt("correctIndex", 0).coerceIn(0, (opts.size - 1).coerceAtMost(3)),
+                                    explanation = o.optString("explanation", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (quizQuestions.isEmpty()) {
+                return AiStudyPackOutcome.Error("Bu içerikten çoktan seçmeli soru üretilemedi.")
+            }
+
+            AiStudyPackOutcome.Success(
+                AiStudyPackResult(
+                    title = json.optString("title", "").trim().ifBlank {
+                        if (documentTitle.isNotBlank()) "$documentTitle — Quiz ($difficultyLabel)" else "Çoktan Seçmeli Quiz"
+                    },
+                    overview = json.optString("overview", "").trim(),
+                    flashcards = flashcards,
+                    quizQuestions = quizQuestions
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            AiStudyPackOutcome.Error("Quiz oluşturma zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Multiple-choice quiz generation failed", e)
+            AiStudyPackOutcome.Error(e.localizedMessage ?: "Quiz oluşturulamadı.")
+        } finally {
+            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+                resized.recycle()
+            }
+        }
+    }
+
     suspend fun simplifyToPlainTurkish(
         sourceBitmap: Bitmap?,
         extraOcrText: String = "",
@@ -2792,6 +3835,96 @@ class AiDocumentAnalyzer {
             if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
+        }
+    }
+
+    suspend fun generatePlainLanguageExamples(
+        domain: PlainLanguageDomain,
+        title: String,
+        result: AiPlainLanguageResult,
+        ocrText: String = ""
+    ): AiPlainExamplesOutcome {
+        return try {
+            val promptText = buildString {
+                appendLine("Aşağıdaki sade Türkçe belge özetinde kullanıcı için RİSKLİ, YAPTIRIMLI veya ANLAŞILMASI ZOR olan 4 ila 6 noktayı seç ve her biri için gerçek hayattan somut örnekli açıklama üret.")
+                appendLine("Belge türü: ${domain.label}")
+                if (title.isNotBlank()) appendLine("Belge başlığı: $title")
+                appendLine()
+                appendLine("Sade özet:")
+                appendLine(result.plainSummary)
+                if (result.keyPoints.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Önemli noktalar:")
+                    result.keyPoints.forEach { appendLine("- $it") }
+                }
+                if (result.glossary.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Zor terimler:")
+                    result.glossary.forEach { appendLine("- ${it.term}: ${it.plainMeaning}") }
+                }
+                if (ocrText.isNotBlank()) {
+                    appendLine()
+                    appendLine("Belge metni (alıntı için):")
+                    appendLine(ocrText.trim().take(6_000))
+                }
+                appendLine()
+                appendLine("Kurallar:")
+                appendLine("1. Her öğede excerptOrClause kısa bir madde/ifade/terim olsun.")
+                appendLine("2. realLifeExample alanında 'Örneğin...' ile başlayan somut, günlük hayatta yaşanabilecek sade bir senaryo ver (gerekirse basit rakam veya tarihle somutlaştır, ama belgedeki resmi bir veri gibi sunma).")
+                appendLine("3. riskLevel yalnızca YUKSEK, ORTA veya BILGI olsun.")
+                appendLine("4. Tıbbi veya hukuki kesin teşhis/hüküm verme; açıklayıcı ve sakin ol.")
+            }
+
+            val jsonString = runWithFallback(primaryPlainExamplesModel, fallbackPlainExamplesModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiPlainExamplesOutcome.Error("Örnekli açıklama yanıtı boş döndü.")
+            }
+            val json = JSONObject(jsonString)
+            val arr = json.optJSONArray("examples")
+            val items = buildList {
+                if (arr != null) {
+                    for (i in 0 until minOf(arr.length(), 8)) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val excerpt = o.optString("excerptOrClause", "").trim()
+                        val means = o.optString("whatItMeans", "").trim()
+                        val example = o.optString("realLifeExample", "").trim()
+                        if (excerpt.isEmpty() && example.isEmpty()) continue
+                        val rawRisk = o.optString("riskLevel", "ORTA").trim().uppercase()
+                        val normalizedRisk = when {
+                            rawRisk.contains("YUK") || rawRisk.contains("YÜK") || rawRisk.contains("HIGH") -> "YUKSEK"
+                            rawRisk.contains("BIL") || rawRisk.contains("BİL") || rawRisk.contains("LOW") || rawRisk.contains("INFO") -> "BILGI"
+                            else -> "ORTA"
+                        }
+                        add(
+                            PlainLanguageExampleItem(
+                                excerptOrClause = excerpt.ifBlank { "Belge Maddesi ${i + 1}" },
+                                whatItMeans = means,
+                                realLifeExample = example,
+                                watchOutNote = o.optString("watchOutNote", "").trim(),
+                                riskLevel = normalizedRisk
+                            )
+                        )
+                    }
+                }
+            }
+            if (items.isEmpty()) {
+                AiPlainExamplesOutcome.Error("Bu belge için örnekli açıklama çıkarılamadı.")
+            } else {
+                AiPlainExamplesOutcome.Success(items)
+            }
+        } catch (e: TimeoutCancellationException) {
+            AiPlainExamplesOutcome.Error("Örnekli açıklama zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Plain language examples failed", e)
+            AiPlainExamplesOutcome.Error(e.localizedMessage ?: "Örnekli açıklama üretilemedi.")
         }
     }
 
@@ -3103,30 +4236,44 @@ class AiDocumentAnalyzer {
     suspend fun extractMeetingMinutes(
         sourceBitmap: Bitmap?,
         extraText: String = "",
-        documentTitle: String = ""
+        documentTitle: String = "",
+        audioBytes: ByteArray? = null,
+        audioMimeType: String = "audio/mp4"
     ): AiMeetingMinutesOutcome {
         val cleanText = extraText.trim().take(14_000)
-        if (sourceBitmap == null && cleanText.isEmpty()) {
-            return AiMeetingMinutesOutcome.Error("Analiz için toplantı notu görseli veya metni gereklidir.")
+        val hasAudio = audioBytes != null && audioBytes.isNotEmpty()
+        if (sourceBitmap == null && cleanText.isEmpty() && !hasAudio) {
+            return AiMeetingMinutesOutcome.Error("Analiz için toplantı ses kaydı, görseli veya metni gereklidir.")
+        }
+        if (audioBytes != null && audioBytes.size > 18 * 1024 * 1024) {
+            return AiMeetingMinutesOutcome.Error("Ses kaydı 18 MB sınırını aşıyor. Lütfen daha kısa veya sıkıştırılmış bir ses dosyası seçin.")
         }
         val resized = sourceBitmap?.let { DocumentImageProcessor.downscaleIfNeeded(it, 1536) }
         return try {
             val promptText = buildString {
-                appendLine("Bu toplantı notunu, tutanağı veya el yazısı sayfa görüntüsünü dikkatle incele ve yapılandırılmış Türkçe toplantı özeti çıkar.")
-                if (documentTitle.isNotBlank()) appendLine("Belge başlığı: $documentTitle")
+                if (hasAudio) {
+                    appendLine("Bu toplantı ses kaydını dikkatle dinle; konuşmacıları birbirinden ayırarak (diarization) yapılandırılmış Türkçe toplantı tutanağı, karar özeti ve görev listesi çıkar.")
+                } else {
+                    appendLine("Bu toplantı notunu, tutanağı veya el yazısı sayfa görüntüsünü dikkatle incele ve yapılandırılmış Türkçe toplantı özeti çıkar.")
+                }
+                if (documentTitle.isNotBlank()) appendLine("Belge / Kayıt başlığı: $documentTitle")
                 if (cleanText.isNotEmpty()) {
                     appendLine()
-                    appendLine("Toplantı metni:")
+                    appendLine("Ek toplantı metni:")
                     appendLine(cleanText)
                 }
                 appendLine()
                 appendLine("Kurallar:")
-                appendLine("1. summary: 2-3 cümlelik net bir özet yaz.")
-                appendLine("2. decisions: Alınan somut kararları madde madde yaz.")
-                appendLine("3. actionItems: Yapılacak görevleri (task), varsa sorumluyu (owner) ve varsa hedef tarihi (dueDate) çıkar.")
-                appendLine("4. Belgede olmayan kişi, karar veya tarih uydurma.")
+                appendLine("1. summary: 2-4 cümlelik net bir yönetici özeti yaz.")
+                appendLine("2. speakerTranscript: Ses kaydı veya konuşma varsa konuşmacıları tutarlı etiketlerle ('Konuşmacı 1', 'Konuşmacı 2' veya konuşmada geçen isim/rol) ayırıp zaman damgası (mümkünse '01:15') ve özlü Türkçe beyanlarla sırala.")
+                appendLine("3. decisions: Alınan somut kararları maddeler halinde yaz.")
+                appendLine("4. actionItems: Yapılacak görevleri (task), varsa sorumluyu (owner) ve varsa hedef tarihi (dueDate) çıkar.")
+                appendLine("5. Kaynakta olmayan kişi, karar veya tarih uydurma.")
             }
             val promptContent = content {
+                if (audioBytes != null && audioBytes.isNotEmpty()) {
+                    inlineData(audioBytes, audioMimeType)
+                }
                 if (resized != null) image(resized)
                 text(promptText)
             }
@@ -3155,7 +4302,7 @@ class AiDocumentAnalyzer {
             val actionArr = json.optJSONArray("actionItems")
             val actions = buildList {
                 if (actionArr != null) {
-                    for (i in 0 until minOf(actionArr.length(), 20)) {
+                    for (i in 0 until minOf(actionArr.length(), 25)) {
                         val obj = actionArr.optJSONObject(i) ?: continue
                         val task = obj.optString("task", "").trim()
                         if (task.isEmpty()) continue
@@ -3170,16 +4317,36 @@ class AiDocumentAnalyzer {
                 }
             }
 
+            val speakerArr = json.optJSONArray("speakerTranscript")
+            val speakerSegments = buildList {
+                if (speakerArr != null) {
+                    for (i in 0 until minOf(speakerArr.length(), 40)) {
+                        val obj = speakerArr.optJSONObject(i) ?: continue
+                        val statement = obj.optString("statement", "").trim()
+                        if (statement.isEmpty()) continue
+                        add(
+                            MeetingSpeakerSegment(
+                                speaker = obj.optString("speaker", "Konuşmacı").trim().ifBlank { "Konuşmacı" },
+                                timestamp = obj.optString("timestamp", "").trim(),
+                                statement = statement
+                            )
+                        )
+                    }
+                }
+            }
+
             val result = AiMeetingMinutesResult(
                 title = json.optString("title", "").trim().ifBlank { documentTitle.ifBlank { "Toplantı Özeti" } },
                 summary = json.optString("summary", "").trim(),
                 attendees = readStringList("attendees", 15),
-                decisions = readStringList("decisions", 15),
+                decisions = readStringList("decisions", 20),
                 actionItems = actions,
-                nextMeetingDate = json.optString("nextMeetingDate", "").trim()
+                nextMeetingDate = json.optString("nextMeetingDate", "").trim(),
+                speakerTranscript = speakerSegments,
+                durationHint = json.optString("durationHint", "").trim()
             )
             if (!result.hasContent) {
-                return AiMeetingMinutesOutcome.Error("Metinden belirgin bir karar veya görev özeti çıkarılamadı.")
+                return AiMeetingMinutesOutcome.Error("Kaynaktan belirgin bir konuşma, karar veya görev özeti çıkarılamadı.")
             }
             AiMeetingMinutesOutcome.Success(result)
         } catch (e: TimeoutCancellationException) {
@@ -3573,6 +4740,111 @@ class AiDocumentAnalyzer {
         }
     }
 
+    suspend fun validateFormFields(
+        extractedResult: AiFormExtractResult,
+        templateType: FormTemplateType,
+        extraText: String
+    ): AiFormValidationOutcome {
+        return try {
+            val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr", "TR"))
+                .format(java.util.Date())
+            val prompt = buildString {
+                appendLine("Sen titiz bir resmi evrak, başvuru formu ve kimlik doğrulama uzmanısın.")
+                appendLine("Bugünün tarihi: $todayStr")
+                appendLine("Aşağıda çıkarılmış form/kimlik verilerini eksiklik, tutarsızlık, geçerlilik tarihi ve biçim hataları açısından denetle.")
+                appendLine("Belge Şablonu: ${templateType.label}")
+                appendLine("Tespit Edilen Tür: ${extractedResult.documentType}")
+                appendLine("Ad Soyad: ${extractedResult.holderName.ifBlank { "(BOŞ)" }}")
+                appendLine("Kimlik / Belge No: ${extractedResult.identifierNumber.ifBlank { "(BOŞ)" }}")
+                appendLine("Veriliş Tarihi: ${extractedResult.issueDate.ifBlank { "(BOŞ)" }}")
+                appendLine("Son Geçerlilik Tarihi: ${extractedResult.expiryDate.ifBlank { "(BOŞ)" }}")
+                appendLine("Veren Makam: ${extractedResult.issuingAuthority.ifBlank { "(BOŞ)" }}")
+                if (extractedResult.fields.isNotEmpty()) {
+                    appendLine("Diğer Alanlar:")
+                    extractedResult.fields.forEach { f ->
+                        appendLine("- ${f.label}: ${f.value}")
+                    }
+                }
+                if (extraText.isNotBlank()) {
+                    appendLine("Ham OCR / Ek Metin (kısaltılmış):")
+                    appendLine(extraText.take(2500))
+                }
+                appendLine()
+                appendLine("DENETİM KURALLARI:")
+                appendLine("1. Belge türüne göre zorunlu alanların eksik olup olmadığını kontrol et (örn. imza, tarih, adres, iletişim, T.C. Kimlik No, seri no, geçerlilik tarihi).")
+                appendLine("2. Biçim kontrolü yap: T.C. Kimlik No 11 hane mi, IBAN TR ile başlayıp 26 karakter mi, e-posta ve telefon formatı mantıklı mı, veriliş tarihi geçerlilik tarihinden önce mi?")
+                appendLine("3. Son geçerlilik tarihi bugünden geçmişse veya 90 günden az kalmışsa mutlaka uyar.")
+                appendLine("4. Her sorun için severity değeri kesinlikle KRITIK, EKSIK veya KONTROL olsun.")
+                appendLine("5. Eksik/hatalı hiçbir şeyi gizleme ama doğru görünen kritik kontrolleri verifiedChecks listesinde göster.")
+                appendLine("6. Tüm çıktıyı sade ve net Türkçe yaz.")
+            }
+            val jsonString = runWithFallback(primaryFormValidationModel, fallbackFormValidationModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiFormValidationOutcome.Error("Form kontrol yanıtı boş döndü.")
+            }
+            val json = JSONObject(jsonString)
+            val issuesArr = json.optJSONArray("issues")
+            val issues = buildList {
+                if (issuesArr != null) {
+                    for (i in 0 until minOf(issuesArr.length(), 20)) {
+                        val obj = issuesArr.optJSONObject(i) ?: continue
+                        val fieldLabel = obj.optString("fieldLabel", "").trim()
+                        val issue = obj.optString("issue", "").trim()
+                        if (fieldLabel.isNotEmpty() || issue.isNotEmpty()) {
+                            add(
+                                FormValidationIssue(
+                                    fieldLabel = fieldLabel.ifBlank { "Genel Kontrol" },
+                                    issue = issue,
+                                    severity = obj.optString("severity", "EKSIK").trim().uppercase(java.util.Locale.US),
+                                    suggestion = obj.optString("suggestion", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            val verifiedArr = json.optJSONArray("verifiedChecks")
+            val verified = buildList {
+                if (verifiedArr != null) {
+                    for (i in 0 until minOf(verifiedArr.length(), 12)) {
+                        val s = verifiedArr.optString(i, "").trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+            val res = AiFormValidationResult(
+                readinessScore = json.optInt("readinessScore", 70).coerceIn(0, 100),
+                statusLabel = json.optString("statusLabel", "").trim().ifBlank {
+                    when {
+                        issues.any { it.severity == "KRITIK" } -> "Kritik Hata"
+                        issues.isNotEmpty() -> "Eksik Alan Var"
+                        else -> "Başvuruya Hazır"
+                    }
+                },
+                summary = json.optString("summary", "").trim(),
+                issues = issues,
+                verifiedChecks = verified
+            )
+            if (!res.hasContent) {
+                return AiFormValidationOutcome.Error("Form kontrol sonucu üretilemedi.")
+            }
+            AiFormValidationOutcome.Success(res)
+        } catch (e: TimeoutCancellationException) {
+            AiFormValidationOutcome.Error("Form kontrolü zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Form validation failed", e)
+            AiFormValidationOutcome.Error(e.localizedMessage ?: "Form kontrolü yapılamadı.")
+        }
+    }
+
     suspend fun generateBilingualTranslation(
         sourceBitmap: Bitmap?,
         extraText: String = "",
@@ -3676,4 +4948,1021 @@ class AiDocumentAnalyzer {
             }
         }
     }
+
+    private val bilingualStudySchema = Schema.obj(
+        properties = mapOf(
+            "glossary" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "sourceTerm" to Schema.string(description = "Original term or phrase from source text"),
+                        "translatedTerm" to Schema.string(description = "Equivalent term in target language"),
+                        "explanation" to Schema.string(description = "Short, clear Turkish explanation and context"),
+                        "category" to Schema.string(description = "Short label e.g. Hukuk, Teknik, Finans, Deyim")
+                    )
+                ),
+                description = "Key domain terms, idioms, or legal/technical phrases"
+            ),
+            "sentenceNotes" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "sectionIndex" to Schema.integer(description = "1-based index of the matching section"),
+                        "sentenceFocus" to Schema.string(description = "Short excerpt of the sentence or phrase explained"),
+                        "explanation" to Schema.string(description = "Clear Turkish breakdown of nuance, grammar, or legal/practical meaning")
+                    )
+                ),
+                description = "Sentence-by-sentence explanations for key or tricky lines"
+            )
+        )
+    )
+
+    private val primaryBilingualStudyModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = bilingualStudySchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
+    private val fallbackBilingualStudyModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = bilingualStudySchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            }
+        )
+    }
+
+    suspend fun generateBilingualGlossaryAndNotes(
+        sourceLang: String,
+        targetLang: String,
+        sections: List<BilingualSection>
+    ): AiBilingualStudyOutcome {
+        if (sections.isEmpty()) {
+            return AiBilingualStudyOutcome.Error("Önce iki dilli çeviri oluşturun.")
+        }
+        return try {
+            val promptText = buildString {
+                appendLine("Aşağıdaki iki dilli çeviri ($sourceLang → $targetLang) için öğrenmeyi kolaylaştıran bir TERİM SÖZLÜĞÜ ve CÜMLE CÜMLE AÇIKLAMA rehberi hazırla.")
+                appendLine("1. glossary listesinde 6–12 arası önemli terim, deyim, hukuki/finansal veya teknik ifade çıkar. Açıklamaları akıcı Türkçe yaz.")
+                appendLine("2. sentenceNotes listesinde en dikkat çekici veya anlaşılması zor cümleler için sectionIndex (1'den başlayan), sentenceFocus (kısa alıntı) ve Türkçe sade açıklama (explanation) üret.")
+                appendLine()
+                sections.take(16).forEach { sec ->
+                    appendLine("[Bölüm ${sec.sectionIndex}]")
+                    appendLine("Orijinal: ${sec.sourceParagraph}")
+                    appendLine("Çeviri: ${sec.translatedParagraph}")
+                    appendLine()
+                }
+            }
+            val jsonString = runWithFallback(primaryBilingualStudyModel, fallbackBilingualStudyModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiBilingualStudyOutcome.Error("Sözlük ve açıklama yanıtı boş döndü.")
+            }
+            val json = JSONObject(jsonString)
+            val glossaryArr = json.optJSONArray("glossary")
+            val glossary = buildList {
+                if (glossaryArr != null) {
+                    for (i in 0 until minOf(glossaryArr.length(), 15)) {
+                        val o = glossaryArr.optJSONObject(i) ?: continue
+                        val src = o.optString("sourceTerm", "").trim()
+                        val dst = o.optString("translatedTerm", "").trim()
+                        if (src.isNotEmpty() && dst.isNotEmpty()) {
+                            add(
+                                BilingualGlossaryTerm(
+                                    sourceTerm = src,
+                                    translatedTerm = dst,
+                                    explanation = o.optString("explanation", "").trim(),
+                                    category = o.optString("category", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            val notesArr = json.optJSONArray("sentenceNotes")
+            val notes = buildList {
+                if (notesArr != null) {
+                    for (i in 0 until minOf(notesArr.length(), 16)) {
+                        val o = notesArr.optJSONObject(i) ?: continue
+                        val focus = o.optString("sentenceFocus", "").trim()
+                        val expl = o.optString("explanation", "").trim()
+                        val idx = o.optInt("sectionIndex", 1).coerceAtLeast(1)
+                        if (expl.isNotEmpty()) {
+                            add(
+                                BilingualSentenceNote(
+                                    sectionIndex = idx,
+                                    sentenceFocus = focus,
+                                    explanation = expl
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            if (glossary.isEmpty() && notes.isEmpty()) {
+                return AiBilingualStudyOutcome.Error("Terim veya açıklama çıkarılamadı.")
+            }
+            AiBilingualStudyOutcome.Success(
+                AiBilingualStudyResult(glossary = glossary, sentenceNotes = notes)
+            )
+        } catch (e: TimeoutCancellationException) {
+            AiBilingualStudyOutcome.Error("Sözlük üretimi zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Bilingual glossary failed", e)
+            AiBilingualStudyOutcome.Error(e.localizedMessage ?: "Sözlük ve açıklama üretilemedi.")
+        }
+    }
+
+    suspend fun scanForAnomaliesAndHiddenFees(
+        sourceBitmap: Bitmap?,
+        extraText: String = "",
+        documentTitle: String = ""
+    ): AiAnomalyScanOutcome {
+        val cleanText = extraText.trim().take(14_000)
+        if (sourceBitmap == null && cleanText.isEmpty()) {
+            return AiAnomalyScanOutcome.Error("Anomali taraması için belge görseli veya metni gereklidir.")
+        }
+        val resized = sourceBitmap?.let { DocumentImageProcessor.downscaleIfNeeded(it, 1536) }
+        return try {
+            val promptText = buildString {
+                appendLine("Sen bir finansal denetim ve sözleşme müfettişisin. Bu fatura, makbuz, ekstre veya sözleşmede gizli ücretleri, beklenmedik komisyonları, matematik/KDV hesaplama tutarsızlıklarını, otomatik yenileme tuzaklarını, olağandışı fiyat artışlarını ve tek taraflı cezai şartları tara.")
+                if (documentTitle.isNotBlank()) appendLine("Belge başlığı: $documentTitle")
+                if (cleanText.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Belge metni / OCR içeriği:")
+                    appendLine(cleanText)
+                }
+                appendLine()
+                appendLine("Denetim kuralları:")
+                appendLine("1. Sayıları ve ara toplam + KDV = genel toplam eşitliğini mutlaka kontrol et; sapma varsa MATH_ERROR olarak raporla.")
+                appendLine("2. Hizmet bedeli, dosya masrafı, gecikme faizi, bakım ücreti, otomatik yenileme/cayma bedeli gibi kalemleri HIDDEN_FEE veya AUTO_RENEWAL olarak yakala.")
+                appendLine("3. Her bulguda belgeden birebir kısa bir kanıt alıntısı (evidenceQuote) ve uygulanabilir bir Türkçe aksiyon önerisi (actionAdvice) yaz.")
+                appendLine("4. Belge gerçekten temizse sahte sorun üretme; trustScore'u yüksek ver (85-100) ve verifiedCleanPoints altında doğrulanmış temiz noktaları listele.")
+            }
+
+            val promptContent = content {
+                if (resized != null) image(resized)
+                text(promptText)
+            }
+
+            val jsonString = runWithFallback(primaryAnomalyModel, fallbackAnomalyModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+
+            if (jsonString.isBlank()) {
+                return AiAnomalyScanOutcome.Error("Anomali taraması yanıtı boş döndü.")
+            }
+
+            val json = JSONObject(jsonString)
+            val cleanArr = json.optJSONArray("verifiedCleanPoints")
+            val cleanPoints = buildList {
+                if (cleanArr != null) {
+                    for (i in 0 until minOf(cleanArr.length(), 6)) {
+                        val s = cleanArr.optString(i, "").trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+
+            val findingsArr = json.optJSONArray("findings")
+            val findings = buildList {
+                if (findingsArr != null) {
+                    for (i in 0 until minOf(findingsArr.length(), 14)) {
+                        val obj = findingsArr.optJSONObject(i) ?: continue
+                        val title = obj.optString("title", "").trim()
+                        val explanation = obj.optString("explanation", "").trim()
+                        if (title.isEmpty() && explanation.isEmpty()) continue
+                        add(
+                            DocumentAnomalyFinding(
+                                id = "anom_${i + 1}",
+                                title = title.ifBlank { "Tespit Edilen Bulgu ${i + 1}" },
+                                category = AnomalyCategory.fromKey(obj.optString("category")),
+                                severity = AnomalySeverity.fromKey(obj.optString("severity")),
+                                amountOrImpact = obj.optString("amountOrImpact", "").trim(),
+                                evidenceQuote = obj.optString("evidenceQuote", "").trim(),
+                                explanation = explanation,
+                                actionAdvice = obj.optString("actionAdvice", "").trim()
+                            )
+                        )
+                    }
+                }
+            }
+
+            val result = AiAnomalyScanResult(
+                documentTitle = documentTitle.ifBlank { "Finansal & Sözleşme Denetimi" },
+                documentKind = json.optString("documentKind", "").trim().ifBlank { "Fatura / Sözleşme" },
+                trustScore = json.optInt("trustScore", 75).coerceIn(0, 100),
+                verdictSummary = json.optString("verdictSummary", "").trim(),
+                totalSuspiciousAmount = json.optString("totalSuspiciousAmount", "").trim(),
+                findings = findings,
+                verifiedCleanPoints = cleanPoints
+            )
+            if (!result.hasContent) {
+                return AiAnomalyScanOutcome.Error("Belgede denetlenecek yeterli finansal veya sözleşme verisi bulunamadı.")
+            }
+            AiAnomalyScanOutcome.Success(result)
+        } catch (e: TimeoutCancellationException) {
+            AiAnomalyScanOutcome.Error("Anomali taraması zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Anomaly scan failed", e)
+            AiAnomalyScanOutcome.Error(e.localizedMessage ?: "Gizli ücret ve anomali taraması başarısız oldu.")
+        } finally {
+            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+                resized.recycle()
+            }
+        }
+    }
+
+    suspend fun generateAnomalyDisputeLetter(
+        documentTitle: String,
+        result: AiAnomalyScanResult,
+        selectedFindings: List<DocumentAnomalyFinding>
+    ): AiTextOutcome {
+        val activeFindings = selectedFindings.ifEmpty { result.findings }
+        if (activeFindings.isEmpty()) {
+            return AiTextOutcome.Error("İtiraz metni oluşturmak için en az bir bulgu gereklidir.")
+        }
+        return try {
+            val promptText = buildString {
+                appendLine("Aşağıdaki belge denetim bulgularına dayanarak ilgili kuruma, bankaya, satıcıya veya hizmet sağlayıcıya gönderilebilecek resmi, net, ölçülü ve kanıt dayanaklı bir Türkçe İTİRAZ / İNCELEME TALEBİ DİLEKÇESİ taslağı yaz.")
+                appendLine("Belge başlığı: ${documentTitle.ifBlank { result.documentTitle.ifBlank { "Denetlenen Belge" } }}")
+                if (result.documentKind.isNotBlank()) appendLine("Belge türü: ${result.documentKind}")
+                if (result.totalSuspiciousAmount.isNotBlank()) appendLine("Şüpheli / ek tutar etkisi: ${result.totalSuspiciousAmount}")
+                appendLine()
+                appendLine("Dayanak bulgular:")
+                activeFindings.take(10).forEachIndexed { idx, f ->
+                    appendLine("${idx + 1}. [${f.severity.label}] ${f.title} (${f.category.label})")
+                    if (f.amountOrImpact.isNotBlank()) appendLine("   Tutar/Etki: ${f.amountOrImpact}")
+                    if (f.evidenceQuote.isNotBlank()) appendLine("   Belge alıntısı: \"${f.evidenceQuote}\"")
+                    if (f.explanation.isNotBlank()) appendLine("   Gerekçe: ${f.explanation}")
+                    if (f.actionAdvice.isNotBlank()) appendLine("   Talep/Öneri: ${f.actionAdvice}")
+                }
+                appendLine()
+                appendLine("Format kuralları:")
+                appendLine("- Başlık: İTİRAZ VE DÜZELTME TALEBİ (veya Konu satırı)")
+                appendLine("- Tarih, Ad Soyad, T.C./Müşteri No, Belge/Fatura No gibi doldurulacak yerleri köşeli parantez içinde bırak ([Tarih], [Ad Soyad] vb.).")
+                appendLine("- Her itiraz maddesini numaralandır ve belgedeki kanıt alıntısına atıf yap.")
+                appendLine("- Sonuç bölümünde yazılı dönüş, tutar düzeltmesi/iadesi ve gerekirse Tüketici Hakem Heyeti / ilgili mercilere başvuru hakkının saklı tutulduğunu nazikçe belirt.")
+                appendLine("- Markdown karakterleri (*, #) kullanma.")
+            }
+            val text = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }.trim()
+            if (text.isBlank()) {
+                AiTextOutcome.Error("İtiraz metni boş döndü.")
+            } else {
+                AiTextOutcome.Success(text)
+            }
+        } catch (e: TimeoutCancellationException) {
+            AiTextOutcome.Error("İtiraz metni zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Anomaly dispute letter failed", e)
+            AiTextOutcome.Error(e.localizedMessage ?: "İtiraz metni oluşturulamadı.")
+        }
+    }
+
+    suspend fun analyzeReceiptsAndBudget(
+        receiptLines: List<String>,
+        currency: String,
+        monthlyBudgetLimit: Double?,
+        currentMonthSpend: Double,
+        dayOfMonth: Int,
+        daysInMonth: Int
+    ): AiBudgetAnalysisOutcome {
+        if (receiptLines.isEmpty()) {
+            return AiBudgetAnalysisOutcome.Error("KDV ve bütçe analizi için en az bir fiş veya fatura gereklidir.")
+        }
+        return try {
+            val promptText = buildString {
+                appendLine("Sen bir Türkiye mali müşaviri ve kişisel bütçe analistisin. Aşağıdaki taranmış fiş ve faturaları inceleyip KDV dağılımını, gider türlerini ve aylık bütçe gidişatını analiz et.")
+                appendLine("Para birimi: $currency")
+                appendLine("Bu ayın mevcut harcaması: ${String.format(java.util.Locale.US, "%.2f", currentMonthSpend)} $currency (Ayın $dayOfMonth / $daysInMonth. günü)")
+                if (monthlyBudgetLimit != null && monthlyBudgetLimit > 0.0) {
+                    appendLine("Kullanıcının aylık bütçe hedefi: ${String.format(java.util.Locale.US, "%.2f", monthlyBudgetLimit)} $currency")
+                } else {
+                    appendLine("Kullanıcı henüz aylık bütçe limiti girmedi (budgetStatusLabel için 'Hedef Girilmedi' veya trend notu ver).")
+                }
+                appendLine()
+                appendLine("--- FİŞ VE FATURA KAYITLARI ---")
+                receiptLines.take(60).forEachIndexed { idx, line ->
+                    appendLine("${idx + 1}. $line")
+                }
+                appendLine()
+                appendLine("Analiz kuralları:")
+                appendLine("1. Fişlerdeki satıcı adı, OCR metni ve mevcut KDV/tutar bilgilerine bakarak gerçekçi gider türlerine ayır (Market & Gıda, Akaryakıt & Ulaşım, Fatura & Abonelik, Yeme & İçme, Sağlık, Ofis/Teknoloji vb.).")
+                appendLine("2. KDV bilgisi eksik olan kayıtlar varsa Türkiye'deki standart KDV oranlarına (%1 gıda temel, %10 yeme-içme/sağlık, %20 akaryakıt/elektronik/genel) göre tahmin veya kontrol notu ekle.")
+                appendLine("3. Eğer aylık bütçe hedefi verilmişse bu ayın gidişatını ($dayOfMonth/$daysInMonth gün hızı üzerinden) ay sonu tahminiyle karşılaştır ve risk varsa alerts altında uyar.")
+                appendLine("4. Aynı gün/tutarlı olası mükerrer fişleri, ortalama fiş tutarının çok üstündeki ani sıçramaları, yüksek sıklıktaki küçük harcamaları ve beklenmedik KDV/ücretleri anomalies listesinde belirt.")
+                appendLine("5. potentialSavingsText alanında uygulanabilir tasarruf adımlarıyla aylık tahmini kazanç aralığını yaz ve savingsTips altında somut, ölçülen verilere dayalı öneriler ver.")
+                appendLine("6. Tüm metinler net, pratik ve doğal Türkçe olsun; verilen rakamlarla çelişen sahte sayılar uydurma.")
+            }
+
+            val jsonString = runWithFallback(primaryBudgetModel, fallbackBudgetModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(content { text(promptText) }).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+
+            if (jsonString.isBlank()) {
+                return AiBudgetAnalysisOutcome.Error("YZ KDV ve bütçe analizi yanıtı boş döndü.")
+            }
+
+            val json = JSONObject(jsonString)
+
+            fun readStringArray(key: String, maxItems: Int): List<String> {
+                val arr = json.optJSONArray(key) ?: return emptyList()
+                return buildList {
+                    for (i in 0 until minOf(arr.length(), maxItems)) {
+                        val value = arr.optString(i, "").trim()
+                        if (value.isNotEmpty()) add(value)
+                    }
+                }
+            }
+
+            val catArr = json.optJSONArray("categoryBreakdown")
+            val categories = buildList {
+                if (catArr != null) {
+                    for (i in 0 until minOf(catArr.length(), 10)) {
+                        val obj = catArr.optJSONObject(i) ?: continue
+                        val catName = obj.optString("categoryName", "").trim()
+                        val amtText = obj.optString("totalAmountText", "").trim()
+                        if (catName.isNotEmpty() || amtText.isNotEmpty()) {
+                            add(
+                                AiExpenseCategoryInsight(
+                                    categoryName = catName.ifBlank { "Diğer Gider" },
+                                    totalAmountText = amtText,
+                                    sharePercent = obj.optInt("sharePercent", 0).coerceIn(0, 100),
+                                    vatRateHint = obj.optString("vatRateHint", "").trim(),
+                                    note = obj.optString("note", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            val anomArr = json.optJSONArray("anomalies")
+            val anomalies = buildList {
+                if (anomArr != null) {
+                    for (i in 0 until minOf(anomArr.length(), 6)) {
+                        val obj = anomArr.optJSONObject(i) ?: continue
+                        val t = obj.optString("title", "").trim()
+                        val r = obj.optString("reason", "").trim()
+                        if (t.isEmpty() && r.isEmpty()) continue
+                        val rawSev = obj.optString("severity", "ORTA").trim().uppercase()
+                        val normSev = when {
+                            rawSev.contains("YUK") || rawSev.contains("YÜK") || rawSev.contains("HIGH") -> "YUKSEK"
+                            rawSev.contains("BIL") || rawSev.contains("BİL") || rawSev.contains("LOW") -> "BILGI"
+                            else -> "ORTA"
+                        }
+                        add(
+                            AiSpendingAnomalyItem(
+                                title = t.ifBlank { "Anormal Harcama" },
+                                amountText = obj.optString("amountText", "").trim(),
+                                reason = r,
+                                severity = normSev
+                            )
+                        )
+                    }
+                }
+            }
+
+            val result = AiBudgetAnalysisResult(
+                summary = json.optString("summary", "").trim(),
+                totalSpendText = json.optString("totalSpendText", "").trim(),
+                totalVatText = json.optString("totalVatText", "").trim(),
+                effectiveVatRateText = json.optString("effectiveVatRateText", "").trim(),
+                monthlyAverageText = json.optString("monthlyAverageText", "").trim(),
+                projectedMonthSpendText = json.optString("projectedMonthSpendText", "").trim(),
+                budgetStatusLabel = json.optString("budgetStatusLabel", "").trim(),
+                taxDeductionSummary = json.optString("taxDeductionSummary", "").trim(),
+                potentialSavingsText = json.optString("potentialSavingsText", "").trim(),
+                categoryBreakdown = categories,
+                anomalies = anomalies,
+                alerts = readStringArray("alerts", 5),
+                savingsTips = readStringArray("savingsTips", 6)
+            )
+            if (!result.hasContent) {
+                return AiBudgetAnalysisOutcome.Error("Faturalardan anlamlı bir KDV ve bütçe raporu oluşturulamadı.")
+            }
+            AiBudgetAnalysisOutcome.Success(result)
+        } catch (e: TimeoutCancellationException) {
+            AiBudgetAnalysisOutcome.Error("KDV ve bütçe analizi zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Receipt budget analysis failed", e)
+            AiBudgetAnalysisOutcome.Error(e.localizedMessage ?: "KDV ve bütçe analizi oluşturulamadı.")
+        }
+    }
+
+    suspend fun suggestBatchDocumentOrganization(
+        inputs: List<AiOrganizeDocInput>,
+        existingFolderNames: List<String>
+    ): AiBatchOrganizeOutcome {
+        if (inputs.isEmpty()) {
+            return AiBatchOrganizeOutcome.Error("Düzenlenecek belge bulunamadı.")
+        }
+        val resizedBitmaps = mutableListOf<Bitmap>()
+        return try {
+            val capped = inputs.take(15)
+            val promptText = buildString {
+                appendLine("Sen bir akıllı dijital belge arşiv yöneticisisin. Aşağıdaki belgeleri inceleyerek her biri için temiz ve standart bir Türkçe başlık, doğru kategori, 2-3 etiket ve en uygun klasör öner.")
+                if (existingFolderNames.isNotEmpty()) {
+                    appendLine("Kullanıcının mevcut klasörleri: ${existingFolderNames.joinToString(", ")}")
+                    appendLine("Mümkün olduğunda önce mevcut klasörlerden uygun olanı seç; hiçbiri uymuyorsa kısa, genel bir Türkçe klasör adı öner (ör. Faturalar, Sözleşmeler, Kimlikler, Sağlık, Eğitim, Notlar).")
+                } else {
+                    appendLine("Her belge türü için kısa ve düzenli bir Türkçe klasör adı öner (ör. Faturalar, Sözleşmeler, Kimlikler, Raporlar, Notlar).")
+                }
+                appendLine()
+                appendLine("--- DÜZENLENECEK BELGELER ---")
+                capped.forEachIndexed { idx, item ->
+                    appendLine("Belge #${idx + 1} | documentId=${item.documentId} | Mevcut Başlık: ${item.currentTitle} | Mevcut Kategori: ${item.currentCategoryKey}")
+                    if (item.currentTags.isNotEmpty()) {
+                        appendLine("  Mevcut Etiketler: ${item.currentTags.joinToString(", ")}")
+                    }
+                    if (item.ocrSnippet.isNotBlank()) {
+                        appendLine("  OCR Metni: ${item.ocrSnippet.take(700)}")
+                    } else {
+                        appendLine("  OCR Metni: Yok (ekli kapak görseli varsa inceleyin)")
+                    }
+                }
+                appendLine()
+                appendLine("Kurallar:")
+                appendLine("1. Her documentId için tam olarak bir öneri üret ve documentId değerini birebir koru.")
+                appendLine("2. 'Tarama', 'Belge', 'PDF' gibi jenerik başlıkları belgenin içeriğini anlatan net, tutarlı başlıklara dönüştür.")
+                appendLine("3. Kurum/satıcı adı, tarih veya belge konusu OCR'da geçiyorsa başlıkta mutlaka kullan.")
+                appendLine("4. Tüm metinler doğal, imla kurallarına uygun Türkçe olsun.")
+            }
+
+            val promptContent = content {
+                capped.take(6).forEach { item ->
+                    val bmp = item.coverBitmap
+                    if (bmp != null) {
+                        val scaled = DocumentImageProcessor.downscaleIfNeeded(bmp, 768)
+                        if (scaled !== bmp) resizedBitmaps.add(scaled)
+                        image(scaled)
+                    }
+                }
+                text(promptText)
+            }
+
+            val jsonString = runWithFallback(primaryBatchOrganizeModel, fallbackBatchOrganizeModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+
+            if (jsonString.isBlank()) {
+                return AiBatchOrganizeOutcome.Error("YZ arşiv düzenleme yanıtı boş döndü.")
+            }
+
+            val json = JSONObject(jsonString)
+            val arr = json.optJSONArray("items")
+            val inputById = capped.associateBy { it.documentId }
+            val suggestions = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val docId = obj.optLong("documentId", -1L)
+                        val src = inputById[docId] ?: continue
+                        val title = obj.optString("suggestedTitle", "").trim().ifBlank { src.currentTitle }
+                        val cat = DocumentCategory.fromAiLabel(obj.optString("suggestedCategory", src.currentCategoryKey))
+                        val tagsArr = obj.optJSONArray("suggestedTags")
+                        val tags = buildList {
+                            if (tagsArr != null) {
+                                for (t in 0 until minOf(tagsArr.length(), 4)) {
+                                    val tag = tagsArr.optString(t, "").trim().replace(",", "")
+                                    if (tag.isNotEmpty()) add(tag)
+                                }
+                            }
+                        }.distinct()
+                        val folder = obj.optString("suggestedFolderName", "").trim()
+                        val reason = obj.optString("reason", "").trim()
+                        add(
+                            AiOrganizeSuggestion(
+                                documentId = docId,
+                                originalTitle = src.currentTitle,
+                                suggestedTitle = title,
+                                suggestedCategory = cat,
+                                suggestedTags = tags,
+                                suggestedFolderName = folder,
+                                reason = reason,
+                                isSelected = true
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (suggestions.isEmpty()) {
+                return AiBatchOrganizeOutcome.Error("Belgeler için düzenleme önerisi üretilemedi.")
+            }
+            AiBatchOrganizeOutcome.Success(suggestions)
+        } catch (e: TimeoutCancellationException) {
+            AiBatchOrganizeOutcome.Error("Akıllı düzenleme zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Batch document organization failed", e)
+            AiBatchOrganizeOutcome.Error(e.localizedMessage ?: "YZ otomatik adlandırma ve düzenleme başarısız oldu.")
+        } finally {
+            resizedBitmaps.forEach { it.recycle() }
+        }
+    }
+
+    suspend fun askArchiveAssistant(
+        question: String,
+        documents: List<ArchiveDocContext>,
+        history: List<ArchiveChatMessage>,
+        formWarningsSummary: String = ""
+    ): AiArchiveAskOutcome {
+        if (question.isBlank()) {
+            return AiArchiveAskOutcome.Error("Lütfen bir soru yazın.")
+        }
+        if (documents.isEmpty()) {
+            return AiArchiveAskOutcome.Error("Bu filtrede incelenecek belge bulunamadı.")
+        }
+        return try {
+            val trLocale = java.util.Locale("tr", "TR")
+            val queryTokens = question.lowercase(trLocale)
+                .split(Regex("[^a-z0-9çğıöşü]+"))
+                .filter { it.length >= 2 }
+                .toSet()
+
+            val rankedDocs = documents
+                .map { doc ->
+                    val hayTitle = doc.title.lowercase(trLocale)
+                    val hayTags = doc.tags.joinToString(" ").lowercase(trLocale)
+                    val hayCat = doc.categoryLabel.lowercase(trLocale)
+                    val hayText = doc.ocrText.lowercase(trLocale)
+                    var score = 0
+                    queryTokens.forEach { tok ->
+                        if (hayTitle.contains(tok)) score += 6
+                        if (hayTags.contains(tok)) score += 4
+                        if (hayCat.contains(tok)) score += 3
+                        if (hayText.contains(tok)) score += 2
+                    }
+                    if (doc.ocrText.isNotBlank()) score += 1
+                    doc to score
+                }
+                .sortedByDescending { it.second }
+                .map { it.first }
+
+            val detailedDocs = rankedDocs.take(16)
+            val restDocs = rankedDocs.drop(16).take(40)
+
+            val promptText = buildString {
+                appendLine("Sen docscanner Tüm Arşiv Yapay Zeka Asistanısın. Kullanıcının taranmış belge arşivini tarayıp soruları yalnızca aşağıdaki gerçek belge kayıtlarına dayanarak yanıtla.")
+                appendLine("Kurallar:")
+                appendLine("1. Yanıtın net, düzenli, Türkçe ve kanıta dayalı olsun; belge adı, tarih, tutar ve eksik form alanları gibi somut bilgileri belirt.")
+                appendLine("2. citedDocumentIds alanına yalnızca yanıtında gerçekten kullandığın belgelerin sayısal documentId değerlerini ekle.")
+                appendLine("3. Eğer arşivde bilgi yoksa bunu dürüstçe söyle; asla uydurma tutar, tarih veya madde yazma.")
+                if (formWarningsSummary.isNotBlank()) {
+                    appendLine()
+                    appendLine("--- OTOMATİK TESPİT EDİLEN FORM EKSİK ALAN UYARILARI ---")
+                    appendLine(formWarningsSummary.take(2500))
+                }
+                appendLine()
+                appendLine("--- DETAYLI ARŞİV BELGELERİ (${detailedDocs.size} / ${documents.size}) ---")
+                detailedDocs.forEach { doc ->
+                    append("[documentId=${doc.documentId}] Başlık: ${doc.title} | Kategori: ${doc.categoryLabel} | Tarih: ${doc.dateLabel}")
+                    if (doc.tags.isNotEmpty()) {
+                        append(" | Etiketler: ${doc.tags.joinToString(", ")}")
+                    }
+                    appendLine()
+                    val snippet = doc.ocrText.trim().take(1200)
+                    if (snippet.isNotEmpty()) {
+                        appendLine("İçerik: $snippet")
+                    } else {
+                        appendLine("İçerik: (OCR metni henüz çıkarılmamış)")
+                    }
+                    appendLine()
+                }
+                if (restDocs.isNotEmpty()) {
+                    appendLine("--- DİĞER BELGE BAŞLIKLARI ---")
+                    restDocs.forEach { d ->
+                        appendLine("documentId=${d.documentId}: ${d.title} (${d.categoryLabel}, ${d.dateLabel})")
+                    }
+                    appendLine()
+                }
+                val recentHistory = history.filterNot { it.isError }.takeLast(4)
+                if (recentHistory.isNotEmpty()) {
+                    appendLine("--- ÖNCEKİ SOHBET ---")
+                    recentHistory.forEach { msg ->
+                        appendLine("${if (msg.isUser) "Kullanıcı" else "Asistan"}: ${msg.text.take(400)}")
+                    }
+                    appendLine()
+                }
+                appendLine("Kullanıcının Sorusu: ${question.trim()}")
+            }
+
+            val jsonString = runWithFallback(primaryArchiveAskModel, fallbackArchiveAskModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptText).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+
+            if (jsonString.isBlank()) {
+                return AiArchiveAskOutcome.Error("Arşiv asistanından yanıt alınamadı.")
+            }
+            val json = JSONObject(jsonString)
+            val answer = json.optString("answer", "").trim()
+            if (answer.isBlank()) {
+                return AiArchiveAskOutcome.Error("Boş yanıt döndü. Soruyu biraz daha detaylandırın.")
+            }
+            val validIds = documents.map { it.documentId }.toSet()
+            val arr = json.optJSONArray("citedDocumentIds")
+            val cited = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optLong(i, -1L)
+                        if (id in validIds) add(id)
+                    }
+                }
+            }.distinct().take(6)
+
+            AiArchiveAskOutcome.Success(
+                ArchiveAssistantReply(
+                    answerText = answer,
+                    citedIds = cited
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            AiArchiveAskOutcome.Error("Arşiv sorgusu zaman aşımına uğradı. Lütfen tekrar deneyin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Archive assistant query failed", e)
+            AiArchiveAskOutcome.Error(e.localizedMessage ?: "Arşiv asistanı yanıt veremedi.")
+        }
+    }
+
+    private val primaryQuickTextModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL,
+            generationConfig = generationConfig {
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val fallbackQuickTextModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL,
+            generationConfig = generationConfig {
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    suspend fun generatePersonalStudyPlan(
+        missedQuestions: List<String>,
+        documentTitle: String = ""
+    ): String {
+        val prompt = buildString {
+            appendLine("Sen bir çalışma koçusun. Öğrencinin aşağıdaki quizde yanlış yaptığı sorulara göre Türkçe, kısa, uygulanabilir ve maddeler halinde bir Kişisel Çalışma Planı hazırla (en fazla 10-12 satır, sade düz metin, markdown ** kullanma).")
+            if (documentTitle.isNotBlank()) appendLine("Konu: $documentTitle")
+            appendLine("Yanlış veya zorlanılan sorular:")
+            missedQuestions.take(12).forEachIndexed { idx, q -> appendLine("${idx + 1}. $q") }
+            appendLine("Plan şu başlıkları içersin: 1) Öncelikli Tekrar Konuları 2) 3 Günlük Hızlı Tekrar Planı 3) Sınav İpucu")
+        }
+        return runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+            model.generateContent(prompt).text.orEmpty().trim()
+        }
+    }
+
+    suspend fun generateMonthlyArchiveInsight(statsSummary: String): String {
+        val prompt = buildString {
+            appendLine("Aşağıdaki belge tarama arşivi istatistiklerini incele ve Türkçe olarak en fazla 4-5 kısa cümlelik akıllı bir aylık değerlendirme ve pratik iyileştirme önerisi yaz (düz metin, markdown kullanma):")
+            appendLine(statsSummary)
+        }
+        return runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+            model.generateContent(prompt).text.orEmpty().trim()
+        }
+    }
+
+    suspend fun prioritizeOpenTasks(tasksSummary: String): String {
+        val prompt = buildString {
+            appendLine("Aşağıdaki açık toplantı görevlerini ve kritik belge tarihlerini aciliyet, risk ve etki sırasına göre en kritik olandan başlayarak Türkçe maddeler halinde sırala (en fazla 8 madde, her madde tek satır ve kısa gerekçeli olsun, düz metin, markdown ** kullanma):")
+            appendLine(tasksSummary)
+        }
+        return runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+            model.generateContent(prompt).text.orEmpty().trim()
+        }
+    }
+
+    suspend fun extractInventoryItemJson(
+        sourceText: String,
+        documentTitle: String = ""
+    ): String {
+        val prompt = buildString {
+            appendLine("Aşağıdaki fiş, fatura veya garanti belgesi metninden bir envanter kaydı çıkar ve SADECE geçerli tek bir JSON nesnesi döndür (markdown kod bloğu kullanma).")
+            appendLine("JSON anahtarları: name, brandModel, serialNumber, purchaseDate, warrantyEndDate, priceText")
+            appendLine("Bulunamayan alanları boş string \"\" bırak. Tüm değerler Türkçe ve kısa olsun.")
+            if (documentTitle.isNotBlank()) appendLine("Belge Başlığı: $documentTitle")
+            appendLine("Metin:")
+            appendLine(sourceText.take(3500))
+        }
+        return runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+            model.generateContent(prompt).text.orEmpty().trim()
+        }
+    }
+
+    suspend fun draftContactFollowUpMessage(
+        fullName: String,
+        company: String,
+        role: String,
+        notes: String
+    ): String {
+        val prompt = buildString {
+            appendLine("Aşağıdaki kartvizit/kişi bilgilerine dayanarak Türkçe, kibar, profesyonel ve kısa (en fazla 5-6 cümle) bir takip mesajı taslağı yaz. Markdown kullanma, doğrudan gönderilebilir düz metin olsun.")
+            appendLine("Ad Soyad: $fullName")
+            if (company.isNotBlank()) appendLine("Şirket: $company")
+            if (role.isNotBlank()) appendLine("Unvan: $role")
+            if (notes.isNotBlank()) appendLine("Not: $notes")
+        }
+        return runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+            model.generateContent(prompt).text.orEmpty().trim()
+        }
+    }
+
+    suspend fun fillTemplateWithDocument(
+        templateBody: String,
+        documentTitle: String,
+        documentText: String
+    ): String {
+        val prompt = buildString {
+            appendLine("Aşağıdaki Türkçe resmi dilekçe/sözleşme şablonundaki köşeli parantezli [ ... ] yer tutucuları, verilen taranmış belgedeki gerçek bilgilerle doldur.")
+            appendLine("Belgede bulunmayan bilgileri uydurma; o yer tutucuyu olduğu gibi bırak. Resmi üslubu koru, markdown kullanma, sadece doldurulmuş dilekçe metnini döndür.")
+            if (documentTitle.isNotBlank()) appendLine("Kaynak Belge: $documentTitle")
+            appendLine("--- BELGE METNİ ---")
+            appendLine(documentText.take(3500))
+            appendLine("--- ŞABLON ---")
+            appendLine(templateBody.take(3500))
+        }
+        return runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+            model.generateContent(prompt).text.orEmpty().trim()
+        }
+    }
+
+    data class AiAutoTagDocInput(
+        val documentId: Long,
+        val title: String,
+        val categoryLabel: String,
+        val yearText: String,
+        val ocrSnippet: String
+    )
+
+    suspend fun suggestSmartAutoTagsBatch(docs: List<AiAutoTagDocInput>): Map<Long, List<String>> {
+        if (docs.isEmpty()) return emptyMap()
+        val prompt = buildString {
+            appendLine("Sen docscanner akıllı arşiv etiketleyicisisin. Aşağıdaki taranmış belgelerin her biri için 2 ile 4 arası kısa, anlamlı Türkçe arama etiketi üret (ör. Fatura, Elektrik, Vergi, 2026, Sözleşme, Kira, Garanti, Banka, Sağlık, İmzalı).")
+            appendLine("SADECE geçerli bir JSON nesnesi döndür; anahtarlar belge ID stringi (\"12\"), değerler string dizisi ([\"Etiket1\", \"Etiket2\"]) olsun. Markdown kod bloğu yazma.")
+            docs.take(20).forEach { d ->
+                appendLine("- id=${d.documentId} | Başlık=${d.title} | Kategori=${d.categoryLabel} | Yıl=${d.yearText} | Metin=${d.ocrSnippet.replace('\n', ' ').take(260)}")
+            }
+        }
+        return try {
+            val raw = runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+                model.generateContent(prompt).text.orEmpty().trim()
+            }
+            val cleaned = raw
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val obj = JSONObject(cleaned)
+            val result = mutableMapOf<Long, List<String>>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val docId = k.toLongOrNull() ?: continue
+                val arr = obj.optJSONArray(k) ?: continue
+                val tags = buildList {
+                    for (i in 0 until arr.length()) {
+                        val t = arr.optString(i, "").trim().replace(",", "")
+                        if (t.isNotEmpty() && t.length <= 24) add(t)
+                    }
+                }.distinct().take(4)
+                if (tags.isNotEmpty()) {
+                    result[docId] = tags
+                }
+            }
+            result
+        } catch (e: Exception) {
+            Log.w(TAG, "suggestSmartAutoTagsBatch fallback to local heuristics", e)
+            emptyMap()
+        }
+    }
+
+    suspend fun auditScannedFormMissingFields(
+        documentTitle: String,
+        categoryLabel: String,
+        ocrText: String,
+        sourceBitmap: Bitmap? = null
+    ): AiFormValidationOutcome {
+        val cleanText = ocrText.trim().take(6000)
+        if (sourceBitmap == null && cleanText.isEmpty()) {
+            return AiFormValidationOutcome.Error("Form kontrolü için belge görseli veya metni bulunamadı.")
+        }
+        val resized = sourceBitmap?.let { DocumentImageProcessor.downscaleIfNeeded(it, 1280) }
+        return try {
+            val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr", "TR"))
+                .format(java.util.Date())
+            val promptText = buildString {
+                appendLine("Sen titiz bir resmi evrak ve taranmış form denetim uzmanısın.")
+                appendLine("Bugünün tarihi: $todayStr")
+                appendLine("Aşağıdaki taranmış belgeyi incele ve varsa form/dilekçe/sözleşme/başvuru/kimlik alanlarındaki EKSİK, BOŞ BIRAKILMIŞ, İMZASIZ, TARİHSİZ veya BİÇİM HATALI alanları otomatik tespit et.")
+                appendLine("Belge Başlığı: $documentTitle")
+                appendLine("Kategori: $categoryLabel")
+                if (cleanText.isNotEmpty()) {
+                    appendLine("Belge OCR Metni:")
+                    appendLine(cleanText)
+                } else {
+                    appendLine("OCR metni henüz yok; form alanlarını ve boşlukları doğrudan görselden analiz et.")
+                }
+                appendLine()
+                appendLine("DENETİM KURALLARI:")
+                appendLine("1. Boş çizgileri (____, .....), işaretlenmemiş kutucukları ([ ], ( )), boş bırakılan 'İmza', 'Tarih', 'Ad Soyad', 'T.C. Kimlik No', 'Adres', 'Telefon', 'E-posta', 'IBAN', 'Kaşe/Onay' alanlarını mutlaka sorun olarak raporla.")
+                appendLine("2. T.C. Kimlik No (11 hane), IBAN (TR + 24 hane), tarih geçerliliği veya telefon biçimi hatalıysa uyar.")
+                appendLine("3. Eğer belge bir form değilse (ör. sadece düz ders notu, makbuz veya okuma metni) ve eksik form alanı yoksa issues listesini boş bırak ve statusLabel='Eksik Alan Yok' yaz.")
+                appendLine("4. Her sorun için severity değeri kesinlikle KRITIK, EKSIK veya KONTROL olsun.")
+                appendLine("5. Tüm metinler net ve sade Türkçe olsun.")
+            }
+
+            val promptContent = content {
+                if (resized != null) {
+                    image(resized)
+                }
+                text(promptText)
+            }
+
+            val jsonString = runWithFallback(primaryFormValidationModel, fallbackFormValidationModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return AiFormValidationOutcome.Error("Form eksik alan denetim yanıtı alınamadı.")
+            }
+            val json = JSONObject(jsonString)
+            val issuesArr = json.optJSONArray("issues")
+            val issues = buildList {
+                if (issuesArr != null) {
+                    for (i in 0 until minOf(issuesArr.length(), 15)) {
+                        val obj = issuesArr.optJSONObject(i) ?: continue
+                        val fieldLabel = obj.optString("fieldLabel", "").trim()
+                        val issue = obj.optString("issue", "").trim()
+                        if (fieldLabel.isNotEmpty() || issue.isNotEmpty()) {
+                            add(
+                                FormValidationIssue(
+                                    fieldLabel = fieldLabel.ifBlank { "Form Alanı" },
+                                    issue = issue,
+                                    severity = obj.optString("severity", "EKSIK").trim().uppercase(java.util.Locale.US),
+                                    suggestion = obj.optString("suggestion", "").trim()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            val verifiedArr = json.optJSONArray("verifiedChecks")
+            val verified = buildList {
+                if (verifiedArr != null) {
+                    for (i in 0 until minOf(verifiedArr.length(), 10)) {
+                        val s = verifiedArr.optString(i, "").trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+            val res = AiFormValidationResult(
+                readinessScore = json.optInt("readinessScore", if (issues.isEmpty()) 95 else 60).coerceIn(0, 100),
+                statusLabel = json.optString("statusLabel", "").trim().ifBlank {
+                    when {
+                        issues.any { it.severity == "KRITIK" } -> "Kritik Eksik / Hata"
+                        issues.isNotEmpty() -> "Eksik Alan Tespit Edildi"
+                        else -> "Eksik Alan Yok"
+                    }
+                },
+                summary = json.optString("summary", "").trim(),
+                issues = issues,
+                verifiedChecks = verified
+            )
+            AiFormValidationOutcome.Success(res)
+        } catch (e: TimeoutCancellationException) {
+            AiFormValidationOutcome.Error("Form denetimi zaman aşımına uğradı.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Scanned form missing-field audit failed", e)
+            AiFormValidationOutcome.Error(e.localizedMessage ?: "Form eksik alan denetimi yapılamadı.")
+        } finally {
+            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+                resized.recycle()
+            }
+        }
+    }
+
+    suspend fun auditArchiveFormsMissingFields(candidates: List<ArchiveDocContext>): List<ArchiveFormWarning> {
+        if (candidates.isEmpty()) return emptyList()
+        val prompt = buildString {
+            appendLine("Sen docscanner arşiv form denetçisisin. Aşağıdaki taranmış form/dilekçe/sözleşme/kimlik belgelerini incele.")
+            appendLine("Yalnızca GERÇEKTEN eksik, boş bırakılmış (____, [ ], imzasız, tarihsiz, eksik TC/IBAN/adres/iletişim) veya hatalı alanı olan belgeleri raporla.")
+            appendLine("SADECE geçerli bir JSON dizisi döndür (markdown bloğu yazma). Format:")
+            appendLine("[{\"documentId\": 12, \"severity\": \"KRITIK|EKSIK|KONTROL\", \"missingFields\": [\"İmza\", \"Tarih\"], \"summaryNote\": \"İmza ve tarih bölümü boş bırakılmış.\"}]")
+            appendLine("Eksik alanı olmayan belgeleri diziye ekleme. Hiç eksik yoksa [] döndür.")
+            candidates.take(10).forEach { doc ->
+                appendLine("- documentId=${doc.documentId} | Başlık=${doc.title} | Kategori=${doc.categoryLabel} | Metin=${doc.ocrText.replace('\n', ' ').take(900)}")
+            }
+        }
+        return try {
+            val raw = runWithFallback(primaryQuickTextModel, fallbackQuickTextModel) { model ->
+                model.generateContent(prompt).text.orEmpty().trim()
+            }
+            val cleaned = raw
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val arr = org.json.JSONArray(cleaned)
+            val titleMap = candidates.associateBy({ it.documentId }, { it.title })
+            buildList {
+                for (i in 0 until minOf(arr.length(), 10)) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val docId = obj.optLong("documentId", -1L)
+                    val title = titleMap[docId] ?: continue
+                    val fieldsArr = obj.optJSONArray("missingFields")
+                    val missingFields = buildList {
+                        if (fieldsArr != null) {
+                            for (j in 0 until minOf(fieldsArr.length(), 6)) {
+                                val f = fieldsArr.optString(j, "").trim()
+                                if (f.isNotEmpty()) add(f)
+                            }
+                        }
+                    }
+                    val note = obj.optString("summaryNote", "").trim()
+                    if (missingFields.isNotEmpty() || note.isNotEmpty()) {
+                        add(
+                            ArchiveFormWarning(
+                                documentId = docId,
+                                documentTitle = title,
+                                severity = obj.optString("severity", "EKSIK").trim().uppercase(java.util.Locale.US),
+                                missingFields = missingFields.ifEmpty { listOf("Form Alanı") },
+                                summaryNote = note.ifBlank { "Formda doldurulmamış alanlar tespit edildi." },
+                                isAiVerified = true
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "auditArchiveFormsMissingFields fallback to local detections", e)
+            emptyList()
+        }
+    }
 }
+
+

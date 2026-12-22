@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Tune
@@ -110,6 +112,7 @@ fun EnhanceScreen(
     onSuggestMetadata: () -> Unit = {},
     onToggleShadowClean: () -> Unit = {},
     onCleanWithAi: () -> Unit = {},
+    onRestorePerspectiveSkewGlare: () -> Unit = {},
     onUndoAiClean: () -> Unit = {},
     onDismissAiCleanupError: () -> Unit = {},
     onBackToCrop: () -> Unit,
@@ -343,7 +346,7 @@ fun EnhanceScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = if (state.isCleaningWithAi) {
-                                "YZ parmak, gölge ve kırışıklıkları temizliyor…"
+                                state.aiCleanupStatusText.ifBlank { "YZ parmak, gölge ve kırışıklıkları temizliyor…" }
                             } else {
                                 "Filtre uygulanıyor…"
                             },
@@ -522,6 +525,45 @@ fun EnhanceScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
+                    Surface(
+                        onClick = onRestorePerspectiveSkewGlare,
+                        enabled = !state.isCleaningWithAi && !state.isSaving && state.rawCroppedBitmap != null,
+                        color = ScannerLaserCyan.copy(alpha = 0.22f),
+                        border = BorderStroke(1.2.dp, ScannerLaserCyan.copy(alpha = 0.72f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("enhance_ai_restore_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (state.isCleaningWithAi) {
+                                CircularProgressIndicator(
+                                    color = ScannerLaserCyan,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Flare,
+                                    contentDescription = "Tek dokunuşla perspektif, eğik yazı ve parlama düzelt",
+                                    tint = ScannerLaserCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (state.isCleaningWithAi) "Düzeltiliyor…" else "Perspektif, Eğik & Parlama (YZ)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ScannerLaserCyan,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                item {
                     val active = state.shadowCleanEnabled
                     Surface(
                         onClick = onToggleShadowClean,
@@ -532,7 +574,9 @@ fun EnhanceScreen(
                             color = if (active) ScannerLaserCyan else Color.White.copy(alpha = 0.22f)
                         ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("enhance_shadow_clean_button")
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("enhance_shadow_clean_button")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -561,7 +605,9 @@ fun EnhanceScreen(
                         color = ScannerLaserCyan.copy(alpha = 0.16f),
                         border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.55f)),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("enhance_ai_clean_button")
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("enhance_ai_clean_button")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -599,7 +645,9 @@ fun EnhanceScreen(
                             color = Color.White.copy(alpha = 0.1f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("enhance_ai_undo_button")
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("enhance_ai_undo_button")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),

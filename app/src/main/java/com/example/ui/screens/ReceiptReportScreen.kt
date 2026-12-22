@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -27,15 +31,24 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.TrendingDown
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,21 +56,27 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,9 +97,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.DocumentWithPages
+import com.example.scanner.AiBudgetAnalysisResult
 import com.example.scanner.DocumentCategory
+import com.example.scanner.ReceiptPdfCategorySlice
+import com.example.scanner.ReceiptPdfMonthPoint
+import com.example.scanner.ReceiptPdfReportPayload
+import com.example.scanner.ReceiptPdfRow
 import com.example.scanner.parseFlexibleAmount
 import com.example.security.VaultSecurityManager
+import com.example.viewmodel.ReceiptBudgetAiUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -161,7 +187,13 @@ fun ReceiptReportScreen(
     onAnalyzeAllPending: (List<DocumentWithPages>) -> Unit = {},
     onExportCsv: (List<DocumentWithPages>) -> Unit,
     onOpenDocument: (Long) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    budgetAiState: ReceiptBudgetAiUiState = ReceiptBudgetAiUiState(),
+    onMonthlyBudgetInputChange: (String) -> Unit = {},
+    onRunBudgetAiAnalysis: (List<DocumentWithPages>, String) -> Unit = { _, _ -> },
+    onClearBudgetAi: () -> Unit = {},
+    onSharePdfReport: (ReceiptPdfReportPayload) -> Unit = {},
+    onSavePdfReportToUri: (Uri, ReceiptPdfReportPayload) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
 
@@ -210,8 +242,110 @@ fun ReceiptReportScreen(
         mutableStateOf(availableCurrencies.firstOrNull() ?: "TL")
     }
 
-    val currencyDocs = remember(analyzedDocs, selectedCurrency) {
-        analyzedDocs.filter {
+    var selectedDatePreset by remember { mutableIntStateOf(0) } // 0=Tümü, 1=Bu Ay, 2=Son 30 Gün, 3=Son 3 Ay, 4=Son 6 Ay
+    var selectedExpenseCategory by remember { mutableStateOf<ExpenseCategory?>(null) }
+    var selectedAmountPreset by remember { mutableIntStateOf(0) } // 0=Tümü, 1=≤500, 2=500–2000, 3=2000+, 4=Özel
+    var minAmountInput by remember { mutableStateOf("") }
+    var maxAmountInput by remember { mutableStateOf("") }
+    var showFiltersExpanded by remember { mutableStateOf(false) }
+
+    val datePresetLabels = remember {
+        listOf("Tüm Tarihler", "Bu Ay", "Son 30 Gün", "Son 3 Ay", "Son 6 Ay")
+    }
+    val amountPresetLabels = remember {
+        listOf("Tüm Tutarlar", "≤ 500", "500–2.000", "2.000+", "Aralık")
+    }
+
+    val minDateCutoffMs = remember(selectedDatePreset) {
+        if (selectedDatePreset == 0) {
+            null
+        } else {
+            val cal = Calendar.getInstance()
+            when (selectedDatePreset) {
+                1 -> {
+                    cal.set(Calendar.DAY_OF_MONTH, 1)
+                    cal.set(Calendar.HOUR_OF_DAY, 0)
+                    cal.set(Calendar.MINUTE, 0)
+                    cal.set(Calendar.SECOND, 0)
+                    cal.set(Calendar.MILLISECOND, 0)
+                    cal.timeInMillis
+                }
+                2 -> cal.timeInMillis - 30L * 24L * 60L * 60L * 1000L
+                3 -> {
+                    cal.add(Calendar.MONTH, -3)
+                    cal.timeInMillis
+                }
+                4 -> {
+                    cal.add(Calendar.MONTH, -6)
+                    cal.timeInMillis
+                }
+                else -> null
+            }
+        }
+    }
+
+    val hasActiveFilters = selectedDatePreset != 0 ||
+        selectedExpenseCategory != null ||
+        selectedAmountPreset != 0 ||
+        minAmountInput.isNotBlank() ||
+        maxAmountInput.isNotBlank()
+
+    val filteredReceiptDocs = remember(
+        receiptDocs,
+        selectedDatePreset,
+        minDateCutoffMs,
+        selectedExpenseCategory,
+        selectedAmountPreset,
+        minAmountInput,
+        maxAmountInput
+    ) {
+        val customMin = parseFlexibleAmount(minAmountInput).takeIf { it > 0.0 }
+        val customMax = parseFlexibleAmount(maxAmountInput).takeIf { it > 0.0 }
+        receiptDocs.filter { docWithPages ->
+            val doc = docWithPages.document
+            val categoryMatches = selectedExpenseCategory == null ||
+                ExpenseCategory.classify(
+                    merchant = doc.receiptMerchant,
+                    title = doc.title,
+                    tags = doc.tags
+                ) == selectedExpenseCategory
+
+            val dateMatches = if (minDateCutoffMs == null) {
+                true
+            } else {
+                parseReceiptDateMs(doc.receiptDate, doc.updatedAt) >= minDateCutoffMs
+            }
+
+            val amount = parseFlexibleAmount(doc.receiptTotal)
+            val amountMatches = when (selectedAmountPreset) {
+                0 -> true
+                1 -> doc.receiptTotal.isNotBlank() && amount <= 500.0
+                2 -> doc.receiptTotal.isNotBlank() && amount > 500.0 && amount <= 2000.0
+                3 -> doc.receiptTotal.isNotBlank() && amount > 2000.0
+                4 -> {
+                    if (customMin == null && customMax == null) {
+                        true
+                    } else if (doc.receiptTotal.isBlank()) {
+                        false
+                    } else {
+                        val okMin = customMin == null || amount >= customMin
+                        val okMax = customMax == null || amount <= customMax
+                        okMin && okMax
+                    }
+                }
+                else -> true
+            }
+
+            categoryMatches && dateMatches && amountMatches
+        }
+    }
+
+    val filteredAnalyzedDocs = remember(filteredReceiptDocs) {
+        filteredReceiptDocs.filter { it.document.receiptTotal.isNotBlank() }
+    }
+
+    val currencyDocs = remember(filteredAnalyzedDocs, selectedCurrency) {
+        filteredAnalyzedDocs.filter {
             it.document.receiptCurrency.ifBlank { "TL" }.uppercase(Locale.US) == selectedCurrency
         }
     }
@@ -254,6 +388,85 @@ fun ReceiptReportScreen(
             .take(3)
     }
 
+    val filterSummary = remember(
+        selectedDatePreset,
+        selectedExpenseCategory,
+        selectedAmountPreset,
+        minAmountInput,
+        maxAmountInput
+    ) {
+        buildList {
+            if (selectedDatePreset != 0) add(datePresetLabels.getOrElse(selectedDatePreset) { "" })
+            selectedExpenseCategory?.let { add(it.label) }
+            when (selectedAmountPreset) {
+                1 -> add("≤ 500")
+                2 -> add("500–2.000")
+                3 -> add("2.000+")
+                4 -> {
+                    val parts = buildList {
+                        if (minAmountInput.isNotBlank()) add("Min: $minAmountInput")
+                        if (maxAmountInput.isNotBlank()) add("Maks: $maxAmountInput")
+                    }
+                    if (parts.isNotEmpty()) add(parts.joinToString(" "))
+                }
+            }
+        }.filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Tümü (Filtresiz)" }
+    }
+
+    val buildPdfPayload: () -> ReceiptPdfReportPayload = {
+        val rowsSource = if (currencyDocs.isNotEmpty()) currencyDocs else filteredReceiptDocs
+        val budgetTarget = parseFlexibleAmount(budgetAiState.monthlyBudgetInput)
+        val rows = rowsSource.map { dwp ->
+            val d = dwp.document
+            val cat = ExpenseCategory.classify(d.receiptMerchant, d.title, d.tags)
+            val dateLabel = d.receiptDate.ifBlank { dateFormatter.format(Date(d.updatedAt)) }
+            ReceiptPdfRow(
+                merchantOrTitle = d.receiptMerchant.ifBlank { d.title }.ifBlank { "İsimsiz Belge" },
+                categoryLabel = cat.label,
+                dateLabel = dateLabel,
+                vatAmount = parseFlexibleAmount(d.receiptVat),
+                totalAmount = parseFlexibleAmount(d.receiptTotal)
+            )
+        }
+        ReceiptPdfReportPayload(
+            currency = selectedCurrency,
+            filterSummary = filterSummary,
+            totalReceiptCount = rowsSource.size,
+            totalSpend = totalAmount,
+            totalVat = totalVat,
+            monthlyBudgetTarget = budgetTarget,
+            monthlyPoints = monthlyPoints.map {
+                ReceiptPdfMonthPoint(
+                    shortLabel = it.shortLabel,
+                    totalAmount = it.totalAmount,
+                    count = it.count
+                )
+            },
+            categorySlices = categorySlices.map {
+                ReceiptPdfCategorySlice(
+                    label = it.category.label,
+                    amount = it.amount,
+                    sharePercent = it.sharePercent,
+                    colorArgb = it.category.color.toArgb(),
+                    count = it.count
+                )
+            },
+            rows = rows,
+            aiAnalysis = budgetAiState.result?.takeIf {
+                budgetAiState.analyzedCurrency.isBlank() ||
+                    budgetAiState.analyzedCurrency.equals(selectedCurrency, ignoreCase = true)
+            }
+        )
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            onSavePdfReportToUri(uri, buildPdfPayload())
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -269,16 +482,36 @@ fun ReceiptReportScreen(
                     Column {
                         Text("Harcama Panosu & Rapor", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "${receiptDocs.size} belge • ${analyzedDocs.size} analiz edildi",
+                            text = if (hasActiveFilters) {
+                                "${filteredReceiptDocs.size}/${receiptDocs.size} belge filtrelendi"
+                            } else {
+                                "${receiptDocs.size} belge • ${analyzedDocs.size} analiz edildi"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 actions = {
+                    if (receiptDocs.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showFiltersExpanded = !showFiltersExpanded },
+                            modifier = Modifier.testTag("receipt_toggle_filters_icon")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FilterList,
+                                contentDescription = "Filtreleri Göster veya Gizle",
+                                tint = if (hasActiveFilters || showFiltersExpanded) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = { onExportCsv(receiptDocs) },
-                        enabled = receiptDocs.isNotEmpty(),
+                        onClick = { onExportCsv(filteredReceiptDocs) },
+                        enabled = filteredReceiptDocs.isNotEmpty(),
                         modifier = Modifier.testTag("receipt_export_csv_icon")
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = "CSV İndir / Paylaş")
@@ -287,23 +520,57 @@ fun ReceiptReportScreen(
             )
         },
         bottomBar = {
-            if (receiptDocs.isNotEmpty()) {
+            if (filteredReceiptDocs.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 3.dp,
                     shadowElevation = 6.dp
                 ) {
-                    Button(
-                        onClick = { onExportCsv(receiptDocs) },
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .height(48.dp)
-                            .testTag("receipt_export_csv_button")
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("CSV Harcama Raporu Paylaş (${analyzedDocs.size} Analizli)")
+                        OutlinedButton(
+                            onClick = { onExportCsv(filteredReceiptDocs) },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("receipt_export_csv_button")
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("CSV", maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                savePdfLauncher.launch("Harcama_Butce_Raporu_$stamp.pdf")
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("receipt_save_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("PDF Kaydet", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = { onSharePdfReport(buildPdfPayload()) },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("receipt_share_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("PDF Paylaş", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -371,6 +638,191 @@ fun ReceiptReportScreen(
                     }
                 }
 
+                // Category, Date & Amount Filter Panel
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasActiveFilters) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showFiltersExpanded = !showFiltersExpanded },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FilterList,
+                                        contentDescription = null,
+                                        tint = if (hasActiveFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Tarih, Kategori & Tutar Filtresi",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = filterSummary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (hasActiveFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (hasActiveFilters) {
+                                        TextButton(
+                                            onClick = {
+                                                selectedDatePreset = 0
+                                                selectedExpenseCategory = null
+                                                selectedAmountPreset = 0
+                                                minAmountInput = ""
+                                                maxAmountInput = ""
+                                            },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("receipt_clear_filters_button")
+                                        ) {
+                                            Text("Temizle")
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { showFiltersExpanded = !showFiltersExpanded },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("receipt_expand_filters_button")
+                                    ) {
+                                        Text(if (showFiltersExpanded) "Gizle" else "Seç")
+                                    }
+                                }
+                            }
+
+                            // Quick Category Row always easy to reach
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = selectedExpenseCategory == null,
+                                        onClick = { selectedExpenseCategory = null },
+                                        label = { Text("Tümü") },
+                                        modifier = Modifier.testTag("receipt_filter_cat_all")
+                                    )
+                                }
+                                items(ExpenseCategory.entries) { cat ->
+                                    FilterChip(
+                                        selected = selectedExpenseCategory == cat,
+                                        onClick = {
+                                            selectedExpenseCategory = if (selectedExpenseCategory == cat) null else cat
+                                        },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(cat.color)
+                                            )
+                                        },
+                                        label = { Text(cat.label) },
+                                        modifier = Modifier.testTag("receipt_filter_cat_${cat.name.lowercase(Locale.US)}")
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(visible = showFiltersExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    HorizontalDivider()
+                                    Text(
+                                        text = "Tarih Aralığı",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(datePresetLabels.indices.toList()) { idx ->
+                                            FilterChip(
+                                                selected = selectedDatePreset == idx,
+                                                onClick = { selectedDatePreset = idx },
+                                                label = { Text(datePresetLabels[idx]) },
+                                                modifier = Modifier.testTag("receipt_filter_date_$idx")
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "Tutar Aralığı ($selectedCurrency)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(amountPresetLabels.indices.toList()) { idx ->
+                                            FilterChip(
+                                                selected = selectedAmountPreset == idx,
+                                                onClick = {
+                                                    selectedAmountPreset = idx
+                                                    if (idx != 4) {
+                                                        minAmountInput = ""
+                                                        maxAmountInput = ""
+                                                    }
+                                                },
+                                                label = { Text(amountPresetLabels[idx]) },
+                                                modifier = Modifier.testTag("receipt_filter_amount_$idx")
+                                            )
+                                        }
+                                    }
+
+                                    if (selectedAmountPreset == 4) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = minAmountInput,
+                                                onValueChange = { minAmountInput = it },
+                                                label = { Text("Min ($selectedCurrency)") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("receipt_filter_min_amount")
+                                            )
+                                            OutlinedTextField(
+                                                value = maxAmountInput,
+                                                onValueChange = { maxAmountInput = it },
+                                                label = { Text("Maks ($selectedCurrency)") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("receipt_filter_max_amount")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Summary Metrics Grid
                 item {
                     Row(
@@ -378,8 +830,12 @@ fun ReceiptReportScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         ReportMetricCard(
-                            label = "Analizli Fiş",
-                            value = "${analyzedDocs.size} / ${receiptDocs.size}",
+                            label = if (hasActiveFilters) "Filtreli Fiş" else "Analizli Fiş",
+                            value = if (hasActiveFilters) {
+                                "${filteredAnalyzedDocs.size} / ${filteredReceiptDocs.size}"
+                            } else {
+                                "${analyzedDocs.size} / ${receiptDocs.size}"
+                            },
                             subtext = "${currencyDocs.size} $selectedCurrency",
                             modifier = Modifier.weight(1f)
                         )
@@ -450,6 +906,24 @@ fun ReceiptReportScreen(
                             }
                         }
                     }
+                }
+
+                // AI VAT, Expense Type & Monthly Budget Analysis Card
+                item {
+                    val budgetTargetAmount = parseFlexibleAmount(budgetAiState.monthlyBudgetInput)
+                    val currentMonthTotal = monthlyPoints.lastOrNull()?.totalAmount ?: 0.0
+                    val docsForBudgetAi = if (currencyDocs.isNotEmpty()) currencyDocs else filteredReceiptDocs
+                    AiBudgetVatInsightsCard(
+                        budgetAiState = budgetAiState,
+                        selectedCurrency = selectedCurrency,
+                        currentMonthSpend = currentMonthTotal,
+                        budgetTargetAmount = budgetTargetAmount,
+                        docCountForAi = docsForBudgetAi.size,
+                        numberFmt = numberFmt,
+                        onBudgetInputChange = onMonthlyBudgetInputChange,
+                        onRunAnalysis = { onRunBudgetAiAnalysis(docsForBudgetAi, selectedCurrency) },
+                        onClearAnalysis = onClearBudgetAi
+                    )
                 }
 
                 // Monthly Spend Bar Chart Card
@@ -544,16 +1018,81 @@ fun ReceiptReportScreen(
                 }
 
                 item {
-                    Text(
-                        text = "Kayıtlı Fiş ve Faturalar",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (hasActiveFilters) {
+                                "Filtrelenen Fişler (${filteredReceiptDocs.size})"
+                            } else {
+                                "Kayıtlı Fiş ve Faturalar"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
-                items(receiptDocs, key = { it.document.id }) { docWithPages ->
+                if (filteredReceiptDocs.isEmpty() && hasActiveFilters) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FilterList,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = "Seçili filtrelere uyan fiş bulunamadı",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "Kategori, tarih veya tutar aralığını genişleterek tekrar deneyin.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        selectedDatePreset = 0
+                                        selectedExpenseCategory = null
+                                        selectedAmountPreset = 0
+                                        minAmountInput = ""
+                                        maxAmountInput = ""
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("receipt_empty_clear_filters_button")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Filtreleri Temizle")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                items(filteredReceiptDocs, key = { it.document.id }) { docWithPages ->
                     val doc = docWithPages.document
                     val isAnalyzed = doc.receiptTotal.isNotBlank() || doc.receiptMerchant.isNotBlank()
                     val isAnalyzingThis = analyzingDocumentId == doc.id
@@ -1177,3 +1716,517 @@ private fun ReportMetricCard(
         }
     }
 }
+
+@Composable
+private fun AiBudgetVatInsightsCard(
+    budgetAiState: ReceiptBudgetAiUiState,
+    selectedCurrency: String,
+    currentMonthSpend: Double,
+    budgetTargetAmount: Double,
+    docCountForAi: Int,
+    numberFmt: NumberFormat,
+    onBudgetInputChange: (String) -> Unit,
+    onRunAnalysis: () -> Unit,
+    onClearAnalysis: () -> Unit
+) {
+    val accent = Color(0xFF0F766E)
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("receipt_ai_budget_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = accent.copy(alpha = 0.14f),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "YZ KDV, Gider Türü & Bütçe Analizi",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Vergi oranları, gider dağılımı ve ay sonu bütçe tahmini",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (budgetAiState.result != null) {
+                    TextButton(
+                        onClick = onClearAnalysis,
+                        modifier = Modifier.testTag("receipt_ai_budget_clear")
+                    ) {
+                        Text("Temizle")
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = budgetAiState.monthlyBudgetInput,
+                    onValueChange = onBudgetInputChange,
+                    label = { Text("Aylık Bütçe Limiti ($selectedCurrency)") },
+                    placeholder = { Text("Örn: 15000") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("receipt_monthly_budget_input")
+                )
+                Button(
+                    onClick = onRunAnalysis,
+                    enabled = !budgetAiState.isLoading && docCountForAi > 0,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(52.dp)
+                        .testTag("receipt_ai_budget_run_button")
+                ) {
+                    if (budgetAiState.isLoading) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("YZ Analiz")
+                    }
+                }
+            }
+
+            if (budgetTargetAmount > 0.0) {
+                val ratio = (currentMonthSpend / budgetTargetAmount).toFloat().coerceIn(0f, 1.5f)
+                val progress = ratio.coerceIn(0f, 1f)
+                val pctInt = (ratio * 100f).toInt()
+                val barColor = when {
+                    ratio >= 1f -> MaterialTheme.colorScheme.error
+                    ratio >= 0.8f -> Color(0xFFD97706)
+                    else -> accent
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = barColor.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, barColor.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Bu Ay: ${numberFmt.format(currentMonthSpend)} / ${numberFmt.format(budgetTargetAmount)} $selectedCurrency",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "%$pctInt",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = barColor
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = barColor,
+                            trackColor = barColor.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+                }
+            }
+
+            budgetAiState.errorMessage?.let { err ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            budgetAiState.result?.let { res ->
+                AiBudgetResultContent(result = res, accent = accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiBudgetResultContent(
+    result: AiBudgetAnalysisResult,
+    accent: Color
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalDivider()
+
+        if (result.summary.isNotBlank()) {
+            Text(
+                text = result.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (result.effectiveVatRateText.isNotBlank() || result.totalVatText.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accent.copy(alpha = 0.09f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(9.dp)) {
+                        Text("Etkin KDV Yükü", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = result.effectiveVatRateText.ifBlank { result.totalVatText },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                        if (result.totalVatText.isNotBlank() && result.effectiveVatRateText.isNotBlank()) {
+                            Text(
+                                text = result.totalVatText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            if (result.projectedMonthSpendText.isNotBlank() || result.budgetStatusLabel.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(9.dp)) {
+                        Text("Ay Sonu Tahmini", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = result.projectedMonthSpendText.ifBlank { result.monthlyAverageText },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        if (result.budgetStatusLabel.isNotBlank()) {
+                            Text(
+                                text = result.budgetStatusLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (result.taxDeductionSummary.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = result.taxDeductionSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        if (result.categoryBreakdown.isNotEmpty()) {
+            Text(
+                text = "YZ Gider Türü & KDV Dağılımı",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                result.categoryBreakdown.forEach { cat ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = cat.categoryName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${cat.totalAmountText} (%${cat.sharePercent})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent
+                                )
+                            }
+                            if (cat.vatRateHint.isNotBlank() || cat.note.isNotBlank()) {
+                                Text(
+                                    text = listOf(cat.vatRateHint, cat.note).filter { it.isNotBlank() }.joinToString(" • "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (result.potentialSavingsText.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = accent.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("receipt_ai_potential_savings_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TrendingDown,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Tahmini Aylık Tasarruf Potansiyeli",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = result.potentialSavingsText,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                    }
+                }
+            }
+        }
+
+        if (result.anomalies.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.32f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("receipt_ai_anomalies_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Anormal Harcama & Sapma Tespiti (${result.anomalies.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    result.anomalies.forEach { anomaly ->
+                        val sevNorm = anomaly.severity.trim().uppercase(Locale.US)
+                        val (sevLabel, sevBg, sevFg) = when {
+                            "YUK" in sevNorm || "HIGH" in sevNorm -> Triple(
+                                "Yüksek",
+                                MaterialTheme.colorScheme.errorContainer,
+                                MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            "BIL" in sevNorm || "INFO" in sevNorm || "DUS" in sevNorm -> Triple(
+                                "Bilgi",
+                                MaterialTheme.colorScheme.secondaryContainer,
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            else -> Triple(
+                                "Orta",
+                                Color(0xFFFEF3C7),
+                                Color(0xFF92400E)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = anomaly.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = sevBg
+                                    ) {
+                                        Text(
+                                            text = sevLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = sevFg,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (anomaly.amountText.isNotBlank()) {
+                                    Text(
+                                        text = anomaly.amountText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (anomaly.reason.isNotBlank()) {
+                                    Text(
+                                        text = anomaly.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (result.alerts.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                        Text("Bütçe & KDV Uyarıları", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    }
+                    result.alerts.forEach { alert ->
+                        Text("• $alert", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+
+        if (result.savingsTips.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = accent.copy(alpha = 0.08f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Savings, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                        Text("Tasarruf & Vergi Önerileri", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accent)
+                    }
+                    result.savingsTips.forEach { tip ->
+                        Text("• $tip", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        }
+    }
+}
+

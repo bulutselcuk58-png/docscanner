@@ -27,7 +27,7 @@ object PortfolioPdfHelper {
         config: PortfolioPdfConfig
     ): File {
         val pdf = PdfDocument()
-        val accentColor = Color.parseColor("#0F766E")
+        val accentColor = runCatching { Color.parseColor(config.accentHex) }.getOrDefault(Color.parseColor("#0F766E"))
         val darkInk = Color.parseColor("#0F172A")
         val mutedInk = Color.parseColor("#475569")
         val borderStroke = Color.parseColor("#E2E8F0")
@@ -38,16 +38,17 @@ object PortfolioPdfHelper {
         } else 0
         val coverCount = if (config.includeCover) 1 else 0
         val frontMatterCount = coverCount + tocPageCount
+        val dividerPerDoc = if (config.includeSectionDividers) 1 else 0
 
         // Pre-calculate starting page number (1-based within final PDF) for each document
         var runningPage = frontMatterCount + 1
         val docStartPages = documents.map { doc ->
             val start = runningPage
-            runningPage += doc.sortedPages.size.coerceAtLeast(1)
+            runningPage += dividerPerDoc + doc.sortedPages.size.coerceAtLeast(1)
             start
         }
         val totalContentPages = documents.sumOf { it.sortedPages.size.coerceAtLeast(1) }
-        val grandTotalPages = frontMatterCount + totalContentPages
+        val grandTotalPages = frontMatterCount + documents.size * dividerPerDoc + totalContentPages
 
         var pdfPageNum = 1
 
@@ -103,6 +104,25 @@ object PortfolioPdfHelper {
         }
 
         documents.forEachIndexed { docIdx, doc ->
+            if (config.includeSectionDividers) {
+                val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
+                val divPage = pdf.startPage(info)
+                drawSectionDividerPage(
+                    canvas = divPage.canvas,
+                    sectionNumber = docIdx + 1,
+                    totalSections = documents.size,
+                    doc = doc,
+                    status = statuses[doc.document.id] ?: DocumentWorkflowStatus.NONE,
+                    accentColor = accentColor,
+                    darkInk = darkInk,
+                    mutedInk = mutedInk
+                )
+                if (config.includePageNumbers) {
+                    divPage.canvas.drawText("$pdfPageNum / $grandTotalPages", A4_WIDTH - 28f, A4_HEIGHT - 16f, pageNumPaint)
+                }
+                pdf.finishPage(divPage)
+                pdfPageNum++
+            }
             val pages = doc.sortedPages
             if (pages.isEmpty()) {
                 val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
@@ -204,6 +224,15 @@ object PortfolioPdfHelper {
         canvas.drawRoundRect(RectF(64f, 120f, 64f + pillW, 146f), 12f, 12f, badgePaint)
         canvas.drawText(pillText, 76f, 137f, badgeTextPaint)
 
+        if (config.projectCode.isNotBlank()) {
+            val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentColor
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            canvas.drawText("PROJE KODU: ${config.projectCode.uppercase(Locale("tr", "TR"))}", 64f, 102f, codePaint)
+        }
+
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = darkInk
             textSize = 30f
@@ -227,6 +256,43 @@ object PortfolioPdfHelper {
             }
         }
 
+        if (config.executiveNote.isNotBlank()) {
+            val noteTop = (y + 28f).coerceAtMost(A4_HEIGHT - 280f)
+            val noteLines = wrapLines(
+                config.executiveNote,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11.5f },
+                A4_WIDTH - 156f,
+                7
+            )
+            val boxHeight = 36f + noteLines.size * 16f
+            val boxRect = RectF(64f, noteTop, A4_WIDTH - 56f, noteTop + boxHeight)
+            val boxBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(18, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            }
+            val boxBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(65, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+            }
+            canvas.drawRoundRect(boxRect, 10f, 10f, boxBg)
+            canvas.drawRoundRect(boxRect, 10f, 10f, boxBorder)
+            val noteTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentColor
+                textSize = 10f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            canvas.drawText("PROJE ÖZETİ / NOT", 78f, noteTop + 19f, noteTitle)
+            val noteBody = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = darkInk
+                textSize = 11.5f
+            }
+            var ny = noteTop + 37f
+            noteLines.forEach { ln ->
+                canvas.drawText(ln, 78f, ny, noteBody)
+                ny += 16f
+            }
+        }
+
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#E2E8F0")
             strokeWidth = 1.5f
@@ -247,6 +313,56 @@ object PortfolioPdfHelper {
             canvas.drawText(ellipsize(config.preparedFor, metaVal, A4_WIDTH - 120f), 64f, A4_HEIGHT - 90f, metaVal)
         }
         canvas.drawText("Tarih: $dateStr", 64f, A4_HEIGHT - 56f, metaLabel)
+    }
+
+    private fun drawSectionDividerPage(
+        canvas: Canvas,
+        sectionNumber: Int,
+        totalSections: Int,
+        doc: DocumentWithPages,
+        status: DocumentWorkflowStatus,
+        accentColor: Int,
+        darkInk: Int,
+        mutedInk: Int
+    ) {
+        canvas.drawColor(Color.WHITE)
+        val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+        canvas.drawRect(0f, 0f, A4_WIDTH.toFloat(), 10f, band)
+        canvas.drawRect(54f, 290f, 118f, 295f, band)
+
+        val kPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            textSize = 13f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText("BÖLÜM $sectionNumber / $totalSections", 54f, 274f, kPaint)
+
+        val tPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = darkInk
+            textSize = 26f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        var y = 336f
+        wrapLines(doc.document.title, tPaint, A4_WIDTH - 108f, 3).forEach { ln ->
+            canvas.drawText(ln, 54f, y, tPaint)
+            y += 34f
+        }
+
+        val catLabel = DocumentCategory.fromKey(doc.document.categoryKey).label
+        val statusPart = if (status != DocumentWorkflowStatus.NONE) " • ${status.label}" else ""
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedInk
+            textSize = 13f
+        }
+        canvas.drawText("$catLabel$statusPart • ${doc.sortedPages.size.coerceAtLeast(1)} sayfa", 54f, y + 14f, metaPaint)
+
+        if (doc.document.tagList.isNotEmpty()) {
+            val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentColor
+                textSize = 11f
+            }
+            canvas.drawText("Etiketler: ${doc.document.tagList.take(6).joinToString(", ")}", 54f, y + 38f, tagPaint)
+        }
     }
 
     private fun drawTocPage(

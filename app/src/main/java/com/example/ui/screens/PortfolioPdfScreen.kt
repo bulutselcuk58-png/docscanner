@@ -5,6 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,14 +17,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -59,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +93,19 @@ fun PortfolioPdfScreen(
     BackHandler { onBack() }
 
     var searchQuery by remember { mutableStateOf("") }
-    val accent = Color(0xFF0F766E)
+    val themePalette = remember {
+        listOf(
+            "Petrol" to "#0F766E",
+            "Lacivert" to "#1E3A8A",
+            "Mor" to "#6D28D9",
+            "Bordo" to "#9F1239",
+            "Antrasit" to "#334155"
+        )
+    }
+    val accent = remember(state.config.accentHex) {
+        runCatching { Color(android.graphics.Color.parseColor(state.config.accentHex)) }
+            .getOrDefault(Color(0xFF0F766E))
+    }
 
     val savePdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -116,7 +135,7 @@ fun PortfolioPdfScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Kapaklı & İçindekilerli Dosya PDF",
+                            text = "Kapaklı Proje Dosyası PDF",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -204,6 +223,128 @@ fun PortfolioPdfScreen(
                                     .fillMaxWidth()
                                     .testTag("portfolio_author_input")
                             )
+                            OutlinedTextField(
+                                value = state.config.projectCode,
+                                onValueChange = { onConfigChange(state.config.copy(projectCode = it.take(32))) },
+                                label = { Text("Proje / Dosya Kodu (isteğe bağlı)") },
+                                placeholder = { Text("Örn: PRJ-2026-04") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("portfolio_code_input")
+                            )
+                            OutlinedTextField(
+                                value = state.config.executiveNote,
+                                onValueChange = { onConfigChange(state.config.copy(executiveNote = it.take(400))) },
+                                label = { Text("Kapak Özet Notu (isteğe bağlı)") },
+                                placeholder = { Text("Kapak sayfasında görünecek kısa açıklama…") },
+                                minLines = 2,
+                                maxLines = 4,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("portfolio_note_input")
+                            )
+
+                            Text(
+                                text = "Kapak Tema Rengi",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                items(themePalette) { (label, hex) ->
+                                    val swatchColor = Color(android.graphics.Color.parseColor(hex))
+                                    val selected = state.config.accentHex.equals(hex, ignoreCase = true)
+                                    Surface(
+                                        onClick = { onConfigChange(state.config.copy(accentHex = hex)) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selected) swatchColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(
+                                            if (selected) 1.5.dp else 1.dp,
+                                            if (selected) swatchColor else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier.testTag("portfolio_theme_${hex.removePrefix("#").lowercase()}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatchColor)
+                                            )
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) swatchColor else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (state.config.includeCover) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(modifier = Modifier.fillMaxWidth().height(92.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(10.dp)
+                                                .height(92.dp)
+                                                .background(accent)
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = buildString {
+                                                        if (state.config.projectCode.isNotBlank()) append("${state.config.projectCode.uppercase()} • ")
+                                                        append("${orderedSelectedDocs.size} BELGE • $totalContentPages SAYFA")
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = accent,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = state.config.title.ifBlank { "Belge Dosyası" },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF0F172A),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = state.config.executiveNote.ifBlank {
+                                                    state.config.subtitle.ifBlank { "Kapak sayfası önizlemesi" }
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF475569),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             PortfolioToggleRow(
                                 label = "Profesyonel Kapak Sayfası Ekle",
@@ -216,6 +357,12 @@ fun PortfolioPdfScreen(
                                 checked = state.config.includeToc,
                                 onCheckedChange = { onConfigChange(state.config.copy(includeToc = it)) },
                                 testTag = "portfolio_toc_switch"
+                            )
+                            PortfolioToggleRow(
+                                label = "Her Belge Öncesine Bölüm Ayracı Ekle",
+                                checked = state.config.includeSectionDividers,
+                                onCheckedChange = { onConfigChange(state.config.copy(includeSectionDividers = it)) },
+                                testTag = "portfolio_dividers_switch"
                             )
                             PortfolioToggleRow(
                                 label = "Alt Bilgide Sayfa Numaralarını Göster",

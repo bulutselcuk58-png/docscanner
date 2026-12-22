@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,11 +34,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.ViewColumn
@@ -59,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +89,27 @@ import coil.compose.AsyncImage
 import com.example.scanner.TranslateLanguage
 import com.example.viewmodel.BilingualTranslateUiState
 import java.io.File
+import java.util.Locale
+
+private enum class BilingualViewMode(val label: String) {
+    SPLIT("Yan Yana"),
+    FULL("Tam Çeviri"),
+    FAVORITES("Favoriler"),
+    GLOSSARY("Sözlük")
+}
+
+private fun localeForLanguageHint(labelOrCode: String): Locale {
+    val norm = labelOrCode.lowercase(Locale.ROOT)
+    return when {
+        norm.contains("türk") || norm == "tr" -> Locale("tr", "TR")
+        norm.contains("ingil") || norm.contains("engl") || norm == "en" -> Locale.ENGLISH
+        norm.contains("alman") || norm.contains("germ") || norm == "de" -> Locale.GERMAN
+        norm.contains("frans") || norm.contains("fren") || norm == "fr" -> Locale.FRENCH
+        norm.contains("ispan") || norm.contains("span") || norm == "es" -> Locale("es", "ES")
+        norm.contains("arap") || norm.contains("arab") || norm == "ar" -> Locale("ar")
+        else -> Locale.getDefault()
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -87,20 +120,88 @@ fun BilingualTranslateScreen(
     onTargetLanguageChange: (TranslateLanguage) -> Unit,
     onExtraTextChange: (String) -> Unit,
     onGenerate: () -> Unit,
+    onToggleFavoriteSection: (Int) -> Unit = {},
+    onGenerateGlossary: () -> Unit = {},
+    onSharePdf: () -> Unit = {},
+    onSavePdfToUri: (Uri) -> Unit = {},
     onBuildExportText: () -> String,
     onShareTxt: () -> Unit,
     onSaveToDocumentNotes: () -> Unit
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val accent = Color(0xFF0891B2)
-    var showOnlySummary by remember { mutableStateOf(false) }
+    var viewMode by remember { mutableStateOf(BilingualViewMode.SPLIT) }
+    var searchQuery by remember { mutableStateOf("") }
+    var ttsRef by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+    var speakingKey by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(context) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        speakingKey = utteranceId
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        if (speakingKey == utteranceId) speakingKey = null
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        if (speakingKey == utteranceId) speakingKey = null
+                    }
+                })
+                ttsReady = true
+            }
+        }
+        ttsRef = engine
+        onDispose {
+            runCatching {
+                engine?.stop()
+                engine?.shutdown()
+            }
+            ttsRef = null
+        }
+    }
+
+    fun speakText(key: String, text: String, languageHint: String) {
+        val tts = ttsRef ?: return
+        if (!ttsReady || text.isBlank()) {
+            Toast.makeText(context, "Sesli okuma motoru henüz hazır değil.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (speakingKey == key) {
+            runCatching { tts.stop() }
+            speakingKey = null
+            return
+        }
+        val locale = localeForLanguageHint(languageHint)
+        val langRes = tts.setLanguage(locale)
+        if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+            tts.language = Locale.getDefault()
+        }
+        speakingKey = key
+        tts.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, key)
+    }
+
+    BackHandler {
+        runCatching { ttsRef?.stop() }
+        onBack()
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) onSelectGalleryImage(uri)
+    }
+
+    val pdfSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) onSavePdfToUri(uri)
     }
 
     fun copyText(label: String, text: String) {
@@ -117,7 +218,10 @@ fun BilingualTranslateScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 navigationIcon = {
                     IconButton(
-                        onClick = onBack,
+                        onClick = {
+                            runCatching { ttsRef?.stop() }
+                            onBack()
+                        },
                         modifier = Modifier.testTag("bilingual_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
@@ -126,7 +230,7 @@ fun BilingualTranslateScreen(
                 title = {
                     Column {
                         Text(
-                            text = "İki Dilli Belge & Özet",
+                            text = "İki Dilli Çeviri & Sözlük",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -142,6 +246,17 @@ fun BilingualTranslateScreen(
                     }
                 },
                 actions = {
+                    if (speakingKey != null) {
+                        IconButton(
+                            onClick = {
+                                runCatching { ttsRef?.stop() }
+                                speakingKey = null
+                            },
+                            modifier = Modifier.testTag("bilingual_stop_tts_button")
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = "Sesli okumayı durdur")
+                        }
+                    }
                     IconButton(
                         onClick = {
                             imagePicker.launch(
@@ -201,12 +316,12 @@ fun BilingualTranslateScreen(
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Yan Yana Çeviri + Karşılaştırmalı Özet",
+                                    text = "Yan Yana Çeviri + Sözlük & Sesli Okuma",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Belgeyi paragraf paragraf hizalar, kritik maddeleri ve çeviri nüanslarını Türkçe özetler.",
+                                    text = "Paragraf hizalı çeviri, terim sözlüğü, cümle açıklamaları ve iki sütunlu karşılaştırmalı PDF.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -258,6 +373,7 @@ fun BilingualTranslateScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(48.dp)
                                     .testTag("bilingual_gallery_cta")
                             ) {
                                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -271,6 +387,7 @@ fun BilingualTranslateScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1.3f)
+                                    .height(48.dp)
                                     .testTag("bilingual_generate_button")
                             ) {
                                 if (state.isLoading) {
@@ -370,134 +487,467 @@ fun BilingualTranslateScreen(
                     }
                 }
 
+                // Search bar across sections & glossary
                 item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                }
+                            }
+                        },
+                        placeholder = { Text("Cümle, kelime veya terim ara…") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bilingual_search_input")
+                    )
+                }
+
+                // View mode chips + Glossary trigger
+                item {
+                    val favCount = state.favoriteSectionIndices.size
+                    val glossaryCount = state.studyResult?.glossary?.size ?: 0
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         FilterChip(
-                            selected = !showOnlySummary,
-                            onClick = { showOnlySummary = false },
+                            selected = viewMode == BilingualViewMode.SPLIT,
+                            onClick = { viewMode = BilingualViewMode.SPLIT },
                             leadingIcon = { Icon(Icons.Rounded.ViewColumn, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Yan Yana Bölümler (${res.sections.size})") },
+                            label = { Text("Yan Yana (${res.sections.size})") },
                             modifier = Modifier.testTag("bilingual_mode_split")
                         )
                         FilterChip(
-                            selected = showOnlySummary,
-                            onClick = { showOnlySummary = true },
+                            selected = viewMode == BilingualViewMode.FULL,
+                            onClick = { viewMode = BilingualViewMode.FULL },
                             leadingIcon = { Icon(Icons.Rounded.Summarize, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Sadece Tam Çeviri") },
+                            label = { Text("Tam Çeviri") },
                             modifier = Modifier.testTag("bilingual_mode_full")
+                        )
+                        FilterChip(
+                            selected = viewMode == BilingualViewMode.FAVORITES,
+                            onClick = { viewMode = BilingualViewMode.FAVORITES },
+                            leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Favoriler ($favCount)") },
+                            modifier = Modifier.testTag("bilingual_mode_favorites")
+                        )
+                        FilterChip(
+                            selected = viewMode == BilingualViewMode.GLOSSARY,
+                            onClick = { viewMode = BilingualViewMode.GLOSSARY },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(if (glossaryCount > 0) "Sözlük ($glossaryCount)" else "Sözlük") },
+                            modifier = Modifier.testTag("bilingual_mode_glossary")
                         )
                     }
                 }
 
-                if (showOnlySummary) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                // AI Glossary & Sentence Explanations Action Card
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                val fullTranslated = res.sections.joinToString("\n\n") { it.translatedParagraph }
-                                Text(
-                                    text = fullTranslated,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
+                                Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = accent)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Terim Sözlüğü & Cümle Açıklaması",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Önemli kavramları, deyimleri ve zor cümleleri Türkçe açıklar.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    onGenerateGlossary()
+                                    viewMode = BilingualViewMode.GLOSSARY
+                                },
+                                enabled = !state.isGeneratingStudy && res.sections.isNotEmpty(),
+                                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("bilingual_generate_glossary_button")
+                            ) {
+                                if (state.isGeneratingStudy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Sözlük Hazırlanıyor…")
+                                } else {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (state.studyResult != null) "Sözlüğü & Açıklamaları Yenile" else "Sözlük & Açıklama Üret")
+                                }
+                            }
+                            state.studyError?.let { sErr ->
+                                Text(text = sErr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
-                } else {
-                    items(res.sections, key = { it.sectionIndex }) { sec ->
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.testTag("bilingual_section_${sec.sectionIndex}")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                }
+
+                val qNorm = searchQuery.trim().lowercase(Locale.ROOT)
+                val filteredSections = res.sections.filter { sec ->
+                    val matchesFav = viewMode != BilingualViewMode.FAVORITES || sec.sectionIndex in state.favoriteSectionIndices
+                    val matchesQuery = qNorm.isEmpty() ||
+                        sec.sourceParagraph.lowercase(Locale.ROOT).contains(qNorm) ||
+                        sec.translatedParagraph.lowercase(Locale.ROOT).contains(qNorm) ||
+                        sec.note.lowercase(Locale.ROOT).contains(qNorm)
+                    matchesFav && matchesQuery
+                }
+
+                when (viewMode) {
+                    BilingualViewMode.FULL -> {
+                        item {
+                            val fullTranslated = filteredSections.joinToString("\n\n") { it.translatedParagraph }
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Tam Çeviri (${res.targetLanguageLabel})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accent
+                                        )
+                                        IconButton(
+                                            onClick = { speakText("full_dst", fullTranslated, res.targetLanguageLabel) },
+                                            modifier = Modifier.testTag("bilingual_tts_full_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (speakingKey == "full_dst") Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = "Tam çeviriyi sesli oku",
+                                                tint = accent
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = fullTranslated.ifBlank { "Aramayla eşleşen metin bulunamadı." },
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    BilingualViewMode.GLOSSARY -> {
+                        val study = state.studyResult
+                        if (study == null) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "Bölüm ${sec.sectionIndex}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accent
+                                        text = if (state.isGeneratingStudy) "Yapay zeka terimleri ve cümle açıklamalarını çıkarıyor…"
+                                        else "Yukarıdaki \"Sözlük & Açıklama Üret\" butonuna dokunarak belgeye özel sözlük çıkarabilirsiniz.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            copyText("Bölüm ${sec.sectionIndex}", "${sec.sourceParagraph}\n---\n${sec.translatedParagraph}")
-                                        }
+                                }
+                            }
+                        } else {
+                            val filteredTerms = study.glossary.filter { t ->
+                                qNorm.isEmpty() ||
+                                    t.sourceTerm.lowercase(Locale.ROOT).contains(qNorm) ||
+                                    t.translatedTerm.lowercase(Locale.ROOT).contains(qNorm) ||
+                                    t.explanation.lowercase(Locale.ROOT).contains(qNorm)
+                            }
+                            if (filteredTerms.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Terim Sözlüğü (${filteredTerms.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                items(filteredTerms, key = { "${it.sourceTerm}_${it.translatedTerm}" }) { term ->
+                                    val tKey = "term_${term.sourceTerm}"
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Bölümü kopyala", modifier = Modifier.size(18.dp))
+                                        Row(
+                                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${term.sourceTerm} → ${term.translatedTerm}",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = accent
+                                                    )
+                                                    if (term.category.isNotBlank()) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = accent.copy(alpha = 0.14f)
+                                                        ) {
+                                                            Text(
+                                                                text = term.category,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = accent,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (term.explanation.isNotBlank()) {
+                                                    Text(term.explanation, style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { speakText(tKey, term.sourceTerm, res.detectedSourceLanguage) }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (speakingKey == tKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                    contentDescription = "Terimi telaffuz et",
+                                                    tint = accent
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+                            }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
+                            if (study.sentenceNotes.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Cümle Cümle Açıklamalar (${study.sentenceNotes.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                items(study.sentenceNotes, key = { "${it.sectionIndex}_${it.sentenceFocus}" }) { sn ->
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier.weight(1f)
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
                                             Text(
-                                                text = res.detectedSourceLanguage.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
+                                                text = "Bölüm ${sn.sectionIndex} • ${sn.sentenceFocus}",
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
                                             )
                                             Text(
-                                                text = sec.sourceParagraph,
-                                                style = MaterialTheme.typography.bodySmall
+                                                text = sn.explanation,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
                                             )
                                         }
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = accent.copy(alpha = 0.08f),
-                                        modifier = Modifier.weight(1f)
+                                }
+                            }
+                        }
+                    }
+
+                    BilingualViewMode.SPLIT, BilingualViewMode.FAVORITES -> {
+                        if (filteredSections.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (viewMode == BilingualViewMode.FAVORITES) {
+                                            "Henüz favori cümle/bölüm işaretlemediniz. Kartlardaki yıldız ikonuna dokunun."
+                                        } else {
+                                            "Aramanızla eşleşen bölüm bulunamadı."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredSections, key = { it.sectionIndex }) { sec ->
+                                val isFav = sec.sectionIndex in state.favoriteSectionIndices
+                                val srcTtsKey = "src_${sec.sectionIndex}"
+                                val dstTtsKey = "dst_${sec.sectionIndex}"
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(
+                                        width = if (isFav) 1.5.dp else 1.dp,
+                                        color = if (isFav) Color(0xFFD97706) else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.testTag("bilingual_section_${sec.sectionIndex}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Text(
-                                                text = res.targetLanguageLabel.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
+                                                text = "Bölüm ${sec.sectionIndex}",
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = accent
                                             )
-                                            Text(
-                                                text = sec.translatedParagraph,
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = { onToggleFavoriteSection(sec.sectionIndex) },
+                                                    modifier = Modifier.testTag("bilingual_fav_${sec.sectionIndex}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                        contentDescription = if (isFav) "Favoriden çıkar" else "Favorilere ekle",
+                                                        tint = if (isFav) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        copyText("Bölüm ${sec.sectionIndex}", "${sec.sourceParagraph}\n---\n${sec.translatedParagraph}")
+                                                    }
+                                                ) {
+                                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Bölümü kopyala", modifier = Modifier.size(18.dp))
+                                                }
+                                            }
                                         }
-                                    }
-                                }
 
-                                if (sec.note.isNotBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "Not: ${sec.note}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = res.detectedSourceLanguage.uppercase(),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        IconButton(
+                                                            onClick = { speakText(srcTtsKey, sec.sourceParagraph, res.detectedSourceLanguage) },
+                                                            modifier = Modifier.testTag("bilingual_tts_src_${sec.sectionIndex}")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (speakingKey == srcTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                                contentDescription = "Orijinal metni sesli oku",
+                                                                modifier = Modifier.size(18.dp),
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = sec.sourceParagraph,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = accent.copy(alpha = 0.08f),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = res.targetLanguageLabel.uppercase(),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = accent
+                                                        )
+                                                        IconButton(
+                                                            onClick = { speakText(dstTtsKey, sec.translatedParagraph, res.targetLanguageLabel) },
+                                                            modifier = Modifier.testTag("bilingual_tts_dst_${sec.sectionIndex}")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (speakingKey == dstTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                                contentDescription = "Çeviriyi sesli oku",
+                                                                modifier = Modifier.size(18.dp),
+                                                                tint = accent
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = sec.translatedParagraph,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (sec.note.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "Not: ${sec.note}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -505,36 +955,71 @@ fun BilingualTranslateScreen(
                     }
                 }
 
+                // Export actions including 2-column comparison PDF
                 item {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Button(
+                            onClick = onSharePdf,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bilingual_share_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("İki Sütunlu PDF")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val baseName = res.documentTitle
+                                    .ifBlank { "Iki_Dilli_Ceviri" }
+                                    .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]"), "_")
+                                    .take(36)
+                                pdfSaveLauncher.launch("${baseName}_Iki_Sutun.pdf")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bilingual_save_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("PDF Kaydet")
+                        }
                         OutlinedButton(
                             onClick = { copyText("İki Dilli Rapor", onBuildExportText()) },
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("bilingual_copy_all_button")
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bilingual_copy_all_button")
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Tümünü Kopyala")
+                            Text("Kopyala")
                         }
                         OutlinedButton(
                             onClick = onShareTxt,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("bilingual_share_txt_button")
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bilingual_share_txt_button")
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("TXT Paylaş")
                         }
                         if (state.documentId != null) {
-                            Button(
+                            OutlinedButton(
                                 onClick = onSaveToDocumentNotes,
-                                colors = ButtonDefaults.buttonColors(containerColor = accent),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("bilingual_save_notes_button")
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("bilingual_save_notes_button")
                             ) {
                                 Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))

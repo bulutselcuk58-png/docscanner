@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,19 +15,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -36,7 +35,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,15 +64,24 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.SignatureEntity
 import com.example.scanner.DocumentImageProcessor
+import com.example.scanner.SignatureStampPreset
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
 import com.example.viewmodel.SignaturePlacementState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -83,8 +90,11 @@ fun SignaturePlacementScreen(
     state: SignaturePlacementState?,
     signatures: List<SignatureEntity>,
     onSelectSignature: (SignatureEntity) -> Unit,
+    onToggleTargetPage: (Long) -> Unit = {},
+    onSelectAllPages: () -> Unit = {},
+    onSelectOnlyCurrentPage: () -> Unit = {},
     onOpenStudio: () -> Unit,
-    onApply: (SignatureEntity, Float, Float, Float) -> Unit,
+    onApply: (SignatureEntity, Float, Float, Float, String, String, Int) -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -97,6 +107,8 @@ fun SignaturePlacementScreen(
     }
 
     val activeSig = state.selectedSignature ?: signatures.firstOrNull()
+    val selectedPageCount = state.selectedPageIds.size.coerceAtLeast(1)
+    val allPagesSelected = state.allPages.isNotEmpty() && state.selectedPageIds.size == state.allPages.size
 
     var pageBitmap by remember(state.page.processedPath) { mutableStateOf<Bitmap?>(null) }
     var sigBitmap by remember(activeSig?.imagePath) { mutableStateOf<Bitmap?>(null) }
@@ -104,6 +116,35 @@ fun SignaturePlacementScreen(
     var centerNormX by remember(state.page.id) { mutableFloatStateOf(0.72f) }
     var centerNormY by remember(state.page.id) { mutableFloatStateOf(0.84f) }
     var widthFraction by remember(state.page.id) { mutableFloatStateOf(0.34f) }
+
+    val todayFormatted = remember {
+        SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date())
+    }
+    var selectedPreset by remember { mutableStateOf(SignatureStampPreset.NONE) }
+    var customStampText by remember { mutableStateOf("KONTROL EDİLDİ") }
+    var dateText by remember { mutableStateOf(todayFormatted) }
+    var includeDate by remember { mutableStateOf(false) }
+    var stampColorLong by remember { mutableStateOf(0xFF1E3A8AL) }
+    var showCustomDialog by remember { mutableStateOf(false) }
+
+    val effectiveStampText = when (selectedPreset) {
+        SignatureStampPreset.NONE, SignatureStampPreset.DATE_ONLY -> ""
+        SignatureStampPreset.CUSTOM -> customStampText.trim()
+        else -> selectedPreset.stampText
+    }
+    val effectiveDateText = if (includeDate && selectedPreset != SignatureStampPreset.NONE) {
+        dateText.trim()
+    } else ""
+    val stampColor = Color(stampColorLong)
+    val stampColorArgb = stampColorLong.toInt()
+    val stampPalette = remember {
+        listOf(
+            0xFF1E3A8AL to "Lacivert",
+            0xFFB91C1CL to "Kırmızı",
+            0xFF0F766EL to "Yeşil",
+            0xFF0F172AL to "Siyah"
+        )
+    }
 
     LaunchedEffect(state.page.processedPath) {
         pageBitmap = withContext(Dispatchers.IO) {
@@ -132,13 +173,17 @@ fun SignaturePlacementScreen(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("sig_place_back")) {
+            IconButton(onClick = onBack, enabled = !state.isApplyingBatch, modifier = Modifier.testTag("sig_place_back")) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri", tint = Color.White)
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text("İmza Yerleştir", style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(
-                    text = "Parmağınızla sürükleyin ve iki parmakla boyutlandırın",
+                    text = if (state.allPages.size > 1) {
+                        "Bir kez konumlandırın ve seçili sayfalara toplu uygulayın"
+                    } else {
+                        "Parmağınızla sürükleyin ve iki parmakla boyutlandırın"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.7f)
                 )
@@ -149,6 +194,7 @@ fun SignaturePlacementScreen(
                     centerNormY = 0.84f
                     widthFraction = 0.34f
                 },
+                enabled = !state.isApplyingBatch,
                 modifier = Modifier.testTag("sig_place_reset")
             ) {
                 Icon(Icons.Rounded.RestartAlt, contentDescription = "Konumu sıfırla", tint = Color.White)
@@ -204,15 +250,18 @@ fun SignaturePlacementScreen(
                             val sigRatio = sBmp.height.toFloat() / sBmp.width.toFloat().coerceAtLeast(1f)
                             val sigW = (drawW * widthFraction).coerceIn(drawW * 0.14f, drawW * 0.72f)
                             val sigH = sigW * sigRatio
+                            val hasFooter = effectiveStampText.isNotEmpty() || effectiveDateText.isNotEmpty()
+                            val footerH = if (hasFooter) (sigW * 0.24f).coerceIn(22f, 52f) else 0f
+                            val totalH = sigH + footerH
                             val leftPx = (drawW * centerNormX - sigW / 2f).coerceIn(0f, (drawW - sigW).coerceAtLeast(0f))
-                            val topPx = (drawH * centerNormY - sigH / 2f).coerceIn(0f, (drawH - sigH).coerceAtLeast(0f))
+                            val topPx = (drawH * centerNormY - totalH / 2f).coerceIn(0f, (drawH - totalH).coerceAtLeast(0f))
 
                             Box(
                                 modifier = Modifier
                                     .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
                                     .size(
                                         width = with(density) { sigW.toDp() },
-                                        height = with(density) { sigH.toDp() }
+                                        height = with(density) { totalH.toDp() }
                                     )
                                     .border(
                                         width = 1.8.dp,
@@ -220,12 +269,14 @@ fun SignaturePlacementScreen(
                                         shape = RoundedCornerShape(6.dp)
                                     )
                                     .background(ScannerLaserCyan.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
-                                    .pointerInput(drawW, drawH) {
+                                    .pointerInput(drawW, drawH, hasFooter) {
                                         detectTransformGestures { _, pan, zoom, _ ->
                                             val newW = (widthFraction * zoom).coerceIn(0.14f, 0.72f)
                                             widthFraction = newW
+                                            val newSigW = drawW * newW
+                                            val newTotalH = newSigW * sigRatio + (if (hasFooter) (newSigW * 0.24f).coerceIn(22f, 52f) else 0f)
                                             val halfWNorm = newW / 2f
-                                            val halfHNorm = ((drawW * newW * sigRatio) / drawH) / 2f
+                                            val halfHNorm = (newTotalH / drawH) / 2f
                                             centerNormX = (centerNormX + pan.x / drawW)
                                                 .coerceIn(halfWNorm, (1f - halfWNorm).coerceAtLeast(halfWNorm))
                                             centerNormY = (centerNormY + pan.y / drawH)
@@ -234,13 +285,48 @@ fun SignaturePlacementScreen(
                                     }
                                     .testTag("draggable_signature_overlay")
                             ) {
-                                Image(
-                                    bitmap = sigImage,
-                                    contentDescription = activeSig.label,
-                                    contentScale = ContentScale.FillBounds,
-                                    modifier = Modifier.fillMaxSize().padding(4.dp)
-                                )
-                                // Corner anchor dots for precision feedback
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Image(
+                                        bitmap = sigImage,
+                                        contentDescription = activeSig.label,
+                                        contentScale = ContentScale.FillBounds,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .padding(4.dp)
+                                    )
+                                    if (hasFooter) {
+                                        val stampLabel = buildString {
+                                            if (effectiveStampText.isNotEmpty()) append(effectiveStampText)
+                                            if (effectiveStampText.isNotEmpty() && effectiveDateText.isNotEmpty()) append(" • ")
+                                            if (effectiveDateText.isNotEmpty()) append(effectiveDateText)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(bottom = 3.dp, start = 3.dp, end = 3.dp)
+                                                .then(
+                                                    if (effectiveStampText.isNotEmpty()) {
+                                                        Modifier
+                                                            .background(stampColor.copy(alpha = 0.12f), RoundedCornerShape(4.dp))
+                                                            .border(1.2.dp, stampColor, RoundedCornerShape(4.dp))
+                                                    } else Modifier
+                                                )
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = stampLabel,
+                                                color = stampColor,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
                                 listOf(
                                     Alignment.TopStart,
                                     Alignment.TopEnd,
@@ -268,9 +354,82 @@ fun SignaturePlacementScreen(
                 .fillMaxWidth()
                 .background(ScannerHudSurface)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Multi-page Batch Signature Target Strip
+            if (state.allPages.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Uygulanacak:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        item {
+                            Surface(
+                                onClick = {
+                                    if (allPagesSelected) onSelectOnlyCurrentPage() else onSelectAllPages()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (allPagesSelected) ScannerLaserCyan else Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, if (allPagesSelected) ScannerLaserCyan else Color.White.copy(alpha = 0.25f)),
+                                modifier = Modifier.testTag("sig_place_select_all_pages")
+                            ) {
+                                Text(
+                                    text = if (allPagesSelected) "Sadece Bu" else "Tümü (${state.allPages.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (allPagesSelected) Color(0xFF042F2E) else Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                        itemsIndexed(state.allPages, key = { _, p -> p.id }) { idx, p ->
+                            val isSelected = p.id in state.selectedPageIds
+                            Surface(
+                                onClick = { onToggleTargetPage(p.id) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) ScannerLaserCyan.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) ScannerLaserCyan else Color.White.copy(alpha = 0.2f)
+                                ),
+                                modifier = Modifier.testTag("sig_place_page_${idx + 1}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = ScannerLaserCyan,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "S.${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) ScannerLaserCyan else Color.White.copy(alpha = 0.85f),
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Size slider
             if (activeSig != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -280,6 +439,7 @@ fun SignaturePlacementScreen(
                         value = widthFraction,
                         onValueChange = { widthFraction = it },
                         valueRange = 0.14f..0.72f,
+                        enabled = !state.isApplyingBatch,
                         colors = SliderDefaults.colors(
                             thumbColor = ScannerLaserCyan,
                             activeTrackColor = ScannerLaserCyan
@@ -303,10 +463,11 @@ fun SignaturePlacementScreen(
                 item {
                     Surface(
                         onClick = onOpenStudio,
+                        enabled = !state.isApplyingBatch,
                         color = ScannerLaserCyan.copy(alpha = 0.16f),
                         border = BorderStroke(1.dp, ScannerLaserCyan),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(54.dp)
+                        modifier = Modifier.height(52.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -322,13 +483,14 @@ fun SignaturePlacementScreen(
                     val selected = activeSig?.id == sig.id
                     Surface(
                         onClick = { onSelectSignature(sig) },
+                        enabled = !state.isApplyingBatch,
                         color = Color.White,
                         border = BorderStroke(
                             width = if (selected) 2.5.dp else 1.dp,
                             color = if (selected) ScannerLaserCyan else Color.LightGray
                         ),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(width = 104.dp, height = 54.dp)
+                        modifier = Modifier.size(width = 100.dp, height = 52.dp)
                     ) {
                         AsyncImage(
                             model = File(sig.imagePath),
@@ -340,13 +502,118 @@ fun SignaturePlacementScreen(
                 }
             }
 
+            // Quick Date & Stamp Preset Strip
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Kaşe / Tarih:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(SignatureStampPreset.entries, key = { it.key }) { preset ->
+                            val isSelected = selectedPreset == preset
+                            Surface(
+                                onClick = {
+                                    selectedPreset = preset
+                                    includeDate = preset.defaultIncludeDate
+                                    if (preset != SignatureStampPreset.NONE) {
+                                        stampColorLong = preset.defaultColorArgb
+                                    }
+                                    if (preset == SignatureStampPreset.CUSTOM) {
+                                        showCustomDialog = true
+                                    }
+                                },
+                                enabled = !state.isApplyingBatch,
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) ScannerLaserCyan else Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isSelected) ScannerLaserCyan else Color.White.copy(alpha = 0.22f)
+                                ),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("sig_stamp_${preset.key.lowercase()}")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = preset.chipLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) Color(0xFF042F2E) else Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (selectedPreset != SignatureStampPreset.NONE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Renk:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                        stampPalette.forEach { (hex, label) ->
+                            val active = stampColorLong == hex
+                            Box(
+                                modifier = Modifier
+                                    .size(if (active) 24.dp else 20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        width = if (active) 2.dp else 1.dp,
+                                        color = if (active) ScannerLaserCyan else Color.White.copy(alpha = 0.5f),
+                                        shape = CircleShape
+                                    )
+                                    .clickable { stampColorLong = hex }
+                                    .testTag("sig_stamp_color_$label")
+                            )
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        TextButton(
+                            onClick = { showCustomDialog = true },
+                            modifier = Modifier.testTag("sig_stamp_edit_button")
+                        ) {
+                            Text(
+                                text = "Metin / Tarih Düzenle",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ScannerLaserCyan
+                            )
+                        }
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     activeSig?.let { sig ->
-                        onApply(sig, centerNormX, centerNormY, widthFraction)
+                        onApply(
+                            sig,
+                            centerNormX,
+                            centerNormY,
+                            widthFraction,
+                            effectiveStampText,
+                            effectiveDateText,
+                            stampColorArgb
+                        )
                     }
                 },
-                enabled = activeSig != null && pageBitmap != null,
+                enabled = activeSig != null && pageBitmap != null && !state.isApplyingBatch,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ScannerLaserCyan,
                     contentColor = Color(0xFF042F2E)
@@ -357,18 +624,108 @@ fun SignaturePlacementScreen(
                     .height(50.dp)
                     .testTag("sig_place_apply_button")
             ) {
-                Icon(
-                    imageVector = if (activeSig != null) Icons.Rounded.Check else Icons.Rounded.Draw,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (activeSig != null) "İmzayı Uygula" else "Önce İmza Oluşturun",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                if (state.isApplyingBatch) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF042F2E)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Uygulanıyor (${state.batchProgressCurrent}/${state.batchProgressTotal})…",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (activeSig != null) Icons.Rounded.Check else Icons.Rounded.Draw,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            activeSig == null -> "Önce İmza Oluşturun"
+                            selectedPageCount > 1 -> "$selectedPageCount Sayfaya İmzayı Uygula"
+                            selectedPreset != SignatureStampPreset.NONE -> "İmza ve Kaşeyi Uygula"
+                            else -> "İmzayı Uygula"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
+    }
+
+    if (showCustomDialog) {
+        var draftStamp by remember { mutableStateOf(customStampText) }
+        var draftDate by remember { mutableStateOf(dateText) }
+        var draftIncludeDate by remember { mutableStateOf(includeDate) }
+        AlertDialog(
+            onDismissRequest = { showCustomDialog = false },
+            title = { Text("Kaşe ve Tarih Ayarı") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (selectedPreset != SignatureStampPreset.DATE_ONLY) {
+                        OutlinedTextField(
+                            value = draftStamp,
+                            onValueChange = { draftStamp = it.take(28) },
+                            label = { Text("Kaşe Metni") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sig_custom_stamp_input")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = draftDate,
+                        onValueChange = { draftDate = it.take(16) },
+                        label = { Text("Tarih Metni") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sig_custom_date_input")
+                    )
+                    Surface(
+                        onClick = { draftIncludeDate = !draftIncludeDate },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (draftIncludeDate) Icons.Rounded.Check else Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(if (draftIncludeDate) "Tarih gösteriliyor" else "Tarihi de ekle")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        customStampText = draftStamp.trim()
+                        dateText = draftDate.trim()
+                        includeDate = draftIncludeDate
+                        showCustomDialog = false
+                    },
+                    modifier = Modifier.testTag("sig_custom_stamp_save")
+                ) {
+                    Text("Uygula")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomDialog = false }) {
+                    Text("İptal")
+                }
+            }
+        )
     }
 }

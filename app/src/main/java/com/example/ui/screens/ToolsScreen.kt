@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.CoPresent
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
@@ -46,10 +48,12 @@ import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hd
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.MenuBook
@@ -211,6 +215,25 @@ fun ToolsScreen(
     onBilingualTranslateForDocument: (DocumentWithPages) -> Unit = {},
     onOpenPdfA4Normalizer: () -> Unit = {},
     onPdfA4NormalizerForDocument: (DocumentWithPages) -> Unit = {},
+    onOpenAnomalyAudit: () -> Unit = {},
+    onAnomalyAuditForDocument: (DocumentWithPages) -> Unit = {},
+    onOpenPdfNupLayout: () -> Unit = {},
+    onPdfNupLayoutForDocument: (DocumentWithPages) -> Unit = {},
+    onOpenPdfPrivacyPackager: () -> Unit = {},
+    onPdfPrivacyPackagerForDocument: (DocumentWithPages) -> Unit = {},
+    onOpenPdfBookletTrim: () -> Unit = {},
+    onPdfBookletTrimForDocument: (DocumentWithPages) -> Unit = {},
+    onOpenPdfFormFill: () -> Unit = {},
+    onPdfFormFillForDocument: (DocumentWithPages) -> Unit = {},
+    onOpenArchiveAssistant: () -> Unit = {},
+    onOpenDailyControlCenter: () -> Unit = {},
+    onOpenArchiveStats: () -> Unit = {},
+    onOpenInventory: () -> Unit = {},
+    onOpenContactsDirectory: () -> Unit = {},
+    onOpenTemplateLibrary: () -> Unit = {},
+    onOpenCatalogPdf: () -> Unit = {},
+    onOpenTargetSizePdf: () -> Unit = {},
+    onOpenTargetSizePdfForDocument: (DocumentWithPages) -> Unit = {},
     pinnedToolIds: List<String> = emptyList(),
     recentToolIds: List<String> = emptyList(),
     onTogglePinTool: (String) -> Unit = {},
@@ -250,6 +273,13 @@ fun ToolsScreen(
     }
 
     val catalog = listOf(
+        CatalogToolEntry("archive_assistant", "Tüm Arşiv YZ Asistanı", "Tüm belgelerinizi tarayıp kanıtlı Türkçe yanıt üretir", "arsiv asistan soru sor sohbet coklu belge ai tum belgeler", ToolCatalogCategory.AI, Icons.Rounded.QuestionAnswer, Color(0xFF0F766E), onOpenArchiveAssistant),
+        CatalogToolEntry("pdf_target_packager", "Hedef Boyutlu PDF Paketleyici (2/5/10 MB)", "E-posta veya portal sınırının altına otomatik sıkıştır", "hedef boyut pdf paketleyici 1 mb 2 mb 5 mb 10 mb sikistir email portal", ToolCatalogCategory.PDF, Icons.Rounded.Compress, Color(0xFF4F46E5)) { showDocPickerFor = "PDF_TARGET_SIZE" },
+        CatalogToolEntry("anomaly_audit", "Gizli Ücret & Anomali Tarama", "Fatura ve sözleşmelerde gizli komisyon, KDV ve yenileme tuzakları", "gizli ucret anomali fatura kdv matematik hata komisyon yenileme tuzak ai", ToolCatalogCategory.AI, Icons.Rounded.GppMaybe, Color(0xFFB45309)) { showDocPickerFor = "ANOMALY_AUDIT" },
+        CatalogToolEntry("pdf_privacy_packager", "PDF Meta Veri & Güvenli Paketleme", "Paylaşım öncesi yazar, XMP ve not izlerini tek adımda temizle", "pdf meta veri gizlilik temizle xmp yazar cihaz guvenli paketle sifre", ToolCatalogCategory.PDF, Icons.Rounded.VerifiedUser, Color(0xFF0F766E)) { showDocPickerFor = "PDF_PRIVACY" },
+        CatalogToolEntry("pdf_nup_layout", "Çoklu Sayfa A4 Dizim (2'li/4'lü/6'lı)", "Birden fazla sayfayı kesim çizgili tek A4 yaprağa dizer", "coklu sayfa a4 dizim 2li 4lu 6li nup kagit tasarruf kesim", ToolCatalogCategory.PDF, Icons.Rounded.GridView, Color(0xFF4F46E5)) { showDocPickerFor = "PDF_NUP" },
+        CatalogToolEntry("pdf_booklet_trim", "PDF Kenar Kırpma & Kitapçık", "Boş kenarları kırpıp yazdırılabilir A4 kitapçık dizer", "pdf kenar boslugu kirpma kitapcik baski booklet cift yonlu katlama", ToolCatalogCategory.PDF, Icons.Rounded.AutoStories, Color(0xFF0284C7)) { showDocPickerFor = "PDF_BOOKLET" },
+        CatalogToolEntry("pdf_form_fill", "PDF Form Doldur & Damga", "PDF üzerine metin, tik ✓, çarpı ✗, tarih ve damga yerleştir", "pdf form doldur metin tik onay carpi tarih damga imza kase", ToolCatalogCategory.PDF, Icons.Rounded.EditNote, Color(0xFF0F766E)) { showDocPickerFor = "PDF_FORM_FILL" },
         CatalogToolEntry("bilingual_translate", "İki Dilli Çeviri & Karşılaştırmalı Özet", "Yan yana orijinal/çeviri sütunları ve nüans özeti", "iki dilli yan yana ceviri karsilastirmali ozet tercume ai", ToolCatalogCategory.AI, Icons.Rounded.Translate, Color(0xFF0891B2)) { showDocPickerFor = "BILINGUAL_TRANSLATE" },
         CatalogToolEntry("pdf_a4_normalizer", "Tek Tip A4 PDF Hizalama", "Karışık boyuttaki sayfaları tek tip A4'e eşitler", "tek tip a4 hizalama pdf boyut esitle sayfa yonu baski", ToolCatalogCategory.PDF, Icons.Rounded.AspectRatio, Color(0xFF0F766E)) { showDocPickerFor = "PDF_NORMALIZER" },
         CatalogToolEntry("form_extractor", "Kimlik, Pasaport & Form Okuyucu", "T.C., ad, tarih, MRZ ve form alanlarını ayıkla", "kimlik pasaport ehliyet form basvuru tc ad soyad mrz csv ai", ToolCatalogCategory.AI, Icons.Rounded.Badge, Color(0xFF0284C7)) { showDocPickerFor = "FORM_EXTRACTOR" },
@@ -281,12 +311,18 @@ fun ToolsScreen(
         CatalogToolEntry("pdf_org", "PDF Sayfa Düzenleyici", "Sırala, döndür veya sayfa sil", "pdf duzenle sirala dondur sil", ToolCatalogCategory.PDF, Icons.Rounded.ViewStream, Color(0xFF4F46E5), onOpenPdfOrganizer),
         CatalogToolEntry("pdf_comp", "PDF Boyut Küçültme", "Önce/sonra karşılaştırmalı sıkıştır", "pdf boyut kucult sikistir mb", ToolCatalogCategory.PDF, Icons.Rounded.Compress, Color(0xFF0F766E)) { showDocPickerFor = "PDF_COMPRESS" },
         CatalogToolEntry("pdf_sec", "PDF Şifrele & Kilit Aç", "AES-128 koruma veya kilit aç", "pdf sifre koru kilit ac guvenlik", ToolCatalogCategory.PDF, Icons.Rounded.Lock, Color(0xFFDC2626)) { showDocPickerFor = "PDF_SECURITY" },
-        CatalogToolEntry("pdf_img", "PDF'ten Görsel Çıkar", "Gömülü resimleri galeriye al", "pdf gorsel resim cikar png jpg", ToolCatalogCategory.PDF, Icons.Rounded.Collections, Color(0xFF0891B2)) { showDocPickerFor = "PDF_IMAGES" },
+        CatalogToolEntry("pdf_img", "PDF Metin & Görsel Çıkar", "Görselleri veya metni ayrı çıkar", "pdf gorsel resim metin txt cikar png jpg", ToolCatalogCategory.PDF, Icons.Rounded.Collections, Color(0xFF0891B2)) { showDocPickerFor = "PDF_IMAGES" },
         CatalogToolEntry("searchable_pdf", "Aranabilir PDF", "Görünmez OCR metin katmanı ekle", "aranabilir pdf ocr metin", ToolCatalogCategory.PDF, Icons.Rounded.PictureAsPdf, Color(0xFF0D9488)) { showDocPickerFor = "SEARCHABLE_PDF" },
         CatalogToolEntry("zip_export", "ZIP Arşiv Paketi", "Toplu PDF, TXT ve CSV paketle", "zip arsiv toplu disa aktar csv", ToolCatalogCategory.EXPORT, Icons.Rounded.FolderZip, Color(0xFF2563EB), onOpenZipExport),
         CatalogToolEntry("docx", "Word (DOCX) Aktar", "Düzenlenebilir metin dosyası", "word docx disa aktar metin", ToolCatalogCategory.EXPORT, Icons.Rounded.Description, Color(0xFF1D4ED8)) { showDocPickerFor = "DOCX" },
         CatalogToolEntry("timeline", "Zaman Çizelgesi", "Aya göre belgeleri gez", "zaman cizelgesi ay tarih arsiv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Timeline, Color(0xFF7C3AED), onOpenTimeline),
         CatalogToolEntry("hygiene", "Depolama Temizleyici", "Yinelenen ve büyük dosyalar", "temizlik yinelenen buyuk dosya hafiza", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Storage, Color(0xFF0F766E), onOpenStorageHygiene),
+        CatalogToolEntry("control_center", "Akıllı Kontrol Merkezi", "Günlük görev, tarih ve öncelik panosu", "kontrol merkezi gorev tarih bugun oncelik hatirlatma", ToolCatalogCategory.ARCHIVE, Icons.Rounded.FactCheck, Color(0xFF0F766E), onOpenDailyControlCenter),
+        CatalogToolEntry("archive_stats", "Arşiv İstatistik Panosu", "Grafikler, aylık rapor ve temizlik", "istatistik grafik pano analiz aylik rapor klasor", ToolCatalogCategory.ARCHIVE, Icons.Rounded.BarChart, Color(0xFF0369A1), onOpenArchiveStats),
+        CatalogToolEntry("inventory", "Ev & Ofis Envanteri", "Garanti takip defteri, PDF/CSV ve YZ ayıklama", "envanter garanti seri no esya demirbas pdf csv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Inventory2, Color(0xFF0F766E), onOpenInventory),
+        CatalogToolEntry("contacts_directory", "Kartvizit Rehberi", "Kişi dizini, arama ve YZ takip mesajı", "kartvizit rehber kisi telefon eposta takip mesaj pdf csv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.ContactPhone, Color(0xFF0284C7), onOpenContactsDirectory),
+        CatalogToolEntry("template_library", "Dilekçe & Şablonlar", "Hazır Türkçe dilekçeler ve resmi A4 PDF", "dilekce sablon kira garanti iptal itiraz resmi yazi pdf", ToolCatalogCategory.AI, Icons.Rounded.Description, Color(0xFF7C3AED), onOpenTemplateLibrary),
+        CatalogToolEntry("catalog_pdf", "Belge Kataloğu PDF", "Özet kartlı, kapak görselli A4 katalog", "katalog pdf ozet kart belge listesi arsiv", ToolCatalogCategory.PDF, Icons.Rounded.MenuBook, Color(0xFF334155), onOpenCatalogPdf),
         CatalogToolEntry("expiry", "Son Kullanma Paneli", "Yaklaşan vade ve garantiler", "son kullanma garanti vade geri sayim", ToolCatalogCategory.ARCHIVE, Icons.Rounded.CalendarMonth, Color(0xFFD97706), onOpenExpiryDashboard),
         CatalogToolEntry("reminders", "Hatırlatıcılar", "Aktif bildirim ve takipler", "hatirlatici bildirim alarm", ToolCatalogCategory.ARCHIVE, Icons.Rounded.NotificationsActive, Color(0xFF0284C7), onOpenReminders),
         CatalogToolEntry("receipts", "Harcama Raporu", "Aylık fiş ve fatura grafikleri", "harcama rapor fatura fis grafik", ToolCatalogCategory.ARCHIVE, Icons.Rounded.ReceiptLong, Color(0xFF15803D), onOpenReceiptReport),
@@ -599,21 +635,196 @@ fun ToolsScreen(
         }
 
         item {
+            Surface(
+                onClick = {
+                    onRecordToolUsed("archive_assistant")
+                    onOpenArchiveAssistant()
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tool_archive_assistant_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.QuestionAnswer, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tüm Arşiv YZ Asistanı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("Tüm belgelerinizi tarayıp kaynaklı Türkçe yanıt alın", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                onClick = {
+                    onRecordToolUsed("pdf_target_packager")
+                    showDocPickerFor = "PDF_TARGET_SIZE"
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tool_pdf_target_packager_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Compress, contentDescription = null, tint = Color(0xFF4F46E5))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Hedef Boyutlu PDF Paketleyici", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("2 MB, 5 MB veya 10 MB altına otomatik boyut optimizasyonu", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                onClick = {
+                    onRecordToolUsed("pdf_form_fill")
+                    showDocPickerFor = "PDF_FORM_FILL"
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tool_pdf_form_fill_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color(0xFF0F766E))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PDF Form Doldurma & Damga", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Metin, tik ✓, tarih ve damga ekleyip doğrudan dışa aktar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                onClick = {
+                    onRecordToolUsed("pdf_privacy_packager")
+                    showDocPickerFor = "PDF_PRIVACY"
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tool_pdf_privacy_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF0F766E))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PDF Meta Veri Temizleme & Güvenli Paketleme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Paylaşım öncesi yazar, XMP ve not izlerini silip tek adımda şifreli paketle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                onClick = {
+                    onRecordToolUsed("pdf_booklet_trim")
+                    showDocPickerFor = "PDF_BOOKLET"
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tool_pdf_booklet_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = Color(0xFF0284C7))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PDF Kenar Kırpma & Kitapçık Dizimi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Beyaz kenar boşluklarını kırpıp katlanabilir A4 kitapçık oluştur", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     onClick = {
-                        onRecordToolUsed("bilingual_translate")
-                        showDocPickerFor = "BILINGUAL_TRANSLATE"
+                        onRecordToolUsed("anomaly_audit")
+                        showDocPickerFor = "ANOMALY_AUDIT"
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0891B2).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("tool_bilingual_translate_banner")
+                        .testTag("tool_anomaly_audit_banner")
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -623,27 +834,27 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0891B2).copy(alpha = 0.14f)),
+                                .background(Color(0xFFB45309).copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Translate, contentDescription = null, tint = Color(0xFF0891B2))
+                            Icon(Icons.Rounded.GppMaybe, contentDescription = null, tint = Color(0xFFB45309))
                         }
-                        Text("İki Dilli Çeviri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Yan yana & özetli", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text("Anomali & Gizli Ücret", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Fatura & sözleşme denetle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
 
                 Surface(
                     onClick = {
-                        onRecordToolUsed("pdf_a4_normalizer")
-                        showDocPickerFor = "PDF_NORMALIZER"
+                        onRecordToolUsed("pdf_nup_layout")
+                        showDocPickerFor = "PDF_NUP"
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("tool_pdf_normalizer_banner")
+                        .testTag("tool_pdf_nup_banner")
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -653,13 +864,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                                .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = Color(0xFF0F766E))
+                            Icon(Icons.Rounded.GridView, contentDescription = null, tint = Color(0xFF4F46E5))
                         }
-                        Text("Tek Tip A4 PDF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Boyutları A4'e eşitle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text("Çoklu Sayfa A4 Dizim", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Tek A4'e 2'li / 4'lü / 6'lı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
             }
@@ -2606,6 +2817,12 @@ fun ToolsScreen(
                         "PDF_WATERMARK" -> "PDF Filigran, Damga & Bates"
                         "BILINGUAL_TRANSLATE" -> "İki Dilli Çeviri & Karşılaştırmalı Özet"
                         "PDF_NORMALIZER" -> "Tek Tip A4 PDF Hizalama"
+                        "ANOMALY_AUDIT" -> "Gizli Ücret & Anomali Tarama"
+                        "PDF_NUP" -> "Çoklu Sayfa A4 Dizim (2'li/4'lü/6'lı)"
+                        "PDF_PRIVACY" -> "PDF Meta Veri Temizleme & Paketleme"
+                        "PDF_BOOKLET" -> "PDF Kenar Kırpma & Kitapçık"
+                        "PDF_FORM_FILL" -> "PDF Form Doldur & Damga"
+                        "PDF_TARGET_SIZE" -> "Hedef Boyutlu PDF Paketleyici"
                         else -> "Çeviri için Belge Seç"
                     }
                 )
@@ -3030,6 +3247,44 @@ fun ToolsScreen(
                             }
                         }
                     }
+                    if (mode == "PDF_TARGET_SIZE") {
+                        Surface(
+                            onClick = {
+                                showDocPickerFor = null
+                                onOpenTargetSizePdf()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pdf_target_open_external_option")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Compress,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Column {
+                                    Text(
+                                        text = "Cihazdan PDF Seç",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = "Harici bir PDF'i 2 MB / 5 MB / 10 MB altına paketle",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (mode == "KEY_ENTITIES") {
                         Surface(
                             onClick = {
@@ -3369,8 +3624,133 @@ fun ToolsScreen(
                             }
                         }
                     }
+                    if (mode == "ANOMALY_AUDIT") {
+                        Surface(
+                            onClick = {
+                                showDocPickerFor = null
+                                onOpenAnomalyAudit()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("anomaly_open_gallery_option")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.GppMaybe, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Column {
+                                    Text("Görsel Seç veya Metin Yapıştır", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Kayıtlı belge olmadan gizli ücret ve KDV anomalisi tara", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                    }
+                    if (mode == "PDF_NUP") {
+                        Surface(
+                            onClick = {
+                                showDocPickerFor = null
+                                onOpenPdfNupLayout()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pdf_nup_open_external_option")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Column {
+                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Herhangi bir PDF'i tek A4'e 2'li, 4'lü veya 6'lı diz", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                    }
+                    if (mode == "PDF_PRIVACY") {
+                        Surface(
+                            onClick = {
+                                showDocPickerFor = null
+                                onOpenPdfPrivacyPackager()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pdf_privacy_open_external_option")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Column {
+                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Herhangi bir PDF'in meta verilerini temizleyip güvenli paketle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                    }
+                    if (mode == "PDF_BOOKLET") {
+                        Surface(
+                            onClick = {
+                                showDocPickerFor = null
+                                onOpenPdfBookletTrim()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pdf_booklet_open_external_option")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Column {
+                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Herhangi bir PDF'in kenarlarını kırp ve yazdırılabilir A4 kitapçık diz", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                    }
+                    if (mode == "PDF_FORM_FILL") {
+                        Surface(
+                            onClick = {
+                                showDocPickerFor = null
+                                onOpenPdfFormFill()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pdf_form_fill_open_external_option")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Column {
+                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Herhangi bir PDF formuna metin, tik, tarih ve damga ekle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                    }
                     if (allDocuments.isEmpty()) {
-                        if (mode != "CONTRACT_RISK" && mode != "REPLY_DRAFT" && mode != "PDF_SECURITY" && mode != "HANDWRITING" && mode != "DEADLINE_CALENDAR" && mode != "PDF_IMAGES" && mode != "COMPARE" && mode != "STUDY_PACK" && mode != "PLAIN_LANGUAGE" && mode != "AUDIO_READER" && mode != "PDF_COMPRESS" && mode != "KEY_ENTITIES" && mode != "QUICK_MESSAGE" && mode != "MEETING_MINUTES" && mode != "WARRANTY_GUIDE" && mode != "QR_LABEL" && mode != "SMART_REDACT" && mode != "PDF_HIRES_IMG" && mode != "PRESENTATION_DECK" && mode != "FORM_EXTRACTOR" && mode != "PDF_WATERMARK" && mode != "BILINGUAL_TRANSLATE" && mode != "PDF_NORMALIZER") {
+                        if (mode != "CONTRACT_RISK" && mode != "REPLY_DRAFT" && mode != "PDF_SECURITY" && mode != "HANDWRITING" && mode != "DEADLINE_CALENDAR" && mode != "PDF_IMAGES" && mode != "COMPARE" && mode != "STUDY_PACK" && mode != "PLAIN_LANGUAGE" && mode != "AUDIO_READER" && mode != "PDF_COMPRESS" && mode != "PDF_TARGET_SIZE" && mode != "KEY_ENTITIES" && mode != "QUICK_MESSAGE" && mode != "MEETING_MINUTES" && mode != "WARRANTY_GUIDE" && mode != "QR_LABEL" && mode != "SMART_REDACT" && mode != "PDF_HIRES_IMG" && mode != "PRESENTATION_DECK" && mode != "FORM_EXTRACTOR" && mode != "PDF_WATERMARK" && mode != "BILINGUAL_TRANSLATE" && mode != "PDF_NORMALIZER" && mode != "ANOMALY_AUDIT" && mode != "PDF_NUP" && mode != "PDF_PRIVACY" && mode != "PDF_BOOKLET" && mode != "PDF_FORM_FILL") {
                             Text("Henüz taranmış belge bulunmuyor.")
                         }
                     } else {
@@ -3419,6 +3799,12 @@ fun ToolsScreen(
                                             "PDF_WATERMARK" -> onPdfWatermarkForDocument(doc)
                                             "BILINGUAL_TRANSLATE" -> onBilingualTranslateForDocument(doc)
                                             "PDF_NORMALIZER" -> onPdfA4NormalizerForDocument(doc)
+                                            "ANOMALY_AUDIT" -> onAnomalyAuditForDocument(doc)
+                                            "PDF_NUP" -> onPdfNupLayoutForDocument(doc)
+                                            "PDF_PRIVACY" -> onPdfPrivacyPackagerForDocument(doc)
+                                            "PDF_BOOKLET" -> onPdfBookletTrimForDocument(doc)
+                                            "PDF_FORM_FILL" -> onPdfFormFillForDocument(doc)
+                                            "PDF_TARGET_SIZE" -> onOpenTargetSizePdfForDocument(doc)
                                             else -> onOpenDocumentForOcr(doc)
                                         }
                                     },

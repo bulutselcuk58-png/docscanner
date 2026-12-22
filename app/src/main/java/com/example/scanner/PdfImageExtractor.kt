@@ -21,9 +21,11 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStreamWriter
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -276,6 +278,90 @@ object PdfImageExtractor {
             true
         } catch (e: Exception) {
             Log.e(TAG, "shareImagesAsZip failed", e)
+            false
+        }
+    }
+
+    fun extractTextPerPageFromUri(context: Context, uri: Uri, maxPages: Int = 80): List<ExtractedPdfPageText> {
+        PDFBoxResourceLoader.init(context.applicationContext)
+        val results = mutableListOf<ExtractedPdfPageText>()
+        try {
+            val stream = context.contentResolver.openInputStream(uri) ?: return emptyList()
+            stream.use { input ->
+                PDDocument.load(input).use { doc ->
+                    val stripper = PDFTextStripper()
+                    stripper.sortByPosition = true
+                    val total = minOf(doc.numberOfPages, maxPages)
+                    for (pageNum in 1..total) {
+                        stripper.startPage = pageNum
+                        stripper.endPage = pageNum
+                        val raw = runCatching { stripper.getText(doc) }.getOrDefault("")
+                        results.add(
+                            ExtractedPdfPageText(
+                                pageNumber = pageNum,
+                                text = raw.trim()
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "extractTextPerPageFromUri failed", e)
+        }
+        return results
+    }
+
+    fun extractTextPerPageFromDocument(docWithPages: DocumentWithPages): List<ExtractedPdfPageText> {
+        val raw = docWithPages.document.extractedText.trim()
+        if (raw.isEmpty()) return emptyList()
+        val splitMarkers = Regex("(?m)^---\\s*Sayfa\\s+(\\d+)\\s*---\\s*$")
+        val matches = splitMarkers.findAll(raw).toList()
+        if (matches.isEmpty()) {
+            return listOf(ExtractedPdfPageText(pageNumber = 1, text = raw))
+        }
+        val list = mutableListOf<ExtractedPdfPageText>()
+        matches.forEachIndexed { idx, match ->
+            val pageNum = match.groupValues.getOrNull(1)?.toIntOrNull() ?: (idx + 1)
+            val start = match.range.last + 1
+            val end = if (idx + 1 < matches.size) matches[idx + 1].range.first else raw.length
+            val body = raw.substring(start, end).trim()
+            if (body.isNotEmpty()) {
+                list.add(ExtractedPdfPageText(pageNumber = pageNum, text = body))
+            }
+        }
+        return if (list.isEmpty()) listOf(ExtractedPdfPageText(1, raw)) else list
+    }
+
+    fun shareExtractedTextFile(
+        context: Context,
+        text: String,
+        baseName: String = "pdf_metin"
+    ): Boolean {
+        if (text.isBlank()) return false
+        return try {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safeName = baseName.replace(Regex("[/\\\\:*?\"<>|]"), "_").trim().ifBlank { "pdf_metin" }.take(50)
+            val txtFile = File(exportDir, "${safeName}_${UUID.randomUUID().toString().take(6)}.txt")
+            OutputStreamWriter(FileOutputStream(txtFile), Charsets.UTF_8).use { writer ->
+                writer.write(text)
+            }
+            PdfExporter.shareFile(context, txtFile, "text/plain", "Çıkarılan Metni Paylaş (.txt)")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "shareExtractedTextFile failed", e)
+            false
+        }
+    }
+
+    fun saveExtractedTextToUri(context: Context, uri: Uri, text: String): Boolean {
+        return try {
+            val out = context.contentResolver.openOutputStream(uri) ?: return false
+            OutputStreamWriter(out, Charsets.UTF_8).use { writer ->
+                writer.write(text)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "saveExtractedTextToUri failed", e)
             false
         }
     }

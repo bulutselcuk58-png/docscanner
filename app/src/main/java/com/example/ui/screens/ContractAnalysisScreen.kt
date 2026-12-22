@@ -23,18 +23,22 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -44,15 +48,18 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -74,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.scanner.AiContractClause
+import com.example.scanner.AiContractRevisionDraft
 import com.example.scanner.ContractClauseSeverity
 import com.example.scanner.ContractRiskLevel
 import com.example.viewmodel.ContractAnalyzeUiState
@@ -87,7 +95,14 @@ fun ContractAnalysisScreen(
     onPickImageUri: (Uri) -> Unit,
     onBuildReportText: () -> String,
     onShareReport: () -> Unit,
-    onNotifyCopied: () -> Unit
+    onNotifyCopied: () -> Unit,
+    onOpenCompare: () -> Unit = {},
+    onReviseClause: (Int, AiContractClause) -> Unit = { _, _ -> },
+    onGenerateNegotiationReply: () -> Unit = {},
+    onNegotiationReplyChange: (String) -> Unit = {},
+    onShareNegotiationReply: () -> Unit = {},
+    onCreateAutoReminder: () -> Unit = {},
+    onExportPdf: () -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     var checkedQuestions by remember(state.analysis) { mutableStateOf(setOf<Int>()) }
@@ -112,7 +127,7 @@ fun ContractAnalysisScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = state.documentTitle.ifBlank { "Riskli madde ve taahhüt incelemesi" },
+                            text = state.documentTitle.ifBlank { "Riskli madde ve revizyon incelemesi" },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -132,6 +147,28 @@ fun ContractAnalysisScreen(
                     }
                 },
                 actions = {
+                    if (state.analysis != null) {
+                        IconButton(
+                            onClick = onExportPdf,
+                            modifier = Modifier.testTag("contract_export_pdf_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureAsPdf,
+                                contentDescription = "Sözleşme risk ve revize PDF raporu",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenCompare,
+                        modifier = Modifier.testTag("contract_open_compare_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CompareArrows,
+                            contentDescription = "İki sürümü karşılaştır",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(
                         onClick = {
                             pickMediaLauncher.launch(
@@ -266,7 +303,7 @@ fun ContractAnalysisScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Cezai şart, otomatik yenileme ve gizli yükümlülükleri yapay zeka ile kontrol edin",
+                                        text = "Riskleri tarayın ve her madde için yapay zekayla revizyon taslağı üretin",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -438,11 +475,24 @@ fun ContractAnalysisScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            OutlinedButton(
+                                onClick = onCreateAutoReminder,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("contract_auto_reminder_button")
+                            ) {
+                                Icon(Icons.Rounded.AlarmAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Kritik Tarihleri Hatırlatıcı Yap")
+                            }
                         }
                     }
                 }
 
-                // Risky Clauses Section
+                // Risky Clauses Section with Per-Clause AI Revision
                 if (analysis.riskyClauses.isNotEmpty()) {
                     item {
                         Row(
@@ -462,8 +512,145 @@ fun ContractAnalysisScreen(
                             )
                         }
                     }
-                    items(analysis.riskyClauses) { clause ->
-                        RiskyClauseCard(clause = clause)
+                    if (!state.revisionError.isNullOrBlank()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = state.revisionError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(analysis.riskyClauses) { idx, clause ->
+                        RiskyClauseCard(
+                            index = idx,
+                            clause = clause,
+                            revisionDraft = state.revisionDrafts[idx],
+                            isRevising = state.revisingClauseIndex == idx,
+                            anyRevising = state.revisingClauseIndex != null,
+                            onRevise = { onReviseClause(idx, clause) },
+                            onCopyText = { text ->
+                                clipboard.setText(AnnotatedString(text))
+                                onNotifyCopied()
+                            }
+                        )
+                    }
+
+                    // Full Negotiation Reply Draft Card
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MailOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Tüm Risklere Yanıt & Müzakere Taslağı",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Karşı tarafa gönderilebilecek toplu revizyon e-postası üret",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                FilledTonalButton(
+                                    onClick = onGenerateNegotiationReply,
+                                    enabled = !state.isGeneratingNegotiationReply,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("contract_generate_full_reply_button")
+                                ) {
+                                    if (state.isGeneratingNegotiationReply) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Yanıt taslağı hazırlanıyor…")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (state.negotiationReplyText.isNotBlank()) "Taslağı Yeniden Üret" else "Müzakere Taslağı Oluştur",
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (state.negotiationReplyText.isNotBlank()) {
+                                    OutlinedTextField(
+                                        value = state.negotiationReplyText,
+                                        onValueChange = onNegotiationReplyChange,
+                                        label = { Text("Düzenlenebilir E-posta / Yanıt Metni") },
+                                        minLines = 6,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("contract_negotiation_reply_input")
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(state.negotiationReplyText))
+                                                onNotifyCopied()
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("contract_copy_reply_button")
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Kopyala")
+                                        }
+                                        Button(
+                                            onClick = onShareNegotiationReply,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("contract_share_reply_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Paylaş")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -571,7 +758,15 @@ fun ContractAnalysisScreen(
 }
 
 @Composable
-private fun RiskyClauseCard(clause: AiContractClause) {
+private fun RiskyClauseCard(
+    index: Int,
+    clause: AiContractClause,
+    revisionDraft: AiContractRevisionDraft?,
+    isRevising: Boolean,
+    anyRevising: Boolean,
+    onRevise: () -> Unit,
+    onCopyText: (String) -> Unit
+) {
     val (accent, badgeBg) = when (clause.severity) {
         ContractClauseSeverity.CRITICAL -> Color(0xFFDC2626) to Color(0xFFDC2626).copy(alpha = 0.12f)
         ContractClauseSeverity.WARNING -> Color(0xFFD97706) to Color(0xFFD97706).copy(alpha = 0.14f)
@@ -665,6 +860,103 @@ private fun RiskyClauseCard(clause: AiContractClause) {
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            if (revisionDraft != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Önerilen Revize Madde",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                            TextButton(
+                                onClick = {
+                                    val copyAll = buildString {
+                                        if (revisionDraft.proposedClause.isNotBlank()) {
+                                            appendLine("Önerilen Madde:")
+                                            appendLine(revisionDraft.proposedClause)
+                                            appendLine()
+                                        }
+                                        if (revisionDraft.replyMessage.isNotBlank()) {
+                                            appendLine("Yanıt Mesajı:")
+                                            append(revisionDraft.replyMessage)
+                                        }
+                                    }.trim()
+                                    onCopyText(copyAll)
+                                },
+                                modifier = Modifier.testTag("contract_copy_revision_$index")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Kopyala", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (revisionDraft.proposedClause.isNotBlank()) {
+                            Text(
+                                text = revisionDraft.proposedClause,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (revisionDraft.rationale.isNotBlank()) {
+                            Text(
+                                text = "Gerekçe: ${revisionDraft.rationale}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (revisionDraft.replyMessage.isNotBlank()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            Text(
+                                text = "Yanıt Taslağı: ${revisionDraft.replyMessage}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontStyle = FontStyle.Italic,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onRevise,
+                enabled = !anyRevising,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("contract_revise_clause_$index")
+            ) {
+                if (isRevising) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Revizyon hazırlanıyor…", style = MaterialTheme.typography.labelMedium)
+                } else {
+                    Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (revisionDraft != null) "Revizyonu Yenile" else "Revizyon & Yanıt Öner",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }

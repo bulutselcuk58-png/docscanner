@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,17 +61,21 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.PdfCompressLevel
+import com.example.scanner.PdfTargetSizePreset
 import com.example.viewmodel.PdfCompressorUiState
 import java.io.File
+import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PdfCompressorScreen(
     state: PdfCompressorUiState,
     onBack: () -> Unit,
     onPickPdfUri: (Uri) -> Unit,
     onSelectLevel: (PdfCompressLevel) -> Unit,
+    onSelectTargetPreset: (PdfTargetSizePreset) -> Unit = {},
+    onCustomTargetMbChange: (Float) -> Unit = {},
     onToggleGrayscale: (Boolean) -> Unit,
     onQualityChange: (Int) -> Unit,
     onRunCompress: () -> Unit,
@@ -98,12 +104,12 @@ fun PdfCompressorScreen(
                 title = {
                     Column {
                         Text(
-                            text = "PDF Boyut Küçültme",
+                            text = "Hedef Boyutlu PDF Paketleyici",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Önce / Sonra karşılaştırmalı optimizasyon",
+                            text = "2 MB / 5 MB / 10 MB hedefi veya önce-sonra optimizasyon",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -283,48 +289,96 @@ fun PdfCompressorScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
-                                    text = "Sıkıştırma Seviyesi",
+                                    text = "Hedef Boyut Limiti (E-posta / Portal)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Row(
+                                FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    PdfCompressLevel.entries.forEach { level ->
+                                    PdfTargetSizePreset.entries.forEach { preset ->
                                         FilterChip(
-                                            selected = state.level == level,
-                                            onClick = { onSelectLevel(level) },
-                                            label = { Text(level.label) },
-                                            modifier = Modifier.testTag("pdf_compress_level_${level.key.lowercase()}")
+                                            selected = state.targetPreset == preset,
+                                            onClick = { onSelectTargetPreset(preset) },
+                                            label = { Text(preset.label) },
+                                            modifier = Modifier.testTag("pdf_compress_target_${preset.key.lowercase()}")
                                         )
                                     }
                                 }
-                                Text(
-                                    text = state.level.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
 
-                                Column {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Görsel Kalitesi", style = MaterialTheme.typography.labelLarge)
+                                if (state.targetPreset != PdfTargetSizePreset.NONE) {
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Hedef Üst Sınır", style = MaterialTheme.typography.labelLarge)
+                                            Text(
+                                                text = String.format(Locale.US, "%.1f MB altı", state.customTargetMb),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Slider(
+                                            value = state.customTargetMb,
+                                            onValueChange = onCustomTargetMbChange,
+                                            valueRange = 0.5f..15.0f,
+                                            modifier = Modifier.testTag("pdf_compress_target_mb_slider")
+                                        )
                                         Text(
-                                            text = "%${state.customJpegQuality}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
+                                            text = "Sayfa çözünürlüğü ve JPEG kalitesi hedef boyutun altına inene kadar otomatik optimize edilir.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Slider(
-                                        value = state.customJpegQuality.toFloat(),
-                                        onValueChange = { onQualityChange(it.roundToInt()) },
-                                        valueRange = 25f..90f,
-                                        modifier = Modifier.testTag("pdf_compress_quality_slider")
+                                } else {
+                                    Text(
+                                        text = "Sıkıştırma Seviyesi",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
                                     )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        PdfCompressLevel.entries.forEach { level ->
+                                            FilterChip(
+                                                selected = state.level == level,
+                                                onClick = { onSelectLevel(level) },
+                                                label = { Text(level.label) },
+                                                modifier = Modifier.testTag("pdf_compress_level_${level.key.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = state.level.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Görsel Kalitesi", style = MaterialTheme.typography.labelLarge)
+                                            Text(
+                                                text = "%${state.customJpegQuality}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Slider(
+                                            value = state.customJpegQuality.toFloat(),
+                                            onValueChange = { onQualityChange(it.roundToInt()) },
+                                            valueRange = 25f..90f,
+                                            modifier = Modifier.testTag("pdf_compress_quality_slider")
+                                        )
+                                    }
                                 }
 
                                 Row(
@@ -463,6 +517,25 @@ fun PdfCompressorScreen(
                                         }
                                     }
 
+                                    if (state.lastTargetBytes > 0L) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (state.hitTargetSize) Color(0xFF0F766E).copy(alpha = 0.14f) else MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = if (state.hitTargetSize) {
+                                                    "Hedef tutturuldu (${DocumentImageProcessor.formatBytes(state.lastTargetBytes)} altı) • Kalite %${state.appliedQuality}"
+                                                } else {
+                                                    "En düşük güvenli boyuta ulaşıldı (${DocumentImageProcessor.formatBytes(state.compressedSizeBytes)}) • Kalite %${state.appliedQuality}"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (state.hitTargetSize) Color(0xFF0F766E) else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
                                     if (savedBytes > 0L) {
                                         Text(
                                             text = "Toplam kazanılan alan: ${DocumentImageProcessor.formatBytes(savedBytes)} (${state.pageCount} sayfa)",

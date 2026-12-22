@@ -6,12 +6,18 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,15 +31,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.TableRows
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,14 +73,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.scanner.OcrRepairMode
 import com.example.scanner.TranslateLanguage
 import com.example.viewmodel.OcrStudioState
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 
@@ -76,6 +100,9 @@ fun OcrResultScreen(
     onTextChange: (String) -> Unit,
     onTranslate: (TranslateLanguage) -> Unit,
     onPolishText: () -> Unit = {},
+    onRepairWithMode: (OcrRepairMode) -> Unit = { onPolishText() },
+    onUndoOcr: () -> Unit = {},
+    onOpenTableExtract: (() -> Unit)? = null,
     onSaveToDocument: () -> Unit,
     onShareTxt: () -> Unit,
     onExportDocx: () -> Unit = {},
@@ -85,6 +112,12 @@ fun OcrResultScreen(
     BackHandler { onBack() }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+
+    val previewPath = remember(state.readableImagePath, state.sourceImagePath) {
+        listOfNotNull(state.readableImagePath, state.sourceImagePath)
+            .firstOrNull { path -> path.isNotBlank() && File(path).exists() }
+    }
+    var showSplitView by remember(previewPath) { mutableStateOf(previewPath != null) }
 
     var ttsReady by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
@@ -175,7 +208,7 @@ fun OcrResultScreen(
                 },
                 title = {
                     Column {
-                        Text(state.title, style = MaterialTheme.typography.titleMedium)
+                        Text(state.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                         Text(
                             text = if (state.detectedLanguage.isNotBlank()) "Algılanan dil: ${state.detectedLanguage}" else "Yapay Zeka OCR ve Çeviri",
                             style = MaterialTheme.typography.labelSmall,
@@ -184,8 +217,24 @@ fun OcrResultScreen(
                     }
                 },
                 actions = {
+                    if (previewPath != null) {
+                        IconButton(
+                            onClick = { showSplitView = !showSplitView },
+                            modifier = Modifier.testTag("ocr_split_view_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (showSplitView) Icons.Rounded.Description else Icons.Rounded.Compare,
+                                contentDescription = if (showSplitView) "Tam ekran metin" else "Görsel ile karşılaştır",
+                                tint = if (showSplitView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     if (state.documentId != null) {
-                        IconButton(onClick = onSaveToDocument, enabled = state.text.isNotBlank()) {
+                        IconButton(
+                            onClick = onSaveToDocument,
+                            enabled = state.text.isNotBlank(),
+                            modifier = Modifier.testTag("ocr_save_document_button")
+                        ) {
                             Icon(Icons.Rounded.Save, contentDescription = "Belgeye kaydet")
                         }
                     }
@@ -209,7 +258,10 @@ fun OcrResultScreen(
                         enabled = state.text.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("ocr_copy_button")
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -234,7 +286,10 @@ fun OcrResultScreen(
                         enabled = state.text.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("ocr_share_txt_button")
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -248,8 +303,8 @@ fun OcrResultScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Translate strip
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -294,7 +349,7 @@ fun OcrResultScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -400,9 +455,12 @@ fun OcrResultScreen(
                         }
                     }
                 }
+
                 else -> {
                     val wordCount = state.text.split(Regex("\\s+")).count { it.isNotBlank() }
                     val charCount = state.text.length
+
+                    // Status + Undo + Word/Char badge
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -412,7 +470,11 @@ fun OcrResultScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("İşleniyor…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = state.activeRepairMode?.let { "${it.label} uygulanıyor…" } ?: "İşleniyor…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         } else {
                             Surface(
@@ -427,48 +489,290 @@ fun OcrResultScreen(
                                 )
                             }
                         }
-                        Surface(
-                            onClick = onPolishText,
-                            enabled = state.text.isNotBlank() && !state.isTranslating && !state.isLoading,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("ocr_polish_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "YZ ile Düzelt",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+
+                        if (state.previousTextForUndo != null && !state.isTranslating) {
+                            AssistChip(
+                                onClick = onUndoOcr,
+                                label = { Text("Geri Al", style = MaterialTheme.typography.labelSmall) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                        contentDescription = "Son değişikliği geri al",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("ocr_undo_button")
+                            )
+                        }
+                    }
+
+                    // AI Repair & Table Extractor Action Strip
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(end = 4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(OcrRepairMode.entries) { mode ->
+                            val isActiveMode = state.isTranslating && state.activeRepairMode == mode
+                            val icon = when (mode) {
+                                OcrRepairMode.SPELLING_PUNCTUATION -> Icons.Rounded.Spellcheck
+                                OcrRepairMode.FORMAT_CLEAN -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+                                OcrRepairMode.TABLE_REPAIR -> Icons.Rounded.TableRows
+                            }
+                            AssistChip(
+                                onClick = { onRepairWithMode(mode) },
+                                enabled = state.text.isNotBlank() && !state.isTranslating && !state.isLoading,
+                                label = {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    if (isActiveMode) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    labelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                modifier = Modifier.testTag("ocr_repair_${mode.key.lowercase()}")
+                            )
+                        }
+
+                        if (onOpenTableExtract != null) {
+                            item {
+                                AssistChip(
+                                    onClick = onOpenTableExtract,
+                                    enabled = !state.isTranslating && !state.isLoading,
+                                    label = {
+                                        Text(
+                                            text = "Tablo Çıkar",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.TableChart,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                                        labelColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                    ),
+                                    modifier = Modifier.testTag("ocr_open_table_extract_button")
                                 )
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = state.text,
-                        onValueChange = onTextChange,
-                        placeholder = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Çıkarılan metin burada görünecek")
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
+
+                    // Adaptive Split-View Comparison or Full-Screen Editor
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .testTag("ocr_text_editor")
+                    ) {
+                        val isWide = maxWidth >= 600.dp
+                        val editorField: @Composable (Modifier) -> Unit = { mod ->
+                            OutlinedTextField(
+                                value = state.text,
+                                onValueChange = onTextChange,
+                                placeholder = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Çıkarılan metin burada görünecek")
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = mod.testTag("ocr_text_editor")
+                            )
+                        }
+
+                        if (showSplitView && previewPath != null) {
+                            if (isWide) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    ZoomableOcrPreviewPane(
+                                        imagePath = previewPath,
+                                        modifier = Modifier
+                                            .weight(0.46f)
+                                            .fillMaxHeight()
+                                    )
+                                    editorField(
+                                        Modifier
+                                            .weight(0.54f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    ZoomableOcrPreviewPane(
+                                        imagePath = previewPath,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(0.42f)
+                                    )
+                                    editorField(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(0.58f)
+                                    )
+                                }
+                            }
+                        } else {
+                            editorField(Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomableOcrPreviewPane(
+    imagePath: String,
+    modifier: Modifier = Modifier
+) {
+    var scale by remember(imagePath) { mutableFloatStateOf(1f) }
+    var offsetX by remember(imagePath) { mutableFloatStateOf(0f) }
+    var offsetY by remember(imagePath) { mutableFloatStateOf(0f) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffsets(targetScale: Float, rawX: Float, rawY: Float): Pair<Float, Float> {
+        if (targetScale <= 1.01f || containerSize.width == 0 || containerSize.height == 0) {
+            return 0f to 0f
+        }
+        val maxX = (containerSize.width * (targetScale - 1f)) / 2f
+        val maxY = (containerSize.height * (targetScale - 1f)) / 2f
+        return rawX.coerceIn(-maxX, maxX) to rawY.coerceIn(-maxY, maxY)
+    }
+
+    val isZoomed = scale > 1.05f || offsetX != 0f || offsetY != 0f
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .testTag("ocr_split_image_pane")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { containerSize = it }
+                .pointerInput(imagePath) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.05f) {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                scale = 2.2f
+                            }
+                        }
                     )
+                }
+                .pointerInput(imagePath) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                        val (cx, cy) = clampOffsets(nextScale, offsetX + pan.x, offsetY + pan.y)
+                        scale = nextScale
+                        offsetX = cx
+                        offsetY = cy
+                    }
+                }
+        ) {
+            AsyncImage(
+                model = File(imagePath),
+                contentDescription = "Kaynak belge görseli",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offsetX
+                        translationY = offsetY
+                    }
+            )
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = if (isZoomed) "%${(scale * 100).toInt()}" else "Kaynak Görsel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.inverseOnSurface
+                    )
+                }
+            }
+
+            if (isZoomed) {
+                IconButton(
+                    onClick = {
+                        scale = 1f
+                        offsetX = 0f
+                        offsetY = 0f
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .testTag("ocr_preview_reset_zoom")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = "Yakınlaştırmayı sıfırla",
+                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

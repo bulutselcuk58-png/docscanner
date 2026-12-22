@@ -35,12 +35,16 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -67,10 +72,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.backup.CloudDocument
 import com.example.backup.DriveBackupFile
+import com.example.backup.FirestoreSyncUiState
 import com.example.data.AppSettings
+import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
 import com.example.viewmodel.BackupUiState
 import com.example.viewmodel.StorageStats
@@ -98,16 +108,42 @@ fun BackupSyncScreen(
     onBackupToUri: (Uri) -> Unit,
     onShareBackupZip: () -> Unit,
     onRestoreFromUri: (Uri) -> Unit,
+    onCreateEncryptedBackupToUri: (Uri, String) -> Unit = { _, _ -> },
+    onShareEncryptedBackup: (String) -> Unit = {},
+    onSmartRestoreFromUri: (Uri) -> Unit = onRestoreFromUri,
+    onSubmitEncryptedRestorePassword: (String) -> Unit = {},
+    onDismissEncryptedRestorePrompt: () -> Unit = {},
+    firestoreSyncState: FirestoreSyncUiState = FirestoreSyncUiState(),
+    onAttemptSilentFirestoreSignIn: () -> Unit = {},
+    onSignInFirestore: () -> Unit = {},
+    onSignOutFirestore: () -> Unit = {},
+    onSyncToFirestore: () -> Unit = {},
+    onRestoreFromFirestore: () -> Unit = {},
+    onDeleteCloudDocument: (String) -> Unit = {},
+    onToggleAutoFirestoreSync: (Boolean) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
+
+    LaunchedEffect(Unit) {
+        if (!firestoreSyncState.isAuthenticated) {
+            onAttemptSilentFirestoreSignIn()
+        }
+    }
 
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("tr", "TR")) }
     val defaultZipName = remember {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         "docscanner_yedek_$stamp.zip"
     }
+    val defaultEncryptedName = remember {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        "docscanner_sifreli_yedek_$stamp.dsvault"
+    }
     var pendingDeleteFile by remember { mutableStateOf<DriveBackupFile?>(null) }
+    var pendingDeleteCloudDoc by remember { mutableStateOf<CloudDocument?>(null) }
+    var encryptedExportMode by remember { mutableStateOf<String?>(null) } // "SAVE" | "SHARE"
+    var pendingEncryptedExportPassword by remember { mutableStateOf("") }
 
     val consentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -128,10 +164,20 @@ fun BackupSyncScreen(
         if (uri != null) onBackupToUri(uri)
     }
 
+    val saveEncryptedBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val pwd = pendingEncryptedExportPassword
+        pendingEncryptedExportPassword = ""
+        if (uri != null && pwd.length >= 4) {
+            onCreateEncryptedBackupToUri(uri, pwd)
+        }
+    }
+
     val restoreBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) onRestoreFromUri(uri)
+        if (uri != null) onSmartRestoreFromUri(uri)
     }
 
     Scaffold(
@@ -145,7 +191,7 @@ fun BackupSyncScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
                     }
                 },
-                title = { Text("Google Drive Yedekleme") }
+                title = { Text("Bulut Yedekleme ve Senkronizasyon") }
             )
         }
     ) { innerPadding ->
@@ -157,7 +203,334 @@ fun BackupSyncScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Cloud Status Hero Card
+            // Firebase Firestore Real-Time Cloud Sync Card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("firestore_sync_hero_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudSync,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Firebase Firestore Bulut Senkronizasyonu",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = if (firestoreSyncState.isAuthenticated) {
+                                    firestoreSyncState.userEmail.ifBlank { "Google hesabıyla oturum açıldı" }
+                                } else {
+                                    "Belgelerinizi cihazlar arasında gerçek zamanlı yedekleyin"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (firestoreSyncState.isAuthenticated) {
+                            TextButton(
+                                onClick = onSignOutFirestore,
+                                enabled = !firestoreSyncState.isSyncing,
+                                modifier = Modifier.testTag("firestore_signout_button")
+                            ) {
+                                Text("Çıkış")
+                            }
+                        }
+                    }
+
+                    if (!firestoreSyncState.isAuthenticated) {
+                        Text(
+                            text = "Belgeler, klasörler ve OCR metinleri yalnızca Google hesabınıza özel şifreli bulut alanında saklanır.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                        Button(
+                            onClick = onSignInFirestore,
+                            enabled = !firestoreSyncState.isSigningIn && !firestoreSyncState.isSyncing,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("firestore_google_signin_button")
+                        ) {
+                            if (firestoreSyncState.isSigningIn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Google ile Giriş Yapılıyor…")
+                            } else {
+                                Icon(Icons.Rounded.AccountCircle, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Google ile Giriş Yap ve Bulutu Aç")
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            BackupMiniStat("${firestoreSyncState.cloudDocuments.size}", "Bulut Belge")
+                            BackupMiniStat("${firestoreSyncState.cloudFolders.size}", "Bulut Klasör")
+                            BackupMiniStat(
+                                value = if (settings.lastFirestoreSyncAt > 0L) {
+                                    SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date(settings.lastFirestoreSyncAt))
+                                } else {
+                                    "—"
+                                },
+                                label = "Son Eşitleme"
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onSyncToFirestore,
+                                enabled = !firestoreSyncState.isSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("firestore_sync_now_button")
+                            ) {
+                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Buluta Eşitle")
+                            }
+                            OutlinedButton(
+                                onClick = onRestoreFromFirestore,
+                                enabled = !firestoreSyncState.isSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("firestore_restore_now_button")
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Buluttan Al")
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Otomatik Firestore Senkronizasyonu",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "Tarama veya düzenleme sonrası değişiklikleri buluta otomatik eşitler.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Switch(
+                                    checked = settings.autoFirestoreSyncOnSave,
+                                    onCheckedChange = onToggleAutoFirestoreSync,
+                                    enabled = !firestoreSyncState.isSyncing,
+                                    modifier = Modifier.testTag("firestore_auto_sync_switch")
+                                )
+                            }
+                        }
+                    }
+
+                    if (firestoreSyncState.isSyncing) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = firestoreSyncState.syncStatusText.ifBlank { "Bulutla eşitleniyor…" },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    } else {
+                        if (!firestoreSyncState.errorMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = firestoreSyncState.errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        } else if (firestoreSyncState.lastResultText.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = firestoreSyncState.lastResultText,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (firestoreSyncState.isAuthenticated) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("firestore_cloud_docs_list")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Buluttaki Belgeler (${firestoreSyncState.cloudDocuments.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (firestoreSyncState.isCloudLoading) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Bulut arşivi okunuyor…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else if (firestoreSyncState.cloudDocuments.isEmpty()) {
+                                    Text(
+                                        text = "Henüz bulutta kayıtlı belge yok. \"Buluta Eşitle\" butonuyla arşivinizi yükleyin.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    firestoreSyncState.cloudDocuments.take(8).forEachIndexed { idx, cloudDoc ->
+                                        if (idx > 0) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        }
+                                        val catLabel = DocumentCategory.entries.firstOrNull {
+                                            it.key.equals(cloudDoc.categoryKey, ignoreCase = true)
+                                        }?.label ?: "Diğer"
+                                        val syncDateMs = cloudDoc.updatedAt?.toDate()?.time
+                                            ?: cloudDoc.clientUpdatedAt.takeIf { it > 0L }
+                                        val syncDateText = syncDateMs?.let { dateFormatter.format(Date(it)) } ?: ""
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = cloudDoc.title.ifBlank { "Belge" },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = buildString {
+                                                        append("$catLabel • ${cloudDoc.pageCount} sayfa")
+                                                        if (syncDateText.isNotBlank()) append(" • $syncDateText")
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { pendingDeleteCloudDoc = cloudDoc },
+                                                enabled = !firestoreSyncState.isSyncing,
+                                                modifier = Modifier.testTag("firestore_delete_doc_${cloudDoc.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Buluttan sil",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (firestoreSyncState.cloudDocuments.size > 8) {
+                                        Text(
+                                            text = "+ ${firestoreSyncState.cloudDocuments.size - 8} belge daha bulutta saklanıyor",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Cloud Status Hero Card (Google Drive)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -524,7 +897,73 @@ fun BackupSyncScreen(
                 }
             }
 
-            // Secondary Offline / File Picker ZIP Fallbacks
+            // Password-Protected Local Encrypted Backup (.dsvault)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.EnhancedEncryption,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Parolalı Şifreli Yerel Yedek (.dsvault)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Tüm belgeler, OCR metinleri ve Gizli Kasa tek AES-256 dosyada parolanızla şifrelenir.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { encryptedExportMode = "SAVE" },
+                            enabled = !backupState.isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("backup_encrypted_save_button")
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Şifreli Kaydet")
+                        }
+                        OutlinedButton(
+                            onClick = { encryptedExportMode = "SHARE" },
+                            enabled = !backupState.isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("backup_encrypted_share_button")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Paylaş")
+                        }
+                    }
+                }
+            }
+
+            // Secondary Offline / File Picker ZIP & Restore Options
             Text(
                 text = "Çevrimdışı / Dosya Seçici Seçenekleri",
                 style = MaterialTheme.typography.labelLarge,
@@ -547,7 +986,7 @@ fun BackupSyncScreen(
 
             OutlinedButton(
                 onClick = {
-                    restoreBackupLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+                    restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                 },
                 enabled = !backupState.isBusy,
                 shape = RoundedCornerShape(14.dp),
@@ -558,7 +997,7 @@ fun BackupSyncScreen(
             ) {
                 Icon(Icons.Rounded.Restore, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("ZIP Dosyasından Geri Yükle")
+                Text("Yerel Yedekten Geri Yükle (.zip / .dsvault)")
             }
 
             OutlinedButton(
@@ -606,6 +1045,137 @@ fun BackupSyncScreen(
         }
     }
 
+    encryptedExportMode?.let { mode ->
+        var pwd by remember { mutableStateOf("") }
+        var confirmPwd by remember { mutableStateOf("") }
+        var showPwd by remember { mutableStateOf(false) }
+        val mismatch = confirmPwd.isNotEmpty() && pwd != confirmPwd
+        val valid = pwd.length >= 4 && pwd == confirmPwd
+        AlertDialog(
+            onDismissRequest = { encryptedExportMode = null },
+            title = { Text("Şifreli Yedek Parolası Belirle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Bu parolayı unutmayın; .dsvault yedek dosyası yalnızca bu parolayla çözülebilir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pwd,
+                        onValueChange = { pwd = it },
+                        label = { Text("Parola (en az 4 karakter)") },
+                        singleLine = true,
+                        visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPwd = !showPwd }) {
+                                Icon(
+                                    imageVector = if (showPwd) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Parolayı göster/gizle"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_encrypt_password_input")
+                    )
+                    OutlinedTextField(
+                        value = confirmPwd,
+                        onValueChange = { confirmPwd = it },
+                        label = { Text("Parola Tekrar") },
+                        singleLine = true,
+                        isError = mismatch,
+                        visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_encrypt_password_confirm_input")
+                    )
+                    if (mismatch) {
+                        Text("Parolalar eşleşmiyor.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = valid,
+                    onClick = {
+                        encryptedExportMode = null
+                        if (mode == "SAVE") {
+                            pendingEncryptedExportPassword = pwd
+                            saveEncryptedBackupLauncher.launch(defaultEncryptedName)
+                        } else {
+                            onShareEncryptedBackup(pwd)
+                        }
+                    },
+                    modifier = Modifier.testTag("backup_encrypt_confirm_button")
+                ) {
+                    Text(if (mode == "SAVE") "Kaydet" else "Oluştur ve Paylaş")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { encryptedExportMode = null }) { Text("İptal") }
+            }
+        )
+    }
+
+    if (backupState.pendingEncryptedRestoreUri != null) {
+        var restorePwd by remember { mutableStateOf("") }
+        var showRestorePwd by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!backupState.isBusy) onDismissEncryptedRestorePrompt() },
+            title = { Text("Şifreli Yedeği Çöz") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Seçilen .dsvault yedek dosyasını geri yüklemek için oluştururken belirlediğiniz parolayı girin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = restorePwd,
+                        onValueChange = { restorePwd = it },
+                        label = { Text("Yedek Parolası") },
+                        singleLine = true,
+                        visualTransformation = if (showRestorePwd) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showRestorePwd = !showRestorePwd }) {
+                                Icon(
+                                    imageVector = if (showRestorePwd) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Parolayı göster/gizle"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_decrypt_password_input")
+                    )
+                    if (!backupState.encryptedRestoreError.isNullOrBlank()) {
+                        Text(
+                            text = backupState.encryptedRestoreError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = restorePwd.isNotBlank() && !backupState.isBusy,
+                    onClick = { onSubmitEncryptedRestorePassword(restorePwd) },
+                    modifier = Modifier.testTag("backup_decrypt_confirm_button")
+                ) {
+                    Text("Çöz ve Geri Yükle")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !backupState.isBusy,
+                    onClick = onDismissEncryptedRestorePrompt
+                ) { Text("İptal") }
+            }
+        )
+    }
+
     pendingDeleteFile?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteFile = null },
@@ -623,6 +1193,32 @@ fun BackupSyncScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteFile = null }) {
+                    Text("İptal")
+                }
+            }
+        )
+    }
+
+    pendingDeleteCloudDoc?.let { targetDoc ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCloudDoc = null },
+            title = { Text("Buluttan Kaldır?") },
+            text = {
+                Text("\"${targetDoc.title}\" belgesi ve bulut sayfaları Firebase Firestore hesabınızdan silinecek. Cihazınızdaki kopya korunur.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteCloudDoc = null
+                        onDeleteCloudDocument(targetDoc.id)
+                    },
+                    modifier = Modifier.testTag("firestore_confirm_delete_button")
+                ) {
+                    Text("Sil", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCloudDoc = null }) {
                     Text("İptal")
                 }
             }

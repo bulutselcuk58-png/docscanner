@@ -63,10 +63,23 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.speech.tts.TextToSpeech
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import com.example.scanner.PlainLanguageDomain
+import com.example.scanner.PlainLanguageExampleItem
 import com.example.viewmodel.PlainLanguageUiState
 import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,15 +90,38 @@ fun PlainLanguageScreen(
     onPickImageUri: (Uri) -> Unit,
     onRerun: () -> Unit,
     onBuildExportText: () -> String,
-    onShareTxt: () -> Unit
+    onShareTxt: () -> Unit,
+    onGenerateExamples: () -> Unit = {},
+    onOpenAnomalyAudit: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) onPickImageUri(uri)
+    }
+
+    var isSpeaking by remember { mutableStateOf(false) }
+    var ttsReady by remember { mutableStateOf(false) }
+    val tts = remember(context) {
+        var instance: TextToSpeech? = null
+        instance = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val tr = Locale("tr", "TR")
+                val r = instance?.setLanguage(tr)
+                ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+            }
+        }
+        instance
+    }
+    DisposableEffect(tts) {
+        onDispose {
+            tts.stop()
+            tts.shutdown()
+        }
     }
 
     Scaffold(
@@ -392,7 +428,8 @@ fun PlainLanguageScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
@@ -403,14 +440,123 @@ fun PlainLanguageScreen(
                                     Text(
                                         text = res.title.ifBlank { "Sade Özet" },
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    if (ttsReady && res.plainSummary.isNotBlank()) {
+                                        IconButton(
+                                            onClick = {
+                                                if (isSpeaking) {
+                                                    tts.stop()
+                                                    isSpeaking = false
+                                                } else {
+                                                    tts.speak(
+                                                        res.plainSummary,
+                                                        TextToSpeech.QUEUE_FLUSH,
+                                                        null,
+                                                        "plain_summary_tts"
+                                                    )
+                                                    isSpeaking = true
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("plain_language_tts_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                contentDescription = if (isSpeaking) "Okumayı durdur" else "Özeti sesli oku",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
                                 }
                                 Text(
                                     text = res.plainSummary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                            }
+                        }
+                    }
+
+                    // AI real-life examples for risky / confusing passages
+                    item(key = "examples_section") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lightbulb,
+                                        contentDescription = null,
+                                        tint = Color(0xFFB45309),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Örnekli Açıklamalar",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Riskli veya anlaşılmaz ifadeleri günlük hayattan örneklerle çözün",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = onGenerateExamples,
+                                    enabled = !state.isGeneratingExamples,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("plain_language_examples_button")
+                                ) {
+                                    if (state.isGeneratingExamples) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Örnekli Açıklamalar Hazırlanıyor…")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            if (state.examples.isEmpty()) "Örnekli Açıklama Üret"
+                                            else "Örnekleri Yenile"
+                                        )
+                                    }
+                                }
+
+                                if (state.examplesError != null) {
+                                    Text(
+                                        text = state.examplesError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                if (state.examples.isNotEmpty()) {
+                                    state.examples.forEachIndexed { idx, ex ->
+                                        PlainLanguageExampleCard(item = ex, index = idx + 1)
+                                    }
+                                }
                             }
                         }
                     }
@@ -621,9 +767,105 @@ fun PlainLanguageScreen(
                                     Text("Paylaş (.txt)")
                                 }
                             }
+                            OutlinedButton(
+                                onClick = onOpenAnomalyAudit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("plain_language_open_audit_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Policy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Gizli Ücret / Hata Denetle ve Kanıtlı PDF Al")
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlainLanguageExampleCard(item: PlainLanguageExampleItem, index: Int) {
+    val riskColor = when (item.riskLevel.uppercase()) {
+        "YUKSEK" -> Color(0xFFDC2626)
+        "BILGI" -> Color(0xFF0F766E)
+        else -> Color(0xFFD97706)
+    }
+    val riskLabel = when (item.riskLevel.uppercase()) {
+        "YUKSEK" -> "Yüksek Dikkat"
+        "BILGI" -> "Bilgi Notu"
+        else -> "Orta Dikkat"
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = riskColor.copy(alpha = 0.06f),
+        border = BorderStroke(1.dp, riskColor.copy(alpha = 0.28f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("plain_example_card_$index")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "$index. ${item.excerptOrClause}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = riskColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = riskLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = riskColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            if (item.whatItMeans.isNotBlank()) {
+                Text(
+                    text = "Ne Anlama Gelir: ${item.whatItMeans}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (item.realLifeExample.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, riskColor.copy(alpha = 0.20f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Örnek: ${item.realLifeExample}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+            if (item.watchOutNote.isNotBlank()) {
+                Text(
+                    text = "Dikkat: ${item.watchOutNote}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = riskColor
+                )
             }
         }
     }

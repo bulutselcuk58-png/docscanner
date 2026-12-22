@@ -24,7 +24,11 @@ object DocumentToolsUtils {
         includeLabels: Boolean = true,
         watermarkText: String = "",
         outW: Int = 1654,
-        outH: Int = 2339
+        outH: Int = 2339,
+        watermarkColorArgb: Int = Color.rgb(185, 28, 28),
+        watermarkOpacity: Float = 0.36f,
+        watermarkTiled: Boolean = true,
+        watermarkIncludeDate: Boolean = true
     ): Bitmap {
         val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
@@ -49,6 +53,19 @@ object DocumentToolsUtils {
             textAlign = Paint.Align.CENTER
         }
 
+        val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr", "TR"))
+            .format(java.util.Date())
+        val baseWm = watermarkText.trim().uppercase(java.util.Locale("tr", "TR"))
+        val fullWmText = when {
+            baseWm.isEmpty() -> ""
+            watermarkIncludeDate -> "$baseWm • $todayStr"
+            else -> baseWm
+        }
+        val clampedAlpha = (watermarkOpacity.coerceIn(0.15f, 0.7f) * 255f).toInt()
+        val wmR = Color.red(watermarkColorArgb)
+        val wmG = Color.green(watermarkColorArgb)
+        val wmB = Color.blue(watermarkColorArgb)
+
         val maxCardW = outW * 0.72f
         val maxCardH = outH * 0.30f
 
@@ -69,17 +86,54 @@ object DocumentToolsUtils {
                 )
             }
             canvas.drawBitmap(bmp, null, rect, paint)
-            if (watermarkText.isNotBlank()) {
+            if (fullWmText.isNotEmpty()) {
+                val bandAlpha = (clampedAlpha * 0.24f).toInt().coerceIn(14, 58)
+                val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(bandAlpha, wmR, wmG, wmB)
+                    style = Paint.Style.FILL
+                }
+                val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb((clampedAlpha * 0.72f).toInt().coerceIn(32, 160), wmR, wmG, wmB)
+                    style = Paint.Style.STROKE
+                    strokeWidth = (outW * 0.0014f).coerceAtLeast(1.2f)
+                }
+                val targetTextSize = if (watermarkTiled) {
+                    (w * 0.042f).coerceIn(12f, 34f)
+                } else {
+                    (w * 0.056f).coerceIn(15f, 44f)
+                }
                 val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(62, 15, 23, 42)
-                    textSize = (w * 0.068f).coerceIn(22f, 54f)
+                    color = Color.argb(clampedAlpha.coerceIn(40, 195), wmR, wmG, wmB)
+                    textSize = targetTextSize
                     textAlign = Paint.Align.CENTER
                     isFakeBoldText = true
                 }
+                val maxTextW = w * 1.18f
+                val measuredW = wmPaint.measureText(fullWmText)
+                if (measuredW > maxTextW && measuredW > 1f) {
+                    wmPaint.textSize = (wmPaint.textSize * (maxTextW / measuredW)).coerceAtLeast(9f)
+                }
+
                 canvas.save()
                 canvas.clipRect(rect)
                 canvas.rotate(-22f, rect.centerX(), rect.centerY())
-                canvas.drawText(watermarkText.uppercase(), rect.centerX(), rect.centerY(), wmPaint)
+
+                val stripH = wmPaint.textSize * 2.15f
+                val offsets = if (watermarkTiled) {
+                    listOf(-h * 0.36f, 0f, h * 0.36f)
+                } else {
+                    listOf(0f)
+                }
+                offsets.forEach { dy ->
+                    val cy = rect.centerY() + dy
+                    val bandTop = cy - stripH / 2f
+                    val bandBottom = cy + stripH / 2f
+                    canvas.drawRect(rect.left - w * 0.5f, bandTop, rect.right + w * 0.5f, bandBottom, bandPaint)
+                    canvas.drawLine(rect.left - w * 0.5f, bandTop, rect.right + w * 0.5f, bandTop, linePaint)
+                    canvas.drawLine(rect.left - w * 0.5f, bandBottom, rect.right + w * 0.5f, bandBottom, linePaint)
+                    val baseline = cy - (wmPaint.ascent() + wmPaint.descent()) / 2f
+                    canvas.drawText(fullWmText, rect.centerX(), baseline, wmPaint)
+                }
                 canvas.restore()
             }
             if (includeLabels) {
@@ -92,6 +146,15 @@ object DocumentToolsUtils {
         }
         drawCard(front, outH * 0.30f, "Ön Yüz")
         drawCard(back, outH * 0.69f, "Arka Yüz")
+        if (fullWmText.isNotEmpty() && includeLabels) {
+            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((clampedAlpha * 0.9f).toInt().coerceIn(70, 210), wmR, wmG, wmB)
+                textSize = (outW * 0.015f).coerceAtLeast(15f)
+                textAlign = Paint.Align.CENTER
+                isFakeBoldText = true
+            }
+            canvas.drawText("GÜVENLİK NOTU: $fullWmText", outW / 2f, outH * 0.94f, footerPaint)
+        }
         return result
     }
 
@@ -184,17 +247,108 @@ object DocumentToolsUtils {
         signatureBitmap: Bitmap,
         centerNormX: Float,
         centerNormY: Float,
-        widthFraction: Float
+        widthFraction: Float,
+        stampText: String = "",
+        dateText: String = "",
+        stampColorArgb: Int = android.graphics.Color.parseColor("#1E3A8A")
     ): Bitmap {
         val out = pageBitmap.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)
         val targetW = (out.width * widthFraction.coerceIn(0.12f, 0.75f))
         val ratio = signatureBitmap.height.toFloat() / signatureBitmap.width.toFloat().coerceAtLeast(1f)
-        val targetH = targetW * ratio
+        val sigH = targetW * ratio
+        val cleanStamp = stampText.trim()
+        val cleanDate = dateText.trim()
+        val hasFooter = cleanStamp.isNotEmpty() || cleanDate.isNotEmpty()
+        val extraH = if (hasFooter) (targetW * 0.24f).coerceIn(36f, 120f) else 0f
+        val totalH = sigH + extraH
+
         val left = (out.width * centerNormX - targetW / 2f).coerceIn(0f, (out.width - targetW).coerceAtLeast(0f))
-        val top = (out.height * centerNormY - targetH / 2f).coerceIn(0f, (out.height - targetH).coerceAtLeast(0f))
+        val top = (out.height * centerNormY - totalH / 2f).coerceIn(0f, (out.height - totalH).coerceAtLeast(0f))
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(signatureBitmap, null, RectF(left, top, left + targetW, top + targetH), paint)
+        canvas.drawBitmap(signatureBitmap, null, RectF(left, top, left + targetW, top + sigH), paint)
+
+        if (hasFooter) {
+            val bandTop = top + sigH + (extraH * 0.08f)
+            val fontSize = (extraH * 0.34f).coerceIn(14f, 44f)
+            val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = stampColorArgb
+                textSize = fontSize
+                typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = stampColorArgb
+                textSize = fontSize * 0.80f
+                typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val cx = left + targetW / 2f
+            val boxLabel = when {
+                cleanStamp.isNotEmpty() && cleanDate.isNotEmpty() -> "$cleanStamp  •  $cleanDate"
+                cleanStamp.isNotEmpty() -> cleanStamp
+                else -> cleanDate
+            }
+            val activePaint = if (cleanStamp.isNotEmpty()) stampPaint else datePaint
+            val textW = activePaint.measureText(boxLabel)
+            val maxBoxW = targetW * 1.15f
+            val padX = fontSize * 0.55f
+            val padY = fontSize * 0.34f
+            if (textW + padX * 2f > maxBoxW && cleanStamp.isNotEmpty() && cleanDate.isNotEmpty()) {
+                // Two-line compact rubber stamp
+                val lineW = maxOf(stampPaint.measureText(cleanStamp), datePaint.measureText(cleanDate))
+                val boxHalfW = (lineW / 2f + padX).coerceAtMost(out.width / 2f - 4f)
+                val boxRect = RectF(
+                    (cx - boxHalfW).coerceAtLeast(4f),
+                    bandTop,
+                    (cx + boxHalfW).coerceAtMost(out.width - 4f),
+                    bandTop + fontSize * 2.15f + padY
+                )
+                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = stampColorArgb
+                    style = Paint.Style.STROKE
+                    strokeWidth = (fontSize * 0.10f).coerceIn(2f, 5f)
+                }
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.argb(
+                        24,
+                        android.graphics.Color.red(stampColorArgb),
+                        android.graphics.Color.green(stampColorArgb),
+                        android.graphics.Color.blue(stampColorArgb)
+                    )
+                }
+                canvas.drawRoundRect(boxRect, 8f, 8f, bgPaint)
+                canvas.drawRoundRect(boxRect, 8f, 8f, borderPaint)
+                canvas.drawText(cleanStamp, boxRect.centerX(), boxRect.top + fontSize * 1.05f, stampPaint)
+                canvas.drawText(cleanDate, boxRect.centerX(), boxRect.top + fontSize * 2.0f, datePaint)
+            } else {
+                val boxHalfW = (textW / 2f + padX).coerceAtMost(out.width / 2f - 4f)
+                val boxRect = RectF(
+                    (cx - boxHalfW).coerceAtLeast(4f),
+                    bandTop,
+                    (cx + boxHalfW).coerceAtMost(out.width - 4f),
+                    bandTop + fontSize + padY * 2f
+                )
+                if (cleanStamp.isNotEmpty()) {
+                    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = stampColorArgb
+                        style = Paint.Style.STROKE
+                        strokeWidth = (fontSize * 0.10f).coerceIn(2f, 5f)
+                    }
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = android.graphics.Color.argb(
+                            22,
+                            android.graphics.Color.red(stampColorArgb),
+                            android.graphics.Color.green(stampColorArgb),
+                            android.graphics.Color.blue(stampColorArgb)
+                        )
+                    }
+                    canvas.drawRoundRect(boxRect, 8f, 8f, bgPaint)
+                    canvas.drawRoundRect(boxRect, 8f, 8f, borderPaint)
+                }
+                canvas.drawText(boxLabel, boxRect.centerX(), boxRect.centerY() + fontSize * 0.34f, activePaint)
+            }
+        }
         return out
     }
 

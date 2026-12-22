@@ -8,9 +8,12 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,31 +36,49 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -73,35 +95,95 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.DocumentWithPages
+import com.example.scanner.QuizAttemptRecord
 import com.example.scanner.StudyQuizQuestion
 import com.example.viewmodel.StudyPackUiState
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StudyFlashcardsScreen(
     state: StudyPackUiState,
     onBack: () -> Unit,
     onPickImageUri: (Uri) -> Unit,
     onRegenerate: () -> Unit,
+    onGenerateTargeted: (List<String>, List<String>) -> Unit = { _, _ -> },
     onBuildExportText: () -> String,
-    onShareAsTxt: () -> Unit
+    onShareAsTxt: () -> Unit,
+    allDocuments: List<DocumentWithPages> = emptyList(),
+    onGenerateQuizForDocument: (DocumentWithPages, Int, String) -> Unit = { _, _, _ -> },
+    onGenerateQuizFromText: (String, String, Int, String) -> Unit = { _, _, _, _ -> },
+    quizHistory: List<QuizAttemptRecord> = emptyList(),
+    personalStudyPlan: String = "",
+    isGeneratingStudyPlan: Boolean = false,
+    onSaveQuizAttempt: (String, List<StudyQuizQuestion>, Map<Int, Int>, Int, String) -> Unit = { _, _, _, _, _ -> },
+    onDeleteQuizHistoryItem: (String) -> Unit = {},
+    onOpenQuizHistoryItem: (QuizAttemptRecord) -> Unit = {},
+    onShareQuizPdf: (Map<Int, Int>) -> Unit = {},
+    onGenerateStudyPlan: (List<String>) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Flashcards, 1 = Quiz
+    var activeTab by remember(state.pack, state.preferQuizTab) {
+        mutableIntStateOf(if (state.preferQuizTab) 1 else 0)
+    } // 0 = Flashcards, 1 = Quiz
+    var showDocPickerSheet by remember { mutableStateOf(false) }
+    var showNoteTextDialog by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var selectedQuizCount by remember { mutableIntStateOf(8) }
+    var selectedDifficulty by remember { mutableStateOf("Orta") }
+    var pastedTitle by remember { mutableStateOf("") }
+    var pastedText by remember { mutableStateOf("") }
+    var examMinutes by remember { mutableIntStateOf(5) }
+    var isExamModeActive by remember(state.pack) { mutableStateOf(false) }
+    var remainingSeconds by remember(state.pack) { mutableIntStateOf(5 * 60) }
+    var elapsedExamSeconds by remember(state.pack) { mutableIntStateOf(0) }
+    var examSavedForPack by remember(state.pack) { mutableStateOf(false) }
     var cardIndex by remember(state.pack) { mutableIntStateOf(0) }
     var isFlipped by remember(state.pack, cardIndex) { mutableStateOf(false) }
     val selectedAnswers = remember(state.pack) { mutableStateMapOf<Int, Int>() }
+    val cardMastery = remember(state.pack) { mutableStateMapOf<Int, Boolean>() } // true = Bildim, false = Zorlandım
+    val targetedAnswers = remember(state.targetedPack) { mutableStateMapOf<Int, Int>() }
+    var targetedCardIdx by remember(state.targetedPack) { mutableIntStateOf(0) }
+    var targetedFlipped by remember(state.targetedPack, targetedCardIdx) { mutableStateOf(false) }
 
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) onPickImageUri(uri) }
 
     val pack = state.pack
+
+    LaunchedEffect(isExamModeActive, pack) {
+        if (!isExamModeActive || pack == null) return@LaunchedEffect
+        while (isExamModeActive && remainingSeconds > 0) {
+            delay(1000L)
+            remainingSeconds -= 1
+            elapsedExamSeconds += 1
+        }
+        if (remainingSeconds <= 0 && isExamModeActive) {
+            isExamModeActive = false
+            if (!examSavedForPack && pack.quizQuestions.isNotEmpty()) {
+                examSavedForPack = true
+                onSaveQuizAttempt(
+                    pack.title,
+                    pack.quizQuestions,
+                    selectedAnswers.toMap(),
+                    elapsedExamSeconds,
+                    selectedDifficulty
+                )
+            }
+            Toast.makeText(context, "Süre doldu! Quiz sonucunuz kaydedildi.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -134,7 +216,23 @@ fun StudyFlashcardsScreen(
                     }
                 },
                 actions = {
+                    if (quizHistory.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showHistorySheet = true },
+                            modifier = Modifier.testTag("study_history_button")
+                        ) {
+                            Icon(Icons.Rounded.History, contentDescription = "Quiz geçmişi")
+                        }
+                    }
                     if (pack != null) {
+                        if (pack.quizQuestions.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onShareQuizPdf(selectedAnswers.toMap()) },
+                                modifier = Modifier.testTag("study_export_quiz_pdf_button")
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Cevap anahtarlı PDF", tint = Color(0xFF4F46E5))
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 val text = onBuildExportText()
@@ -199,12 +297,70 @@ fun StudyFlashcardsScreen(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Bir ders notu veya kitap sayfası fotoğrafı seçin; yapay zeka size çevrilebilir çalışma kartları ve çoktan seçmeli test soruları hazırlasın.",
+                                text = "Taranan belgelerinizden, yapıştırdığınız ders notlarından veya galeri görselinden çoktan seçmeli quiz ve çevrilebilir çalışma kartları üretin.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            Button(
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Soru Sayısı & Zorluk",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(5, 8, 12).forEach { count ->
+                                        FilterChip(
+                                            selected = selectedQuizCount == count,
+                                            onClick = { selectedQuizCount = count },
+                                            label = { Text("$count soru") },
+                                            modifier = Modifier.testTag("study_quiz_count_$count")
+                                        )
+                                    }
+                                    listOf("Kolay", "Orta", "Zor").forEach { diff ->
+                                        FilterChip(
+                                            selected = selectedDifficulty == diff,
+                                            onClick = { selectedDifficulty = diff },
+                                            label = { Text(diff) },
+                                            modifier = Modifier.testTag("study_quiz_diff_$diff")
+                                        )
+                                    }
+                                }
+                            }
+                            if (allDocuments.isNotEmpty()) {
+                                Button(
+                                    onClick = { showDocPickerSheet = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("study_pick_document_button")
+                                ) {
+                                    Icon(Icons.Rounded.Description, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Taranan Belgeden Quiz Üret")
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { showNoteTextDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("study_paste_note_button")
+                            ) {
+                                Icon(Icons.Rounded.EditNote, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Not Metni Yapıştır & Quiz Üret")
+                            }
+                            OutlinedButton(
                                 onClick = {
                                     galleryPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -213,7 +369,7 @@ fun StudyFlashcardsScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp)
+                                    .height(48.dp)
                                     .testTag("study_pick_gallery_button")
                             ) {
                                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
@@ -436,6 +592,44 @@ fun StudyFlashcardsScreen(
                                 }
                             }
 
+                            // Mastery tracking buttons (Zorlandım / Bildim)
+                            val currentMastery = cardMastery[safeIdx]
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                FilterChip(
+                                    selected = currentMastery == false,
+                                    onClick = { cardMastery[safeIdx] = false },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ThumbDown,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Zorlandım") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("study_mark_hard_button")
+                                )
+                                FilterChip(
+                                    selected = currentMastery == true,
+                                    onClick = { cardMastery[safeIdx] = true },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ThumbUp,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Bildim") },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("study_mark_known_button")
+                                )
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -488,24 +682,103 @@ fun StudyFlashcardsScreen(
                     }
                     item {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isExamModeActive) Color(0xFF4F46E5).copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, if (isExamModeActive) Color(0xFF4F46E5) else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Skor: $correctCount / ${pack.quizQuestions.size} doğru",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val mm = remainingSeconds / 60
+                                    val ss = remainingSeconds % 60
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Timer,
+                                            contentDescription = null,
+                                            tint = if (isExamModeActive && remainingSeconds <= 30) MaterialTheme.colorScheme.error else Color(0xFF4F46E5),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%02d:%02d", mm, ss),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isExamModeActive && remainingSeconds <= 30) MaterialTheme.colorScheme.error else Color(0xFF4F46E5)
+                                        )
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (!isExamModeActive) {
+                                        listOf(5, 10, 15).forEach { mins ->
+                                            FilterChip(
+                                                selected = examMinutes == mins,
+                                                onClick = {
+                                                    examMinutes = mins
+                                                    remainingSeconds = mins * 60
+                                                },
+                                                label = { Text("$mins dk") }
+                                            )
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            if (isExamModeActive) {
+                                                isExamModeActive = false
+                                                if (!examSavedForPack && pack.quizQuestions.isNotEmpty()) {
+                                                    examSavedForPack = true
+                                                    onSaveQuizAttempt(
+                                                        pack.title,
+                                                        pack.quizQuestions,
+                                                        selectedAnswers.toMap(),
+                                                        elapsedExamSeconds,
+                                                        selectedDifficulty
+                                                    )
+                                                }
+                                            } else {
+                                                remainingSeconds = examMinutes * 60
+                                                elapsedExamSeconds = 0
+                                                examSavedForPack = false
+                                                isExamModeActive = true
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("study_exam_timer_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isExamModeActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(if (isExamModeActive) "Bitir & Kaydet" else "Sınav Modu")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onShareQuizPdf(selectedAnswers.toMap()) },
+                                        modifier = Modifier.testTag("study_quiz_pdf_button")
+                                    ) {
+                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Cevap Anahtarlı PDF")
+                                    }
+                                }
                                 Text(
-                                    text = "Skor: $correctCount / ${pack.quizQuestions.size} doğru",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "$answeredCount yanıtlandı",
+                                    text = "$answeredCount / ${pack.quizQuestions.size} soru yanıtlandı",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -520,9 +793,478 @@ fun StudyFlashcardsScreen(
                             onSelectOption = { opt ->
                                 if (qIdx !in selectedAnswers) {
                                     selectedAnswers[qIdx] = opt
+                                    if (selectedAnswers.size == pack.quizQuestions.size && !examSavedForPack) {
+                                        isExamModeActive = false
+                                        examSavedForPack = true
+                                        onSaveQuizAttempt(
+                                            pack.title,
+                                            pack.quizQuestions,
+                                            selectedAnswers.toMap(),
+                                            elapsedExamSeconds,
+                                            selectedDifficulty
+                                        )
+                                    }
                                 }
                             }
                         )
+                    }
+                }
+
+                // Targeted Weak-Topics AI Reinforcement Card
+                val hardTopics = cardMastery.entries
+                    .filter { !it.value }
+                    .mapNotNull { (idx, _) ->
+                        pack.flashcards.getOrNull(idx)?.let { c ->
+                            if (c.topic.isNotBlank()) "${c.topic}: ${c.front}" else c.front
+                        }
+                    }
+                val missedQuestions = selectedAnswers.entries
+                    .filter { (qIdx, ans) -> pack.quizQuestions.getOrNull(qIdx)?.correctIndex != ans }
+                    .mapNotNull { (qIdx, _) -> pack.quizQuestions.getOrNull(qIdx)?.question }
+                val weakCount = hardTopics.size + missedQuestions.size
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Psychology,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Zorlanılan Konulardan Pekiştirme",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (weakCount > 0) {
+                                            "${hardTopics.size} zor kart • ${missedQuestions.size} yanlış soru tespit edildi"
+                                        } else {
+                                            "Kartta \"Zorlandım\" işaretleyin veya testi çözün; YZ size özel soru ve açıklama üretsin"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    val fallbackTopics = if (hardTopics.isEmpty() && missedQuestions.isEmpty()) {
+                                        pack.flashcards.take(3).map { it.topic.ifBlank { it.front } }
+                                    } else {
+                                        hardTopics
+                                    }
+                                    onGenerateTargeted(fallbackTopics, missedQuestions)
+                                },
+                                enabled = !state.isGeneratingTargeted,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("study_generate_targeted_button")
+                            ) {
+                                if (state.isGeneratingTargeted) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Pekiştirme Hazırlanıyor…")
+                                } else {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        if (weakCount > 0) "Yeni Soru & Açıklama Üret ($weakCount)"
+                                        else "Derinleştirici Yeni Soru Üret"
+                                    )
+                                }
+                            }
+
+                            if (missedQuestions.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { onGenerateStudyPlan(missedQuestions) },
+                                    enabled = !isGeneratingStudyPlan,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("study_generate_plan_button")
+                                ) {
+                                    if (isGeneratingStudyPlan) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Çalışma Planı Hazırlanıyor…")
+                                    } else {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Yanlışlardan Kişisel Çalışma Planı Üret")
+                                    }
+                                }
+                            }
+
+                            if (personalStudyPlan.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Kişisel Çalışma Planınız (YZ)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = personalStudyPlan,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+
+                            state.targetedError?.let { tErr ->
+                                Text(
+                                    text = tErr,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
+                            state.targetedPack?.let { tPack ->
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    text = tPack.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (tPack.overview.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "Sade Konu Açıklaması",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = tPack.overview,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (tPack.flashcards.isNotEmpty()) {
+                                    val tSafeIdx = targetedCardIdx.coerceIn(0, tPack.flashcards.lastIndex)
+                                    val tCard = tPack.flashcards[tSafeIdx]
+                                    Surface(
+                                        onClick = { targetedFlipped = !targetedFlipped },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (targetedFlipped) Color(0xFF0F766E).copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("study_targeted_card_surface")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = "Pekiştirme Kartı ${tSafeIdx + 1}/${tPack.flashcards.size} • ${if (targetedFlipped) "CEVAP" else "İPUCU"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = if (targetedFlipped) tCard.back else tCard.front,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (tSafeIdx > 0) {
+                                                    targetedCardIdx = tSafeIdx - 1
+                                                    targetedFlipped = false
+                                                }
+                                            },
+                                            enabled = tSafeIdx > 0,
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                        ) { Text("Önceki") }
+                                        OutlinedButton(
+                                            onClick = {
+                                                targetedCardIdx = if (tSafeIdx < tPack.flashcards.lastIndex) tSafeIdx + 1 else 0
+                                                targetedFlipped = false
+                                            },
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                        ) { Text(if (tSafeIdx < tPack.flashcards.lastIndex) "Sonraki" else "Başa Dön") }
+                                    }
+                                }
+
+                                tPack.quizQuestions.forEachIndexed { tqIdx, tq ->
+                                    QuizQuestionCard(
+                                        index = tqIdx,
+                                        question = tq,
+                                        selectedOption = targetedAnswers[tqIdx],
+                                        onSelectOption = { opt ->
+                                            if (tqIdx !in targetedAnswers) {
+                                                targetedAnswers[tqIdx] = opt
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDocPickerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showDocPickerSheet = false },
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Belgeden Quiz Üret ($selectedQuizCount soru • $selectedDifficulty)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Aşağıdaki belgelerden birini seçin:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(allDocuments, key = { it.document.id }) { docWithPages ->
+                        val hasOcr = docWithPages.document.extractedText.isNotBlank()
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showDocPickerSheet = false
+                                    onGenerateQuizForDocument(
+                                        docWithPages,
+                                        selectedQuizCount,
+                                        selectedDifficulty
+                                    )
+                                }
+                                .testTag("study_doc_option_${docWithPages.document.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = docWithPages.document.title.ifBlank { "Belge" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${docWithPages.pages.size} sayfa • ${if (hasOcr) "OCR metni hazır" else "Görselden analiz edilecek"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNoteTextDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoteTextDialog = false },
+            title = { Text("Notlardan Çoktan Seçmeli Quiz") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = pastedTitle,
+                        onValueChange = { pastedTitle = it },
+                        label = { Text("Konu Başlığı (isteğe bağlı)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("study_note_title_input")
+                    )
+                    OutlinedTextField(
+                        value = pastedText,
+                        onValueChange = { pastedText = it },
+                        label = { Text("Ders veya toplantı notunuzu yapıştırın") },
+                        minLines = 5,
+                        maxLines = 8,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("study_note_text_input")
+                    )
+                    Text(
+                        text = "$selectedQuizCount soru • Zorluk: $selectedDifficulty",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showNoteTextDialog = false
+                        onGenerateQuizFromText(
+                            pastedTitle,
+                            pastedText,
+                            selectedQuizCount,
+                            selectedDifficulty
+                        )
+                    },
+                    enabled = pastedText.trim().length >= 20,
+                    modifier = Modifier.testTag("study_note_generate_confirm")
+                ) {
+                    Text("Quiz Üret")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoteTextDialog = false }) {
+                    Text("Vazgeç")
+                }
+            }
+        )
+    }
+
+    if (showHistorySheet) {
+        val histSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val fmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale("tr", "TR")) }
+        ModalBottomSheet(
+            onDismissRequest = { showHistorySheet = false },
+            sheetState = histSheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Quiz Geçmişi & Başarı Takibi (${quizHistory.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(quizHistory, key = { it.id }) { rec ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showHistorySheet = false
+                                    onOpenQuizHistoryItem(rec)
+                                }
+                                .testTag("quiz_history_item_${rec.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rec.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${fmt.format(Date(rec.createdAt))} • ${rec.difficultyLabel}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteQuizHistoryItem(rec.id) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { rec.scorePercent / 100f },
+                                    color = if (rec.scorePercent >= 70) Color(0xFF059669) else Color(0xFFD97706),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                )
+                                Text(
+                                    text = "${rec.correctCount}/${rec.totalQuestions} doğru (%${rec.scorePercent})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             }

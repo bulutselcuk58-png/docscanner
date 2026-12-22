@@ -16,6 +16,8 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -23,6 +25,19 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+data class EncryptedBackupBuildResult(
+    val encryptedFile: File,
+    val documentCount: Int,
+    val pageCount: Int,
+    val vaultDocumentCount: Int
+)
 
 data class BackupBuildResult(
     val zipFile: File,
@@ -47,6 +62,13 @@ object BackupArchiveManager {
     private const val MANIFEST_NAME = "manifest.json"
     private const val MAX_RESTORE_BYTES = 250L * 1024L * 1024L
     private const val MAX_RESTORE_ENTRIES = 2_000
+    private val ENCRYPTED_MAGIC = "DSVAULT1".toByteArray(Charsets.US_ASCII)
+    private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
+    private const val PBKDF2_ITERATIONS = 120_000
+    private const val PBKDF2_KEY_BITS = 256
+    private const val SALT_LENGTH_BYTES = 16
+    private const val GCM_IV_LENGTH_BYTES = 12
+    private const val GCM_TAG_BITS = 128
 
     fun createBackupZip(
         context: Context,
@@ -159,9 +181,164 @@ object BackupArchiveManager {
         }
     }
 
+    fun isEncryptedBackupUri(context: Context, uri: Uri): Boolean {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val header = ByteArray(ENCRYPTED_MAGIC.size)
+                val read = readFully(stream, header)
+                read == ENCRYPTED_MAGIC.size && header.contentEquals(ENCRYPTED_MAGIC)
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun createEncryptedBackupFile(
+        context: Context,
+        documents: List<DocumentWithPages>,
+        folders: List<FolderEntity>,
+        includeVault: Boolean,
+        password: String
+    ): EncryptedBackupBuildResult {
+        require(password.length >= 4) { "Yedek parolası en az 4 karakter olmalıdır." }
+        val built = createBackupZip(
+            context = context,
+            documents = documents,
+            folders = folders,
+            includeVault = includeVault
+        )
+        val exportDir = DocumentImageProcessor.getExportDir(context)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        val encFile = File(exportDir, "docscanner_sifreli_yedek_${stamp}.dsvault")
+        val salt = ByteArray(SALT_LENGTH_BYTES).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(GCM_IV_LENGTH_BYTES).also { SecureRandom().nextBytes(it) }
+        val keyBytes = deriveBackupKey(password, salt)
+        return try {
+            val secretKey = SecretKeySpec(keyBytes, "AES")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+
+            FileOutputStream(encFile).use { fos ->
+                fos.write(ENCRYPTED_MAGIC)
+                fos.write(salt)
+                fos.write(iv)
+                FileInputStream(built.zipFile).use { fis ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val count = fis.read(buffer)
+                        if (count <= 0) break
+                        val encryptedChunk = cipher.update(buffer, 0, count)
+                        if (encryptedChunk != null && encryptedChunk.isNotEmpty()) {
+                            fos.write(encryptedChunk)
+                        }
+                    }
+                }
+                val finalBlock = cipher.doFinal()
+                if (finalBlock != null && finalBlock.isNotEmpty()) {
+                    fos.write(finalBlock)
+                }
+            }
+            EncryptedBackupBuildResult(
+                encryptedFile = encFile,
+                documentCount = built.documentCount,
+                pageCount = built.pageCount,
+                vaultDocumentCount = built.vaultDocumentCount
+            )
+        } catch (e: Exception) {
+            encFile.delete()
+            throw e
+        } finally {
+            keyBytes.fill(0)
+            runCatching { built.zipFile.delete() }
+        }
+    }
+
+    suspend fun restoreEncryptedBackupFromUri(
+        context: Context,
+        sourceUri: Uri,
+        password: String,
+        repository: DocumentRepository
+    ): BackupRestoreResult {
+        if (password.isBlank()) {
+            throw IllegalArgumentException("Şifreli yedek için parola girin.")
+        }
+        val tempZip = File(context.cacheDir, "dec_backup_${UUID.randomUUID()}.zip")
+        var keyBytes: ByteArray? = null
+        try {
+            val input = context.contentResolver.openInputStream(sourceUri)
+                ?: throw IllegalStateException("Şifreli yedek dosyası açılamadı.")
+            input.use { rawStream ->
+                val magic = ByteArray(ENCRYPTED_MAGIC.size)
+                if (readFully(rawStream, magic) != ENCRYPTED_MAGIC.size || !magic.contentEquals(ENCRYPTED_MAGIC)) {
+                    throw IllegalArgumentException("Geçerli bir parolalı docscanner yedeği (.dsvault) değil.")
+                }
+                val salt = ByteArray(SALT_LENGTH_BYTES)
+                if (readFully(rawStream, salt) != SALT_LENGTH_BYTES) {
+                    throw IllegalArgumentException("Şifreli yedek başlığı bozuk.")
+                }
+                val iv = ByteArray(GCM_IV_LENGTH_BYTES)
+                if (readFully(rawStream, iv) != GCM_IV_LENGTH_BYTES) {
+                    throw IllegalArgumentException("Şifreli yedek IV bilgisi eksik.")
+                }
+
+                keyBytes = deriveBackupKey(password, salt)
+                val secretKey = SecretKeySpec(keyBytes, "AES")
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+
+                var totalDecrypted = 0L
+                FileOutputStream(tempZip).use { fos ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val read = rawStream.read(buffer)
+                        if (read <= 0) break
+                        val dec = cipher.update(buffer, 0, read)
+                        if (dec != null && dec.isNotEmpty()) {
+                            totalDecrypted += dec.size
+                            if (totalDecrypted > MAX_RESTORE_BYTES) {
+                                throw SecurityException("Yedek dosyası boyut sınırını aşıyor.")
+                            }
+                            fos.write(dec)
+                        }
+                    }
+                    val finalBytes = try {
+                        cipher.doFinal()
+                    } catch (_: AEADBadTagException) {
+                        throw IllegalArgumentException("Parola hatalı veya şifreli yedek dosyası bozulmuş.")
+                    }
+                    if (finalBytes != null && finalBytes.isNotEmpty()) {
+                        totalDecrypted += finalBytes.size
+                        if (totalDecrypted > MAX_RESTORE_BYTES) {
+                            throw SecurityException("Yedek dosyası boyut sınırını aşıyor.")
+                        }
+                        fos.write(finalBytes)
+                    }
+                }
+            }
+            return FileInputStream(tempZip).use { fis ->
+                restoreBackupFromStream(context, fis, repository)
+            }
+        } finally {
+            keyBytes?.fill(0)
+            runCatching { tempZip.delete() }
+        }
+    }
+
     suspend fun restoreBackupFromUri(
         context: Context,
         sourceUri: Uri,
+        repository: DocumentRepository
+    ): BackupRestoreResult {
+        val input = context.contentResolver.openInputStream(sourceUri)
+            ?: throw IllegalStateException("Yedek dosyası açılamadı.")
+        return input.use { rawStream ->
+            restoreBackupFromStream(context, rawStream, repository)
+        }
+    }
+
+    private suspend fun restoreBackupFromStream(
+        context: Context,
+        rawStream: InputStream,
         repository: DocumentRepository
     ): BackupRestoreResult {
         val tempExtractDir = File(context.cacheDir, "restore_${UUID.randomUUID()}").apply { mkdirs() }
@@ -170,11 +347,7 @@ object BackupArchiveManager {
         var entryCount = 0
 
         try {
-            val input = context.contentResolver.openInputStream(sourceUri)
-                ?: throw IllegalStateException("Yedek dosyası açılamadı.")
-
-            input.use { rawStream ->
-                ZipInputStream(BufferedInputStream(rawStream)).use { zis ->
+            ZipInputStream(BufferedInputStream(rawStream)).use { zis ->
                     val buffer = ByteArray(8192)
                     while (true) {
                         val entry = zis.nextEntry ?: break
@@ -206,7 +379,6 @@ object BackupArchiveManager {
                         zis.closeEntry()
                     }
                 }
-            }
 
             val manifestFile = File(tempExtractDir, MANIFEST_NAME)
             if (!manifestFile.exists()) {
@@ -327,5 +499,25 @@ object BackupArchiveManager {
         zos.putNextEntry(ZipEntry(entryName))
         FileInputStream(file).use { input -> input.copyTo(zos) }
         zos.closeEntry()
+    }
+
+    private fun deriveBackupKey(password: String, salt: ByteArray): ByteArray {
+        val chars = password.toCharArray()
+        return try {
+            val spec = PBEKeySpec(chars, salt, PBKDF2_ITERATIONS, PBKDF2_KEY_BITS)
+            SecretKeyFactory.getInstance(PBKDF2_ALGORITHM).generateSecret(spec).encoded
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
+    private fun readFully(stream: InputStream, dest: ByteArray): Int {
+        var offset = 0
+        while (offset < dest.size) {
+            val read = stream.read(dest, offset, dest.size - offset)
+            if (read <= 0) break
+            offset += read
+        }
+        return offset
     }
 }

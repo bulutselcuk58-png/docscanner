@@ -1,10 +1,23 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.RenderEffect
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import android.util.Size
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -19,6 +32,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -34,6 +48,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,11 +63,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.GridOff
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -73,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Color
@@ -98,8 +122,8 @@ import com.example.scanner.CaptureMode
 import com.example.scanner.DocumentEdgeDetector
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.DocumentQuad
-import com.example.scanner.NormPoint
 import com.example.scanner.PendingScanPage
+import com.example.scanner.ScanFilter
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
 import com.example.ui.theme.ScannerLaserGlow
@@ -107,8 +131,104 @@ import com.example.ui.theme.ScannerMaskScrim
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private const val TAG = "CameraScannerScreen"
+
+private enum class CameraGridGuide(val label: String) {
+    THIRDS("3×3"),
+    A4_FRAME("A4"),
+    NONE("Kapalı");
+
+    fun next(): CameraGridGuide = when (this) {
+        THIRDS -> A4_FRAME
+        A4_FRAME -> NONE
+        NONE -> THIRDS
+    }
+}
+
+private enum class CameraPreviewFilter(
+    val label: String,
+    val testTagSuffix: String,
+    val mappedScanFilter: ScanFilter?,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector
+) {
+    NORMAL("Normal", "normal", null, Icons.Rounded.Palette),
+    GRAYSCALE("Gri Tonlama", "grayscale", ScanFilter.GRAY, Icons.Rounded.Gradient),
+    HIGH_CONTRAST("Yüksek Kontrast", "high_contrast", ScanFilter.VIVID, Icons.Rounded.Contrast),
+    BLACK_WHITE("Siyah-Beyaz", "black_white", ScanFilter.BW, Icons.Rounded.FilterBAndW)
+}
+
+private fun buildPreviewColorMatrix(filter: CameraPreviewFilter): ColorMatrix? = when (filter) {
+    CameraPreviewFilter.NORMAL -> null
+    CameraPreviewFilter.GRAYSCALE -> ColorMatrix().apply {
+        setSaturation(0f)
+    }
+    CameraPreviewFilter.HIGH_CONTRAST -> {
+        val c = 1.55f
+        val t = (-0.5f * c + 0.5f) * 255f + 12f
+        ColorMatrix().apply {
+            setSaturation(1.08f)
+            postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, t,
+                        0f, c, 0f, 0f, t,
+                        0f, 0f, c, 0f, t,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+    }
+    CameraPreviewFilter.BLACK_WHITE -> {
+        val c = 3.6f
+        val t = (-0.5f * c + 0.5f) * 255f + 22f
+        ColorMatrix().apply {
+            setSaturation(0f)
+            postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, t,
+                        0f, c, 0f, 0f, t,
+                        0f, 0f, c, 0f, t,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+    }
+}
+
+private fun findTextureView(view: View): TextureView? {
+    if (view is TextureView) return view
+    if (view is ViewGroup) {
+        for (i in 0 until view.childCount) {
+            findTextureView(view.getChildAt(i))?.let { return it }
+        }
+    }
+    return null
+}
+
+private fun applyLivePreviewFilter(previewView: PreviewView, filter: CameraPreviewFilter) {
+    val matrix = buildPreviewColorMatrix(filter)
+    val colorFilter = matrix?.let { ColorMatrixColorFilter(it) }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        previewView.setRenderEffect(colorFilter?.let { RenderEffect.createColorFilterEffect(it) })
+        findTextureView(previewView)?.setLayerType(View.LAYER_TYPE_NONE, null)
+    } else {
+        val targetView: View = findTextureView(previewView) ?: previewView
+        if (colorFilter != null) {
+            val paint = Paint().apply { this.colorFilter = colorFilter }
+            targetView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+        } else {
+            targetView.setLayerType(View.LAYER_TYPE_NONE, null)
+        }
+    }
+}
 
 @Composable
 fun CameraScannerScreen(
@@ -119,7 +239,7 @@ fun CameraScannerScreen(
     onChangeMode: (CaptureMode) -> Unit,
     onToggleAutoCapture: (Boolean) -> Unit,
     onToggleAutoAi: (Boolean) -> Unit,
-    onCapturedFile: (File, DocumentQuad?) -> Unit,
+    onCapturedFile: (File, DocumentQuad?, ScanFilter?) -> Unit,
     onImportGallery: (List<Uri>) -> Unit,
     onOpenBatchReview: () -> Unit,
     onClose: () -> Unit
@@ -168,9 +288,16 @@ fun CameraScannerScreen(
     }
 
     var torchEnabled by remember { mutableStateOf(false) }
-    var showGrid by remember { mutableStateOf(true) }
+    var gridGuide by remember { mutableStateOf(CameraGridGuide.THIRDS) }
+    var showSpiritLevel by remember { mutableStateOf(true) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var previewFilter by remember { mutableStateOf(CameraPreviewFilter.NORMAL) }
     var isCapturing by remember { mutableStateOf(false) }
     var flashFeedback by remember { mutableStateOf(false) }
+
+    // Live accelerometer spirit-level state (degrees)
+    var rollDegrees by remember { mutableFloatStateOf(0f) }
+    var pitchDegrees by remember { mutableFloatStateOf(0f) }
 
     // Live edge detection state
     var detectedQuad by remember { mutableStateOf<DocumentQuad?>(null) }
@@ -189,7 +316,34 @@ fun CameraScannerScreen(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
     DisposableEffect(Unit) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val listener = object : SensorEventListener {
+            private var smoothRoll = 0f
+            private var smoothPitch = 0f
+            override fun onSensorChanged(event: SensorEvent?) {
+                val values = event?.values ?: return
+                if (values.size < 3) return
+                val ax = values[0]
+                val ay = values[1]
+                val az = values[2]
+                val rollRad = atan2(-ax.toDouble(), sqrt((ay * ay + az * az).toDouble()))
+                val pitchRad = atan2(-ay.toDouble(), sqrt((ax * ax + az * az).toDouble()))
+                val rawRoll = Math.toDegrees(rollRad).toFloat().coerceIn(-45f, 45f)
+                val rawPitch = Math.toDegrees(pitchRad).toFloat().coerceIn(-45f, 45f)
+                smoothRoll = smoothRoll * 0.78f + rawRoll * 0.22f
+                smoothPitch = smoothPitch * 0.78f + rawPitch * 0.22f
+                rollDegrees = smoothRoll
+                pitchDegrees = smoothPitch
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        if (sensorManager != null && accel != null) {
+            sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+        }
         onDispose {
+            sensorManager?.unregisterListener(listener)
             analysisExecutor.shutdown()
         }
     }
@@ -213,7 +367,7 @@ fun CameraScannerScreen(
                     isCapturing = false
                     stableFrames = 0
                     autoCaptureProgress = 0f
-                    onCapturedFile(outputFile, capturedQuad)
+                    onCapturedFile(outputFile, capturedQuad, previewFilter.mappedScanFilter)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
@@ -234,10 +388,17 @@ fun CameraScannerScreen(
     }
 
     LaunchedEffect(torchEnabled, cameraRef) {
-        cameraRef?.cameraControl?.enableTorch(torchEnabled)
+        runCatching { cameraRef?.cameraControl?.enableTorch(torchEnabled) }
     }
 
-    val statusText = when {
+    LaunchedEffect(zoomRatio, cameraRef) {
+        val cam = cameraRef ?: return@LaunchedEffect
+        val maxZoom = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 4f
+        runCatching { cam.cameraControl.setZoomRatio(zoomRatio.coerceIn(1f, maxZoom)) }
+    }
+
+    val isCameraLevel = abs(rollDegrees) <= 2.5f && abs(pitchDegrees) <= 2.5f
+    val baseStatusText = when {
         cameraError != null -> cameraError!!
         isCapturing -> stringResource(R.string.camera_capturing)
         captureMode == CaptureMode.ID && idFrontCaptured -> "Ön yüz tamam • Arka yüzü çerçeveye alıp çekin"
@@ -247,6 +408,11 @@ fun CameraScannerScreen(
         isDocDetected && autoCaptureProgress > 0.2f -> stringResource(R.string.camera_capturing)
         isDocDetected -> stringResource(R.string.camera_detected_hold)
         else -> stringResource(R.string.camera_searching)
+    }
+    val statusText = if (previewFilter != CameraPreviewFilter.NORMAL && cameraError == null && !isCapturing) {
+        "$baseStatusText • ${previewFilter.label}"
+    } else {
+        baseStatusText
     }
 
     Box(
@@ -261,6 +427,7 @@ fun CameraScannerScreen(
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                     scaleType = PreviewView.ScaleType.FILL_CENTER
                 }
+                applyLivePreviewFilter(previewView, previewFilter)
 
                 val providerFuture = ProcessCameraProvider.getInstance(ctx)
                 providerFuture.addListener({
@@ -350,27 +517,31 @@ fun CameraScannerScreen(
 
                 previewView
             },
+            update = { previewView ->
+                applyLivePreviewFilter(previewView, previewFilter)
+            },
             modifier = Modifier.fillMaxSize()
         )
 
-        // Smooth Live Polygon Overlay
-        if (settings.autoEdgeDetection) {
-            LiveDocumentOverlay(
-                quad = detectedQuad,
-                detected = isDocDetected,
-                showGrid = showGrid,
-                isIdMode = captureMode == CaptureMode.ID,
-                isBookMode = captureMode == CaptureMode.BOOK,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else if (showGrid || captureMode == CaptureMode.ID || captureMode == CaptureMode.BOOK) {
-            LiveDocumentOverlay(
-                quad = null,
-                detected = false,
-                showGrid = showGrid,
-                isIdMode = captureMode == CaptureMode.ID,
-                isBookMode = captureMode == CaptureMode.BOOK,
-                modifier = Modifier.fillMaxSize()
+        // Smooth Live Polygon & Grid Guide Overlay
+        LiveDocumentOverlay(
+            quad = if (settings.autoEdgeDetection) detectedQuad else null,
+            detected = settings.autoEdgeDetection && isDocDetected,
+            gridGuide = gridGuide,
+            isIdMode = captureMode == CaptureMode.ID,
+            isBookMode = captureMode == CaptureMode.BOOK,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Spirit Level HUD Overlay
+        if (showSpiritLevel) {
+            SpiritLevelOverlay(
+                rollDegrees = rollDegrees,
+                pitchDegrees = pitchDegrees,
+                isLevel = isCameraLevel,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = 110.dp)
             )
         }
 
@@ -383,131 +554,45 @@ fun CameraScannerScreen(
             )
         }
 
-        // Top HUD
-        Column(
+        // Minimal Uncluttered Top Bar (All frequent toggles live in bottom one-hand thumb dock)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = ScannerHudSurface,
+                shape = CircleShape
             ) {
-                Surface(
-                    color = ScannerHudSurface,
-                    shape = CircleShape
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("camera_close_button")
                 ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.testTag("camera_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Kapat",
-                            tint = Color.White
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Auto Capture Toggle Pill
-                    Surface(
-                        onClick = { onToggleAutoCapture(!settings.autoCapture) },
-                        color = if (settings.autoCapture) ScannerLaserCyan.copy(alpha = 0.24f) else ScannerHudSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (settings.autoCapture) ScannerLaserCyan else Color.White.copy(alpha = 0.25f)
-                        ),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.testTag("camera_auto_toggle")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DocumentScanner,
-                                contentDescription = null,
-                                tint = if (settings.autoCapture) ScannerLaserCyan else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Oto",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (settings.autoCapture) ScannerLaserCyan else Color.White
-                            )
-                        }
-                    }
-
-                    // AI Refine Toggle Pill
-                    Surface(
-                        onClick = { onToggleAutoAi(!settings.autoAiRefine) },
-                        color = if (settings.autoAiRefine) ScannerLaserCyan.copy(alpha = 0.24f) else ScannerHudSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (settings.autoAiRefine) ScannerLaserCyan else Color.White.copy(alpha = 0.25f)
-                        ),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.testTag("camera_ai_toggle")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = if (settings.autoAiRefine) ScannerLaserCyan else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "YZ",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (settings.autoAiRefine) ScannerLaserCyan else Color.White
-                            )
-                        }
-                    }
-
-                    Surface(color = ScannerHudSurface, shape = CircleShape) {
-                        IconButton(onClick = { showGrid = !showGrid }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Grid3x3,
-                                contentDescription = "Izgara",
-                                tint = if (showGrid) ScannerLaserCyan else Color.White
-                            )
-                        }
-                    }
-
-                    Surface(color = ScannerHudSurface, shape = CircleShape) {
-                        IconButton(onClick = { torchEnabled = !torchEnabled }) {
-                            Icon(
-                                imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                                contentDescription = "Flaş",
-                                tint = if (torchEnabled) Color(0xFFFDE047) else Color.White
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Kapat",
+                        tint = Color.White
+                    )
                 }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
 
             // Live Detection Status Chip
             Surface(
                 color = ScannerHudSurface,
                 border = BorderStroke(
                     1.dp,
-                    if (isDocDetected) ScannerLaserCyan.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.2f)
+                    if (isDocDetected) ScannerLaserCyan.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.2f)
                 ),
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(horizontal = 8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -516,29 +601,197 @@ fun CameraScannerScreen(
                             .clip(CircleShape)
                             .background(if (isDocDetected) ScannerLaserCyan else Color.White.copy(alpha = 0.6f))
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1
                     )
                 }
             }
+
+            if (showSpiritLevel) {
+                val levelColor by animateColorAsState(
+                    targetValue = if (isCameraLevel) Color(0xFF22C55E) else Color(0xFFFBBF24),
+                    label = "spiritBadgeColor"
+                )
+                Surface(
+                    color = ScannerHudSurface,
+                    border = BorderStroke(1.dp, levelColor.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.testTag("camera_spirit_level_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Straighten,
+                            contentDescription = "Su terazisi açısı",
+                            tint = levelColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isCameraLevel) "Düz" else "${abs(rollDegrees).roundToInt()}°",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = levelColor
+                        )
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.width(48.dp))
+            }
         }
 
-        // Bottom Controls
+        // Bottom Thumb-Zone Dock: Quick Controls + Capture Modes + Shutter
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(ScannerHudSurface.copy(alpha = 0.88f))
+                .background(ScannerHudSurface.copy(alpha = 0.90f))
                 .navigationBarsPadding()
-                .padding(top = 12.dp, bottom = 18.dp, start = 20.dp, end = 20.dp),
+                .padding(top = 10.dp, bottom = 16.dp, start = 14.dp, end = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Mode Switcher (horizontally scrollable for all 5 CamScanner modes)
+            // Real-time Preview Filter Modes Strip
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("camera_filter_strip")
+            ) {
+                CameraPreviewFilter.entries.forEach { filter ->
+                    val selected = previewFilter == filter
+                    Surface(
+                        onClick = { previewFilter = filter },
+                        color = if (selected) ScannerLaserCyan.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.22f)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("camera_filter_${filter.testTagSuffix}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = filter.icon,
+                                contentDescription = "${filter.label} önizleme filtresi",
+                                tint = if (selected) ScannerLaserCyan else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) ScannerLaserCyan else Color.White,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // One-Handed Quick Controls Row (Thumb Reachable)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                OneHandQuickControlPill(
+                    selected = torchEnabled,
+                    activeColor = Color(0xFFFDE047),
+                    icon = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                    label = if (torchEnabled) "Flaş Açık" else "Flaş",
+                    contentDescription = "Flaş aç veya kapat",
+                    onClick = { torchEnabled = !torchEnabled },
+                    testTag = "camera_flash_button"
+                )
+
+                OneHandQuickControlPill(
+                    selected = gridGuide != CameraGridGuide.NONE,
+                    activeColor = ScannerLaserCyan,
+                    icon = when (gridGuide) {
+                        CameraGridGuide.THIRDS -> Icons.Rounded.Grid3x3
+                        CameraGridGuide.A4_FRAME -> Icons.Rounded.CropFree
+                        CameraGridGuide.NONE -> Icons.Rounded.GridOff
+                    },
+                    label = "Izgara: ${gridGuide.label}",
+                    contentDescription = "Izgara kılavuzunu değiştir",
+                    onClick = { gridGuide = gridGuide.next() },
+                    testTag = "camera_grid_button"
+                )
+
+                OneHandQuickControlPill(
+                    selected = showSpiritLevel,
+                    activeColor = if (isCameraLevel) Color(0xFF22C55E) else ScannerLaserCyan,
+                    icon = Icons.Rounded.Straighten,
+                    label = "Terazi",
+                    contentDescription = "Su terazisini aç veya kapat",
+                    onClick = { showSpiritLevel = !showSpiritLevel },
+                    testTag = "camera_level_toggle"
+                )
+
+                OneHandQuickControlPill(
+                    selected = zoomRatio > 1.05f,
+                    activeColor = ScannerLaserCyan,
+                    icon = Icons.Rounded.ZoomIn,
+                    label = when {
+                        zoomRatio >= 1.9f -> "2.0x"
+                        zoomRatio >= 1.4f -> "1.5x"
+                        else -> "1.0x"
+                    },
+                    contentDescription = "Yakınlaştırmayı değiştir",
+                    onClick = {
+                        zoomRatio = when {
+                            zoomRatio < 1.3f -> 1.5f
+                            zoomRatio < 1.8f -> 2.0f
+                            else -> 1.0f
+                        }
+                    },
+                    testTag = "camera_zoom_button"
+                )
+
+                OneHandQuickControlPill(
+                    selected = settings.autoCapture,
+                    activeColor = ScannerLaserCyan,
+                    icon = Icons.Rounded.DocumentScanner,
+                    label = "Oto",
+                    contentDescription = "Otomatik çekimi aç veya kapat",
+                    onClick = { onToggleAutoCapture(!settings.autoCapture) },
+                    testTag = "camera_auto_toggle"
+                )
+
+                OneHandQuickControlPill(
+                    selected = settings.autoAiRefine,
+                    activeColor = ScannerLaserCyan,
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "YZ",
+                    contentDescription = "Yapay zeka kenar düzeltmeyi aç veya kapat",
+                    onClick = { onToggleAutoAi(!settings.autoAiRefine) },
+                    testTag = "camera_ai_toggle"
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Mode Switcher (horizontally scrollable for all CamScanner modes)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
@@ -547,6 +800,7 @@ fun CameraScannerScreen(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onChangeMode(mode) }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -569,10 +823,12 @@ fun CameraScannerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -698,10 +954,135 @@ fun CameraScannerScreen(
 }
 
 @Composable
+private fun OneHandQuickControlPill(
+    selected: Boolean,
+    activeColor: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        color = if (selected) activeColor.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) activeColor else Color.White.copy(alpha = 0.22f)
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (selected) activeColor else Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) activeColor else Color.White,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpiritLevelOverlay(
+    rollDegrees: Float,
+    pitchDegrees: Float,
+    isLevel: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val animRoll by animateFloatAsState(
+        targetValue = rollDegrees,
+        animationSpec = spring(stiffness = 300f),
+        label = "spiritRoll"
+    )
+    val animPitch by animateFloatAsState(
+        targetValue = pitchDegrees,
+        animationSpec = spring(stiffness = 300f),
+        label = "spiritPitch"
+    )
+    val levelColor by animateColorAsState(
+        targetValue = if (isLevel) Color(0xFF22C55E) else Color.White.copy(alpha = 0.85f),
+        label = "spiritColor"
+    )
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Canvas(modifier = Modifier.size(width = 160.dp, height = 40.dp)) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val cy = h / 2f
+
+            // Outer horizon track
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.42f),
+                topLeft = Offset(8.dp.toPx(), cy - 9.dp.toPx()),
+                size = ComposeSize(w - 16.dp.toPx(), 18.dp.toPx()),
+                cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+            )
+            drawRoundRect(
+                color = levelColor.copy(alpha = 0.55f),
+                topLeft = Offset(8.dp.toPx(), cy - 9.dp.toPx()),
+                size = ComposeSize(w - 16.dp.toPx(), 18.dp.toPx()),
+                cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx()),
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+
+            // Center alignment ticks
+            val tickGap = 11.dp.toPx()
+            drawLine(
+                color = levelColor,
+                start = Offset(cx - tickGap, cy - 11.dp.toPx()),
+                end = Offset(cx - tickGap, cy + 11.dp.toPx()),
+                strokeWidth = 1.5.dp.toPx()
+            )
+            drawLine(
+                color = levelColor,
+                start = Offset(cx + tickGap, cy - 11.dp.toPx()),
+                end = Offset(cx + tickGap, cy + 11.dp.toPx()),
+                strokeWidth = 1.5.dp.toPx()
+            )
+
+            // Moving bubble driven by lateral roll & slight pitch
+            val maxShiftX = (w / 2f) - 20.dp.toPx()
+            val bubbleX = (cx + (animRoll / 20f).coerceIn(-1f, 1f) * maxShiftX)
+            val bubbleY = (cy + (animPitch / 25f).coerceIn(-1f, 1f) * 4.dp.toPx())
+            drawCircle(
+                color = levelColor,
+                radius = 6.5.dp.toPx(),
+                center = Offset(bubbleX, bubbleY)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.7f),
+                radius = 2.5.dp.toPx(),
+                center = Offset(bubbleX - 1.5.dp.toPx(), bubbleY - 1.5.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
 private fun LiveDocumentOverlay(
     quad: DocumentQuad?,
     detected: Boolean,
-    showGrid: Boolean,
+    gridGuide: CameraGridGuide,
     isIdMode: Boolean,
     isBookMode: Boolean,
     modifier: Modifier = Modifier
@@ -719,14 +1100,45 @@ private fun LiveDocumentOverlay(
         val w = size.width
         val h = size.height
 
-        if (showGrid) {
-            val gridColor = Color.White.copy(alpha = 0.18f)
-            for (i in 1..2) {
-                val x = w * i / 3f
-                val y = h * i / 3f
-                drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
-                drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+        when (gridGuide) {
+            CameraGridGuide.THIRDS -> {
+                val gridColor = Color.White.copy(alpha = 0.20f)
+                for (i in 1..2) {
+                    val x = w * i / 3f
+                    val y = h * i / 3f
+                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
+                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+                }
             }
+            CameraGridGuide.A4_FRAME -> {
+                val frameW = (w * 0.80f).coerceAtMost((h * 0.56f) * 0.707f)
+                val frameH = frameW / 0.707f
+                val left = (w - frameW) / 2f
+                val top = (h * 0.43f) - (frameH / 2f)
+                drawRect(
+                    color = Color.White.copy(alpha = 0.45f),
+                    topLeft = Offset(left, top),
+                    size = ComposeSize(frameW, frameH),
+                    style = Stroke(
+                        width = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
+                    )
+                )
+                // Center crosshairs inside A4 guide
+                drawLine(
+                    color = Color.White.copy(alpha = 0.28f),
+                    start = Offset(w / 2f - 14.dp.toPx(), h * 0.43f),
+                    end = Offset(w / 2f + 14.dp.toPx(), h * 0.43f),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.28f),
+                    start = Offset(w / 2f, h * 0.43f - 14.dp.toPx()),
+                    end = Offset(w / 2f, h * 0.43f + 14.dp.toPx()),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+            }
+            CameraGridGuide.NONE -> Unit
         }
 
         if (isBookMode) {
@@ -734,14 +1146,14 @@ private fun LiveDocumentOverlay(
             drawLine(
                 color = ScannerLaserCyan.copy(alpha = 0.9f),
                 start = Offset(centerX, h * 0.12f),
-                end = Offset(centerX, h * 0.80f),
+                end = Offset(centerX, h * 0.74f),
                 strokeWidth = 2.5.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 14f))
             )
             drawRect(
                 color = ScannerLaserCyan.copy(alpha = 0.5f),
                 topLeft = Offset(w * 0.05f, h * 0.12f),
-                size = ComposeSize(w * 0.90f, h * 0.68f),
+                size = ComposeSize(w * 0.90f, h * 0.62f),
                 style = Stroke(width = 1.8.dp.toPx())
             )
         }
@@ -750,7 +1162,7 @@ private fun LiveDocumentOverlay(
             val boxW = w * 0.84f
             val boxH = boxW / 1.586f
             val left = (w - boxW) / 2f
-            val top = (h - boxH) / 2.2f
+            val top = (h - boxH) / 2.3f
             drawRect(
                 color = ScannerLaserCyan.copy(alpha = 0.85f),
                 topLeft = Offset(left, top),

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.ui.components.TableChartCard
 import com.example.viewmodel.TableExtractUiState
 import java.io.File
 
@@ -95,7 +97,10 @@ fun TableExtractScreen(
     onDeleteRow: (Int) -> Unit,
     onShareXlsx: () -> Unit,
     onSaveXlsxToUri: (Uri) -> Unit,
-    onShareCsv: () -> Unit
+    onShareCsv: () -> Unit,
+    onSaveCsvToUri: (Uri) -> Unit = {},
+    onSharePdf: () -> Unit = {},
+    onSavePdfToUri: (Uri) -> Unit = {}
 ) {
     var editingTarget by remember { mutableStateOf<EditingCellTarget?>(null) }
     val horizontalScroll = rememberScrollState()
@@ -106,12 +111,31 @@ fun TableExtractScreen(
         if (uri != null) onPickImageUri(uri)
     }
 
+    val safeFileTitle = remember(state.documentTitle) {
+        state.documentTitle.ifBlank { "Taranan_Tablo" }
+            .replace(Regex("[^\\p{L}\\p{N}_-]+"), "_")
+            .trim('_')
+            .ifBlank { "Taranan_Tablo" }
+    }
+
     val createXlsxLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
     ) { uri ->
         if (uri != null) onSaveXlsxToUri(uri)
+    }
+
+    val createPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) onSavePdfToUri(uri)
+    }
+
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) onSaveCsvToUri(uri)
     }
 
     BackHandler { onBack() }
@@ -176,67 +200,99 @@ fun TableExtractScreen(
                     shadowElevation = 6.dp,
                     tonalElevation = 2.dp
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = onShareCsv,
-                            enabled = !state.isLoading && !state.isExporting,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("table_share_csv_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("CSV")
+                            OutlinedButton(
+                                onClick = onShareCsv,
+                                enabled = !state.isLoading && !state.isExporting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_share_csv_button")
+                            ) {
+                                Text("CSV Paylaş", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { createCsvLauncher.launch("$safeFileTitle.csv") },
+                                enabled = !state.isLoading && !state.isExporting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_save_csv_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("CSV Kaydet", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { createXlsxLauncher.launch("$safeFileTitle.xlsx") },
+                                enabled = !state.isLoading && !state.isExporting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_save_xlsx_button")
+                            ) {
+                                Text("XLSX Al", maxLines = 1)
+                            }
                         }
-                        OutlinedButton(
-                            onClick = {
-                                val fileTitle = state.documentTitle.ifBlank { "Taranan_Tablo" }
-                                    .replace(Regex("[^\\p{L}\\p{N}_-]+"), "_")
-                                    .trim('_')
-                                    .ifBlank { "Taranan_Tablo" }
-                                createXlsxLauncher.launch("$fileTitle.xlsx")
-                            },
-                            enabled = !state.isLoading && !state.isExporting,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("table_save_xlsx_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Kaydet")
-                        }
-                        Button(
-                            onClick = onShareXlsx,
-                            enabled = !state.isLoading && !state.isExporting,
-                            modifier = Modifier
-                                .weight(1.25f)
-                                .height(48.dp)
-                                .testTag("table_share_xlsx_button")
-                        ) {
-                            if (state.isExporting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Excel Paylaş")
+                            OutlinedButton(
+                                onClick = { createPdfLauncher.launch("${safeFileTitle}_Rapor.pdf") },
+                                enabled = !state.isLoading && !state.isExporting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_save_pdf_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("PDF Kaydet", maxLines = 1)
+                            }
+                            Button(
+                                onClick = onSharePdf,
+                                enabled = !state.isLoading && !state.isExporting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_share_pdf_button")
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("PDF Paylaş", maxLines = 1)
+                            }
+                            Button(
+                                onClick = onShareXlsx,
+                                enabled = !state.isLoading && !state.isExporting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_share_xlsx_button")
+                            ) {
+                                if (state.isExporting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Excel", maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -440,6 +496,13 @@ fun TableExtractScreen(
                             )
                         }
                     }
+                }
+
+                item {
+                    TableChartCard(
+                        headers = state.headers,
+                        rows = state.rows
+                    )
                 }
 
                 // Header Row

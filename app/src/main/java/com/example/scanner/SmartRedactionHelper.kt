@@ -135,16 +135,50 @@ object SmartRedactionHelper {
         }
     }
 
-    fun exportRedactedPdf(
-        context: Context,
+    fun getImageAspectRatio(sourceImagePath: String): Float {
+        return try {
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            android.graphics.BitmapFactory.decodeFile(sourceImagePath, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.35f, 3.0f)
+            } else {
+                0.75f
+            }
+        } catch (_: Exception) {
+            0.75f
+        }
+    }
+
+    /**
+     * Generates an irreversible, flattened raster PDF where original pixels under redacted boxes
+     * are permanently overwritten, re-encoded to strip EXIF/source metadata, and written with no
+     * recoverable text, annotation, or vector overlay layers.
+     */
+    private fun writeFlattenedRedactedPdf(
+        outputStream: java.io.OutputStream,
         sourceImagePath: String,
         items: List<DetectedPiiItem>,
         style: RedactionStyle
-    ): File? {
-        val base = DocumentImageProcessor.loadBitmapFromFile(sourceImagePath, 2200) ?: return null
+    ): Boolean {
+        val base = DocumentImageProcessor.loadBitmapFromFile(sourceImagePath, 2200) ?: return false
+        var redacted: Bitmap? = null
+        var flattened: Bitmap? = null
+        var pdf: PdfDocument? = null
         return try {
-            val redacted = renderRedactedBitmap(base, items, style)
-            val pdf = PdfDocument()
+            redacted = renderRedactedBitmap(base, items, style)
+            // Re-encode to an in-memory JPEG and decode back so no source alpha/EXIF/layer survives
+            val baos = java.io.ByteArrayOutputStream()
+            redacted.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+            val cleanBytes = baos.toByteArray()
+            redacted.recycle()
+            redacted = null
+
+            flattened = android.graphics.BitmapFactory.decodeByteArray(cleanBytes, 0, cleanBytes.size)
+                ?: return false
+
+            pdf = PdfDocument()
             val pageW = 595
             val pageH = 842
             val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
@@ -153,25 +187,64 @@ object SmartRedactionHelper {
             val margin = 20f
             val availW = pageW - margin * 2f
             val availH = pageH - margin * 2f
-            val scale = minOf(availW / redacted.width.toFloat(), availH / redacted.height.toFloat())
-            val drawW = redacted.width * scale
-            val drawH = redacted.height * scale
+            val scale = minOf(availW / flattened.width.toFloat(), availH / flattened.height.toFloat())
+            val drawW = flattened.width * scale
+            val drawH = flattened.height * scale
             val left = (pageW - drawW) / 2f
             val top = (pageH - drawH) / 2f
-            canvas.drawBitmap(redacted, null, RectF(left, top, left + drawW, top + drawH), null)
+            canvas.drawBitmap(flattened, null, RectF(left, top, left + drawW, top + drawH), null)
             pdf.finishPage(page)
-            redacted.recycle()
-
-            val outFile = File(DocumentImageProcessor.getExportDir(context), "Sansurlu_Belge_${System.currentTimeMillis()}.pdf")
-            FileOutputStream(outFile).use { fos ->
-                pdf.writeTo(fos)
-            }
-            pdf.close()
-            outFile
+            pdf.writeTo(outputStream)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "writeFlattenedRedactedPdf failed", e)
+            false
         } finally {
+            pdf?.close()
+            flattened?.recycle()
+            redacted?.recycle()
             base.recycle()
         }
     }
+
+    fun exportRedactedPdf(
+        context: Context,
+        sourceImagePath: String,
+        items: List<DetectedPiiItem>,
+        style: RedactionStyle
+    ): File? {
+        val outFile = File(
+            DocumentImageProcessor.getExportDir(context),
+            "Sansurlu_Kalici_${System.currentTimeMillis()}.pdf"
+        )
+        val ok = FileOutputStream(outFile).use { fos ->
+            writeFlattenedRedactedPdf(fos, sourceImagePath, items, style)
+        }
+        return if (ok && outFile.exists() && outFile.length() > 0L) {
+            outFile
+        } else {
+            outFile.delete()
+            null
+        }
+    }
+
+    fun exportRedactedPdfToUri(
+        context: Context,
+        targetUri: android.net.Uri,
+        sourceImagePath: String,
+        items: List<DetectedPiiItem>,
+        style: RedactionStyle
+    ): Boolean {
+        return try {
+            context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                writeFlattenedRedactedPdf(out, sourceImagePath, items, style)
+            } ?: false
+        } catch (e: Exception) {
+            Log.e(TAG, "exportRedactedPdfToUri failed", e)
+            false
+        }
+    }
+
 
     fun saveImageFileToGallery(context: Context, file: File): Boolean {
         if (!file.exists()) return false

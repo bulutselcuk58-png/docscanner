@@ -35,20 +35,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -84,7 +90,8 @@ fun FormExtractorScreen(
     onAnalyze: () -> Unit,
     onBuildExportText: () -> String,
     onShareCsv: () -> Unit,
-    onSaveToDocumentNotes: () -> Unit
+    onSaveToDocumentNotes: () -> Unit,
+    onValidateFields: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -381,11 +388,280 @@ fun FormExtractorScreen(
                                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .height(48.dp)
                                             .testTag("form_extract_save_to_doc")
                                     ) {
                                         Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Belge Notlarına Kaydet")
+                                    }
+                                }
+
+                                FilledTonalButton(
+                                    onClick = onValidateFields,
+                                    enabled = !state.isValidating,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("form_extract_validate_button")
+                                ) {
+                                    if (state.isValidating) {
+                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Eksik Alanlar Kontrol Ediliyor…")
+                                    } else {
+                                        Icon(Icons.Rounded.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            if (state.validationResult == null) "Eksik Alan & Biçim Kontrolü Yap"
+                                            else "Kontrolü Yenile"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!state.validationError.isNullOrBlank()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.errorContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                                    Text(
+                                        text = state.validationError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val valRes = state.validationResult
+                    if (valRes != null && valRes.hasContent) {
+                        item {
+                            val scoreColor = when {
+                                valRes.readinessScore >= 85 -> Color(0xFF0F766E)
+                                valRes.readinessScore >= 60 -> Color(0xFFD97706)
+                                else -> MaterialTheme.colorScheme.error
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.2.dp, scoreColor.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("form_validation_result_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = scoreColor)
+                                            Column {
+                                                Text(
+                                                    text = "Form Hazırlık & Eksik Alan Kontrolü",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = valRes.statusLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = scoreColor
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = scoreColor.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = "${valRes.readinessScore}/100",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = scoreColor,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+
+                                    LinearProgressIndicator(
+                                        progress = { (valRes.readinessScore / 100f).coerceIn(0f, 1f) },
+                                        color = scoreColor,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                    )
+
+                                    if (valRes.summary.isNotBlank()) {
+                                        Text(
+                                            text = valRes.summary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+
+                                    if (valRes.issues.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        Text(
+                                            text = "Eksik & Hatalı Alan Uyarıları (${valRes.issues.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                        valRes.issues.forEach { issue ->
+                                            val sevNorm = issue.severity.uppercase()
+                                            val (sevLabel, sevBg, sevFg) = when {
+                                                "KRIT" in sevNorm -> Triple(
+                                                    "Kritik",
+                                                    MaterialTheme.colorScheme.errorContainer,
+                                                    MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                                "KONT" in sevNorm -> Triple(
+                                                    "Kontrol",
+                                                    MaterialTheme.colorScheme.secondaryContainer,
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                                else -> Triple(
+                                                    "Eksik",
+                                                    Color(0xFFFEF3C7),
+                                                    Color(0xFF92400E)
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Rounded.WarningAmber,
+                                                                contentDescription = null,
+                                                                tint = sevFg,
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                            Text(
+                                                                text = issue.fieldLabel,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                        Surface(shape = RoundedCornerShape(6.dp), color = sevBg) {
+                                                            Text(
+                                                                text = sevLabel,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = sevFg,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    if (issue.issue.isNotBlank()) {
+                                                        Text(
+                                                            text = issue.issue,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                    if (issue.suggestion.isNotBlank()) {
+                                                        Text(
+                                                            text = "Öneri: ${issue.suggestion}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = accent,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (valRes.verifiedChecks.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        Text(
+                                            text = "Doğrulanan Kontroller",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0F766E)
+                                        )
+                                        valRes.verifiedChecks.forEach { okLine ->
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF0F766E),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(okLine, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val report = buildString {
+                                                appendLine("=== FORM DOĞRULAMA RAPORU (${valRes.readinessScore}/100 - ${valRes.statusLabel}) ===")
+                                                if (valRes.summary.isNotBlank()) appendLine(valRes.summary)
+                                                if (valRes.issues.isNotEmpty()) {
+                                                    appendLine("\nEksik / Hatalı Alanlar:")
+                                                    valRes.issues.forEach {
+                                                        appendLine("- [${it.severity}] ${it.fieldLabel}: ${it.issue}" +
+                                                            if (it.suggestion.isNotBlank()) " (Öneri: ${it.suggestion})" else "")
+                                                    }
+                                                }
+                                                if (valRes.verifiedChecks.isNotEmpty()) {
+                                                    appendLine("\nDoğrulanan Kontroller:")
+                                                    valRes.verifiedChecks.forEach { appendLine("- $it") }
+                                                }
+                                            }
+                                            copyText("Form Kontrol Raporu", report)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("form_validation_copy_report")
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Kontrol Raporunu Kopyala")
                                     }
                                 }
                             }

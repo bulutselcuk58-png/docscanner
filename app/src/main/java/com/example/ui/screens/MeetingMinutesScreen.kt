@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -33,24 +35,36 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlaylistAddCheck
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,7 +73,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,11 +89,27 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.scanner.CalendarEventHelper
+import com.example.ui.components.MeetingAudioPlayerCard
+import com.example.ui.components.parseTimestampToMillis
 import com.example.viewmodel.MeetingMinutesUiState
+import kotlinx.coroutines.delay
 import java.io.File
+import java.util.Locale
+
+private val SPEAKER_PALETTE = listOf(
+    Color(0xFF6D28D9),
+    Color(0xFF0F766E),
+    Color(0xFF0369A1),
+    Color(0xFFB45309),
+    Color(0xFFBE123C),
+    Color(0xFF475569)
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,18 +121,66 @@ fun MeetingMinutesScreen(
     onGenerate: () -> Unit,
     onAddActionsToChecklist: () -> Unit,
     onBuildExportText: () -> String,
-    onShareTxt: () -> Unit
+    onShareTxt: () -> Unit,
+    onSelectAudioUri: (Uri) -> Unit = {},
+    onStartRecording: () -> Unit = {},
+    onStopRecordingAndAnalyze: () -> Unit = {},
+    onSharePdf: () -> Unit = {},
+    onSavePdfToUri: (Uri) -> Unit = {},
+    onAddMeetingItemToCalendar: (String, String, String) -> Unit = { _, _, _ -> },
+    onExportAllToCalendarIcs: () -> Unit = {},
+    onToggleActionCompleted: (Int) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    var seekRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+    var actionFilter by remember { mutableIntStateOf(0) } // 0: Tümü, 1: Bekleyen, 2: Tamamlanan
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.isRecordingAudio, state.recordingStartedAtMs) {
+        if (!state.isRecordingAudio || state.recordingStartedAtMs <= 0L) {
+            elapsedSeconds = 0
+        } else {
+            while (true) {
+                elapsedSeconds = ((System.currentTimeMillis() - state.recordingStartedAtMs) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+                delay(500L)
+            }
+        }
+    }
+
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) onSelectGalleryImage(uri)
     }
 
-    val hasSource = !state.sourcePreviewPath.isNullOrBlank() || state.extraText.isNotBlank()
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onSelectAudioUri(uri)
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onStartRecording()
+        } else {
+            Toast.makeText(context, "Ses kaydı için mikrofon izni gereklidir.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) onSavePdfToUri(uri)
+    }
+
+    val hasSource = !state.sourcePreviewPath.isNullOrBlank() ||
+        state.extraText.isNotBlank() ||
+        !state.audioFilePath.isNullOrBlank()
     val accent = Color(0xFF7C3AED)
 
     Scaffold(
@@ -143,73 +228,181 @@ fun MeetingMinutesScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Source card
+                // Source card (audio recording, audio file, image or note)
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(
+                            1.dp,
+                            if (state.isRecordingAudio) Color(0xFFDC2626) else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (!state.sourcePreviewPath.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = File(state.sourcePreviewPath),
-                                    contentDescription = state.documentTitle.ifBlank { "Toplantı notu" },
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(width = 56.dp, height = 72.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 56.dp, height = 72.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(accent.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (!state.sourcePreviewPath.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = File(state.sourcePreviewPath),
+                                        contentDescription = state.documentTitle.ifBlank { "Toplantı notu" },
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 56.dp, height = 72.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 56.dp, height = 64.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (state.isRecordingAudio) Color(0xFFDC2626).copy(alpha = 0.14f)
+                                                else accent.copy(alpha = 0.14f)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = when {
+                                                state.isRecordingAudio -> Icons.Rounded.GraphicEq
+                                                !state.audioFilePath.isNullOrBlank() -> Icons.Rounded.AudioFile
+                                                else -> Icons.Rounded.Groups
+                                            },
+                                            contentDescription = null,
+                                            tint = if (state.isRecordingAudio) Color(0xFFDC2626) else accent,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Groups,
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(28.dp)
+                                    Text(
+                                        text = when {
+                                            state.isRecordingAudio -> String.format(
+                                                Locale.US,
+                                                "Kayıt alınıyor • %02d:%02d",
+                                                elapsedSeconds / 60,
+                                                elapsedSeconds % 60
+                                            )
+                                            !state.audioFilePath.isNullOrBlank() -> state.audioDisplayName.ifBlank { "Sesli Toplantı Kaydı" }
+                                            !state.sourcePreviewPath.isNullOrBlank() -> state.documentTitle.ifBlank { "Seçilen Toplantı Notu" }
+                                            else -> "Ses kaydedin, dosya veya görsel seçin"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (state.isRecordingAudio) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Yapay zeka konuşmacıları ayırarak karar özeti ve yapılacak görevleri çıkarır.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = if (!state.sourcePreviewPath.isNullOrBlank()) {
-                                        state.documentTitle.ifBlank { "Seçilen Toplantı Notu" }
-                                    } else {
-                                        "Görsel seçin veya metin yapıştırın"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Alınan kararları, sorumluları ve yapılacak görevleri otomatik çıkarın.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+
+                            if (!state.audioFilePath.isNullOrBlank() && !state.isRecordingAudio) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = accent.copy(alpha = 0.1f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GraphicEq,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Ses kaynağı hazır: ${state.audioDisplayName.ifBlank { "Toplantı Kaydı" }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = accent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (state.isRecordingAudio) {
+                                    Button(
+                                        onClick = onStopRecordingAndAnalyze,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("meeting_minutes_stop_record_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Kaydı Durdur & Özetle", fontWeight = FontWeight.SemiBold)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) onStartRecording()
+                                            else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("meeting_minutes_record_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Ses Kaydet")
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("meeting_minutes_pick_audio_button")
+                                ) {
+                                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Ses Seç")
+                                }
+
                                 OutlinedButton(
                                     onClick = {
                                         galleryPicker.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     },
-                                    modifier = Modifier.testTag("meeting_minutes_pick_gallery_button")
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("meeting_minutes_pick_gallery_button")
                                 ) {
-                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (!state.sourcePreviewPath.isNullOrBlank()) "Görsel Değiştir" else "Galeriden Seç")
+                                    Text(if (!state.sourcePreviewPath.isNullOrBlank()) "Görsel Değiştir" else "Görsel")
                                 }
                             }
                         }
@@ -286,6 +479,17 @@ fun MeetingMinutesScreen(
                 }
 
                 state.result?.let { result ->
+                    if (!state.audioFilePath.isNullOrBlank() && !state.isRecordingAudio) {
+                        item {
+                            MeetingAudioPlayerCard(
+                                audioFilePath = state.audioFilePath,
+                                displayName = state.audioDisplayName.ifBlank { state.documentTitle },
+                                accent = accent,
+                                seekRequest = seekRequest
+                            )
+                        }
+                    }
+
                     // Summary card
                     item {
                         Surface(
@@ -298,12 +502,34 @@ fun MeetingMinutesScreen(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = result.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accent
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = result.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (result.durationHint.isNotBlank()) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = accent.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = result.durationHint,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (result.summary.isNotBlank()) {
                                     Text(
                                         text = result.summary,
@@ -311,17 +537,47 @@ fun MeetingMinutesScreen(
                                     )
                                 }
                                 if (result.nextMeetingDate.isNotBlank()) {
+                                    val parsedNextIso = remember(result.nextMeetingDate) {
+                                        CalendarEventHelper.parseFlexibleTurkishDateIso(result.nextMeetingDate)
+                                    }
                                     Row(
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(Icons.Rounded.Event, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                                        Text(
-                                            text = "Sonraki Toplantı: ${result.nextMeetingDate}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = accent
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.Event, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                            Text(
+                                                text = "Sonraki Toplantı: ${result.nextMeetingDate}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = accent
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                onAddMeetingItemToCalendar(
+                                                    "Sonraki Toplantı: ${result.title.ifBlank { "Ekip Toplantısı" }}",
+                                                    result.nextMeetingDate,
+                                                    result.summary.take(180)
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("meeting_next_date_calendar_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.EventAvailable,
+                                                contentDescription = if (parsedNextIso != null) {
+                                                    "Sonraki toplantıyı takvime ekle ($parsedNextIso)"
+                                                } else {
+                                                    "Sonraki toplantıyı takvime ekle"
+                                                },
+                                                tint = accent
+                                            )
+                                        }
                                     }
                                 }
                                 if (result.attendees.isNotEmpty()) {
@@ -404,9 +660,19 @@ fun MeetingMinutesScreen(
                         }
                     }
 
-                    // Action items card
+                    // Action items card with completion tracking & status filter
                     if (result.actionItems.isNotEmpty()) {
                         item {
+                            val totalActions = result.actionItems.size
+                            val doneCount = result.actionItems.indices.count { it in state.completedActionIndices }
+                            val progress = if (totalActions > 0) doneCount.toFloat() / totalActions.toFloat() else 0f
+                            val visibleIndices = result.actionItems.indices.filter { idx ->
+                                when (actionFilter) {
+                                    1 -> idx !in state.completedActionIndices
+                                    2 -> idx in state.completedActionIndices
+                                    else -> true
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -423,30 +689,82 @@ fun MeetingMinutesScreen(
                                     ) {
                                         Icon(Icons.Rounded.Checklist, contentDescription = null, tint = Color(0xFFD97706))
                                         Text(
-                                            text = "Yapılacak Görevler (${result.actionItems.size})",
+                                            text = "Yapılacak Görevler",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (doneCount == totalActions) Color(0xFF15803D).copy(alpha = 0.14f)
+                                            else Color(0xFFD97706).copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = "$doneCount/$totalActions tamamlandı",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (doneCount == totalActions) Color(0xFF15803D) else Color(0xFFB45309),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
-                                    result.actionItems.forEach { item ->
+
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        color = if (doneCount == totalActions) Color(0xFF15803D) else Color(0xFFD97706),
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                    )
+
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = actionFilter == 0,
+                                            onClick = { actionFilter = 0 },
+                                            label = { Text("Tümü ($totalActions)") },
+                                            modifier = Modifier.testTag("meeting_action_filter_all")
+                                        )
+                                        FilterChip(
+                                            selected = actionFilter == 1,
+                                            onClick = { actionFilter = 1 },
+                                            label = { Text("Bekleyen (${totalActions - doneCount})") },
+                                            modifier = Modifier.testTag("meeting_action_filter_pending")
+                                        )
+                                        FilterChip(
+                                            selected = actionFilter == 2,
+                                            onClick = { actionFilter = 2 },
+                                            label = { Text("Tamamlanan ($doneCount)") },
+                                            modifier = Modifier.testTag("meeting_action_filter_done")
+                                        )
+                                    }
+
+                                    visibleIndices.forEach { actIdx ->
+                                        val item = result.actionItems[actIdx]
+                                        val isDone = actIdx in state.completedActionIndices
+                                        val parsedIso = remember(item.dueDate) {
+                                            CalendarEventHelper.parseFlexibleTurkishDateIso(item.dueDate)
+                                        }
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            color = if (isDone) Color(0xFF15803D).copy(alpha = 0.06f)
+                                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = if (isDone) BorderStroke(1.dp, Color(0xFF15803D).copy(alpha = 0.25f)) else null,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalAlignment = Alignment.Top,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.TaskAlt,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFFD97706),
-                                                    modifier = Modifier
-                                                        .padding(top = 2.dp)
-                                                        .size(18.dp)
+                                                Checkbox(
+                                                    checked = isDone,
+                                                    onCheckedChange = { onToggleActionCompleted(actIdx) },
+                                                    modifier = Modifier.testTag("meeting_action_check_$actIdx")
                                                 )
                                                 Column(
                                                     modifier = Modifier.weight(1f),
@@ -455,11 +773,14 @@ fun MeetingMinutesScreen(
                                                     Text(
                                                         text = item.task,
                                                         style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.Medium
+                                                        fontWeight = FontWeight.Medium,
+                                                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                                        color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                                                     )
                                                     val meta = buildList {
                                                         if (item.owner.isNotBlank()) add("Sorumlu: ${item.owner}")
                                                         if (item.dueDate.isNotBlank()) add("Tarih: ${item.dueDate}")
+                                                        if (parsedIso != null) add("Takvim: ${CalendarEventHelper.formatShortTurkishDate(parsedIso)}")
                                                     }.joinToString(" • ")
                                                     if (meta.isNotBlank()) {
                                                         Text(
@@ -469,7 +790,40 @@ fun MeetingMinutesScreen(
                                                         )
                                                     }
                                                 }
+                                                IconButton(
+                                                    onClick = {
+                                                        val notes = buildList {
+                                                            if (item.owner.isNotBlank()) add("Sorumlu: ${item.owner}")
+                                                            if (result.title.isNotBlank()) add("Toplantı: ${result.title}")
+                                                        }.joinToString(" • ")
+                                                        onAddMeetingItemToCalendar(item.task, item.dueDate, notes)
+                                                    },
+                                                    modifier = Modifier.testTag("meeting_action_calendar_$actIdx")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.CalendarMonth,
+                                                        contentDescription = "Görevi takvime ekle",
+                                                        tint = Color(0xFFD97706)
+                                                    )
+                                                }
                                             }
+                                        }
+                                    }
+                                    val calendarEventsCount = remember(result) {
+                                        CalendarEventHelper.buildMeetingCalendarEvents(result).size
+                                    }
+                                    if (calendarEventsCount > 0) {
+                                        OutlinedButton(
+                                            onClick = onExportAllToCalendarIcs,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("meeting_export_all_calendar_ics_button")
+                                        ) {
+                                            Icon(Icons.Rounded.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Tüm Karar & Görevleri Takvime Bağla ($calendarEventsCount)")
                                         }
                                     }
                                     if (state.documentId != null) {
@@ -491,39 +845,181 @@ fun MeetingMinutesScreen(
                         }
                     }
 
-                    // Export & Copy row
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val txt = onBuildExportText()
-                                    if (txt.isNotBlank()) {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("Toplantı Özeti", txt))
-                                        Toast.makeText(context, "Özet kopyalandı", Toast.LENGTH_SHORT).show()
+                    // Speaker diarization transcript card
+                    if (result.speakerTranscript.isNotEmpty()) {
+                        item {
+                            val speakerColorMap = remember(result.speakerTranscript) {
+                                val map = linkedMapOf<String, Color>()
+                                result.speakerTranscript.forEach { seg ->
+                                    if (seg.speaker !in map) {
+                                        map[seg.speaker] = SPEAKER_PALETTE[map.size % SPEAKER_PALETTE.size]
                                     }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("meeting_minutes_copy_button")
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Kopyala")
+                                }
+                                map
                             }
-                            Button(
-                                onClick = onShareTxt,
-                                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("meeting_minutes_share_button")
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("TXT Paylaş")
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RecordVoiceOver,
+                                            contentDescription = null,
+                                            tint = accent
+                                        )
+                                        Text(
+                                            text = "Konuşmacı Ayrımı (${speakerColorMap.size} konuşmacı)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    result.speakerTranscript.forEach { seg ->
+                                        val segColor = speakerColorMap[seg.speaker] ?: accent
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = segColor.copy(alpha = 0.07f),
+                                            border = BorderStroke(1.dp, segColor.copy(alpha = 0.22f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = seg.speaker,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = segColor
+                                                    )
+                                                    if (seg.timestamp.isNotBlank()) {
+                                                        val targetMs = remember(seg.timestamp) {
+                                                            parseTimestampToMillis(seg.timestamp)
+                                                        }
+                                                        val canSeek = targetMs != null && !state.audioFilePath.isNullOrBlank()
+                                                        Surface(
+                                                            onClick = {
+                                                                if (canSeek && targetMs != null) {
+                                                                    seekRequest = System.nanoTime() to targetMs
+                                                                }
+                                                            },
+                                                            enabled = canSeek,
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = segColor.copy(alpha = 0.14f),
+                                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                                        ) {
+                                                            Text(
+                                                                text = if (canSeek) "▶ ${seg.timestamp}" else seg.timestamp,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = segColor,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Text(
+                                                    text = seg.statement,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Professional PDF Export & Copy rows
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val safeName = result.title.ifBlank { "Toplanti_Tutanagi" }
+                                            .replace(Regex("[^\\p{L}\\p{N}_-]+"), "_")
+                                            .trim('_')
+                                            .take(36)
+                                            .ifBlank { "Toplanti_Tutanagi" }
+                                        savePdfLauncher.launch("$safeName.pdf")
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("meeting_minutes_save_pdf_button")
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("PDF Kaydet")
+                                }
+                                Button(
+                                    onClick = onSharePdf,
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("meeting_minutes_share_pdf_button")
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("PDF Paylaş")
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val txt = onBuildExportText()
+                                        if (txt.isNotBlank()) {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("Toplantı Özeti", txt))
+                                            Toast.makeText(context, "Özet kopyalandı", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("meeting_minutes_copy_button")
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Kopyala")
+                                }
+                                OutlinedButton(
+                                    onClick = onShareTxt,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("meeting_minutes_share_button")
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("TXT Paylaş")
+                                }
                             }
                         }
                     }

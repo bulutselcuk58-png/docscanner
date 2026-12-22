@@ -29,14 +29,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -46,12 +50,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -96,7 +102,9 @@ fun DocumentCompareScreen(
     onSwapDocuments: () -> Unit,
     onCompare: () -> Unit,
     onBuildReportText: () -> String,
-    onShareReport: () -> Unit
+    onShareReport: () -> Unit,
+    onOpenContractAnalysis: () -> Unit = {},
+    onExportDiffPdf: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -105,6 +113,8 @@ fun DocumentCompareScreen(
 
     var pickerSlot by remember { mutableStateOf<String?>(null) }
     var activeFilter by remember { mutableStateOf<DiffChangeType?>(null) }
+    var activeImportance by remember { mutableStateOf<DiffImportance?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val galleryLauncherA = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -115,8 +125,18 @@ fun DocumentCompareScreen(
     ) { uri -> if (uri != null) onPickGalleryB(uri) }
 
     val changes = state.result?.changes.orEmpty()
-    val filteredChanges = remember(changes, activeFilter) {
-        if (activeFilter == null) changes else changes.filter { it.changeType == activeFilter }
+    val filteredChanges = remember(changes, activeFilter, activeImportance, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        changes.filter { item ->
+            val typeOk = activeFilter == null || item.changeType == activeFilter
+            val impOk = activeImportance == null || item.importance == activeImportance
+            val searchOk = q.isEmpty() ||
+                item.sectionTitle.lowercase().contains(q) ||
+                item.beforeText.lowercase().contains(q) ||
+                item.afterText.lowercase().contains(q) ||
+                item.impactNote.lowercase().contains(q)
+            typeOk && impOk && searchOk
+        }
     }
 
     Scaffold(
@@ -143,13 +163,23 @@ fun DocumentCompareScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Değişen, eklenen ve silinen maddeleri bul",
+                            text = "Farkları önem derecesine göre incele",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onOpenContractAnalysis,
+                        modifier = Modifier.testTag("compare_open_contract_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Gavel,
+                            contentDescription = "Sözleşme Risk Analizi",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     if (state.result != null) {
                         IconButton(
                             onClick = {
@@ -162,6 +192,16 @@ fun DocumentCompareScreen(
                             modifier = Modifier.testTag("compare_copy_button")
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Raporu kopyala")
+                        }
+                        IconButton(
+                            onClick = onExportDiffPdf,
+                            modifier = Modifier.testTag("compare_export_pdf_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.PictureAsPdf,
+                                contentDescription = "Renkli fark PDF raporu",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
                         IconButton(
                             onClick = onShareReport,
@@ -179,7 +219,7 @@ fun DocumentCompareScreen(
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Row(
@@ -239,6 +279,8 @@ fun DocumentCompareScreen(
                 Button(
                     onClick = {
                         activeFilter = null
+                        activeImportance = null
+                        searchQuery = ""
                         onCompare()
                     },
                     enabled = state.hasDocA && state.hasDocB && !state.isLoading,
@@ -370,43 +412,124 @@ fun DocumentCompareScreen(
                     }
                 }
 
-                item {
-                    val modCount = changes.count { it.changeType == DiffChangeType.MODIFIED }
-                    val addCount = changes.count { it.changeType == DiffChangeType.ADDED }
-                    val remCount = changes.count { it.changeType == DiffChangeType.REMOVED }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item {
-                            FilterChip(
-                                selected = activeFilter == null,
-                                onClick = { activeFilter = null },
-                                label = { Text("Tümü (${changes.size})") },
-                                modifier = Modifier.testTag("compare_filter_all")
+                // Importance Filter Row
+                if (changes.isNotEmpty()) {
+                    item {
+                        val highCount = changes.count { it.importance == DiffImportance.HIGH }
+                        val medCount = changes.count { it.importance == DiffImportance.MEDIUM }
+                        val lowCount = changes.count { it.importance == DiffImportance.LOW }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Önem Derecesi",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = activeImportance == null,
+                                        onClick = { activeImportance = null },
+                                        label = { Text("Tümü (${changes.size})") },
+                                        modifier = Modifier.testTag("compare_imp_all")
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = activeImportance == DiffImportance.HIGH,
+                                        onClick = { activeImportance = if (activeImportance == DiffImportance.HIGH) null else DiffImportance.HIGH },
+                                        label = { Text("Kritik ($highCount)") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer
+                                        ),
+                                        modifier = Modifier.testTag("compare_imp_high")
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = activeImportance == DiffImportance.MEDIUM,
+                                        onClick = { activeImportance = if (activeImportance == DiffImportance.MEDIUM) null else DiffImportance.MEDIUM },
+                                        label = { Text("Orta ($medCount)") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Color(0xFFD97706).copy(alpha = 0.2f),
+                                            selectedLabelColor = Color(0xFF92400E)
+                                        ),
+                                        modifier = Modifier.testTag("compare_imp_medium")
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = activeImportance == DiffImportance.LOW,
+                                        onClick = { activeImportance = if (activeImportance == DiffImportance.LOW) null else DiffImportance.LOW },
+                                        label = { Text("Düşük ($lowCount)") },
+                                        modifier = Modifier.testTag("compare_imp_low")
+                                    )
+                                }
+                            }
                         }
-                        item {
-                            FilterChip(
-                                selected = activeFilter == DiffChangeType.MODIFIED,
-                                onClick = { activeFilter = DiffChangeType.MODIFIED },
-                                label = { Text("Değişen ($modCount)") },
-                                modifier = Modifier.testTag("compare_filter_modified")
-                            )
+                    }
+
+                    // Change Type Filter Row
+                    item {
+                        val modCount = changes.count { it.changeType == DiffChangeType.MODIFIED }
+                        val addCount = changes.count { it.changeType == DiffChangeType.ADDED }
+                        val remCount = changes.count { it.changeType == DiffChangeType.REMOVED }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = activeFilter == null,
+                                    onClick = { activeFilter = null },
+                                    label = { Text("Tüm Türler") },
+                                    modifier = Modifier.testTag("compare_filter_all")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = activeFilter == DiffChangeType.MODIFIED,
+                                    onClick = { activeFilter = if (activeFilter == DiffChangeType.MODIFIED) null else DiffChangeType.MODIFIED },
+                                    label = { Text("Değişen ($modCount)") },
+                                    modifier = Modifier.testTag("compare_filter_modified")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = activeFilter == DiffChangeType.ADDED,
+                                    onClick = { activeFilter = if (activeFilter == DiffChangeType.ADDED) null else DiffChangeType.ADDED },
+                                    label = { Text("Eklenen ($addCount)") },
+                                    modifier = Modifier.testTag("compare_filter_added")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = activeFilter == DiffChangeType.REMOVED,
+                                    onClick = { activeFilter = if (activeFilter == DiffChangeType.REMOVED) null else DiffChangeType.REMOVED },
+                                    label = { Text("Silinen ($remCount)") },
+                                    modifier = Modifier.testTag("compare_filter_removed")
+                                )
+                            }
                         }
+                    }
+
+                    if (changes.size >= 3) {
                         item {
-                            FilterChip(
-                                selected = activeFilter == DiffChangeType.ADDED,
-                                onClick = { activeFilter = DiffChangeType.ADDED },
-                                label = { Text("Eklenen ($addCount)") },
-                                modifier = Modifier.testTag("compare_filter_added")
-                            )
-                        }
-                        item {
-                            FilterChip(
-                                selected = activeFilter == DiffChangeType.REMOVED,
-                                onClick = { activeFilter = DiffChangeType.REMOVED },
-                                label = { Text("Silinen ($remCount)") },
-                                modifier = Modifier.testTag("compare_filter_removed")
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Farklarda ara (fiyat, fesih, süre…)") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("compare_diff_search_input")
                             )
                         }
                     }
@@ -419,16 +542,31 @@ fun DocumentCompareScreen(
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = if (changes.isEmpty()) {
-                                    "İki belge arasında önemli bir madde farkı tespit edilmedi."
-                                } else {
-                                    "Bu filtrede gösterilecek değişiklik bulunmuyor."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (changes.isEmpty()) {
+                                        "İki belge arasında önemli bir madde farkı tespit edilmedi."
+                                    } else {
+                                        "Seçili filtre veya arama ölçütüne uygun değişiklik bulunamadı."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (changes.isNotEmpty() && (activeFilter != null || activeImportance != null || searchQuery.isNotBlank())) {
+                                    TextButton(
+                                        onClick = {
+                                            activeFilter = null
+                                            activeImportance = null
+                                            searchQuery = ""
+                                        }
+                                    ) {
+                                        Text("Filtreleri Temizle")
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {
@@ -598,6 +736,11 @@ private fun DiffItemCard(item: DocumentDiffItem) {
         DiffChangeType.REMOVED -> Color(0xFFDC2626) to Icons.Rounded.RemoveCircleOutline
         DiffChangeType.MODIFIED -> Color(0xFFD97706) to Icons.Rounded.Edit
     }
+    val (impBg, impFg, impLabel) = when (item.importance) {
+        DiffImportance.HIGH -> Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, "Kritik")
+        DiffImportance.MEDIUM -> Triple(Color(0xFFD97706).copy(alpha = 0.16f), Color(0xFF92400E), "Orta")
+        DiffImportance.LOW -> Triple(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant, "Düşük")
+    }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -615,7 +758,7 @@ private fun DiffItemCard(item: DocumentDiffItem) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
                     imageVector = typeIcon,
@@ -629,19 +772,17 @@ private fun DiffItemCard(item: DocumentDiffItem) {
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                if (item.importance == DiffImportance.HIGH) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.errorContainer
-                    ) {
-                        Text(
-                            text = "Kritik",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = impBg
+                ) {
+                    Text(
+                        text = impLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = impFg,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
                 Surface(
                     shape = RoundedCornerShape(6.dp),

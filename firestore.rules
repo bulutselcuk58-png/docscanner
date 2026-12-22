@@ -1,0 +1,205 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global deny-all fallback
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidCloudFolder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 16 &&
+             data.clientCreatedAt is int && data.clientCreatedAt >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudDocument(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.categoryKey is string && data.categoryKey.size() >= 1 && data.categoryKey.size() <= 32 &&
+             (!('folderSyncId' in data) || (data.folderSyncId is string && data.folderSyncId.size() >= 1 && data.folderSyncId.size() <= 128)) &&
+             data.watermarkText is string && data.watermarkText.size() <= 200 &&
+             data.extractedText is string && data.extractedText.size() <= 50000 &&
+             data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string) &&
+             data.receiptMerchant is string && data.receiptMerchant.size() <= 120 &&
+             data.receiptDate is string && data.receiptDate.size() <= 40 &&
+             data.receiptVat is string && data.receiptVat.size() <= 40 &&
+             data.receiptTotal is string && data.receiptTotal.size() <= 40 &&
+             data.receiptCurrency is string && data.receiptCurrency.size() >= 1 && data.receiptCurrency.size() <= 16 &&
+             (!('reminderAt' in data) || (data.reminderAt is int && data.reminderAt >= 0)) &&
+             data.reminderNote is string && data.reminderNote.size() <= 300 &&
+             data.favorite is bool &&
+             data.pinned is bool &&
+             data.locked is bool &&
+             data.pageCount is int && data.pageCount >= 0 && data.pageCount <= 200 &&
+             (!('deletedAt' in data) || (data.deletedAt is int && data.deletedAt >= 0)) &&
+             data.clientCreatedAt is int && data.clientCreatedAt >= 0 &&
+             data.clientUpdatedAt is int && data.clientUpdatedAt >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudPage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.docSyncId is string && data.docSyncId.size() >= 1 && data.docSyncId.size() <= 128 &&
+             data.pageIndex is int && data.pageIndex >= 0 && data.pageIndex <= 500 &&
+             data.filterName is string && data.filterName.size() >= 1 && data.filterName.size() <= 32 &&
+             data.brightness is number && data.brightness >= -1.0 && data.brightness <= 1.0 &&
+             data.contrast is number && data.contrast >= 0.0 && data.contrast <= 5.0 &&
+             data.rotationDegrees is int && data.rotationDegrees >= 0 && data.rotationDegrees <= 360 &&
+             data.quadTopLeftX is number && data.quadTopLeftX >= 0.0 && data.quadTopLeftX <= 1.0 &&
+             data.quadTopLeftY is number && data.quadTopLeftY >= 0.0 && data.quadTopLeftY <= 1.0 &&
+             data.quadTopRightX is number && data.quadTopRightX >= 0.0 && data.quadTopRightX <= 1.0 &&
+             data.quadTopRightY is number && data.quadTopRightY >= 0.0 && data.quadTopRightY <= 1.0 &&
+             data.quadBottomRightX is number && data.quadBottomRightX >= 0.0 && data.quadBottomRightX <= 1.0 &&
+             data.quadBottomRightY is number && data.quadBottomRightY >= 0.0 && data.quadBottomRightY <= 1.0 &&
+             data.quadBottomLeftX is number && data.quadBottomLeftX >= 0.0 && data.quadBottomLeftX <= 1.0 &&
+             data.quadBottomLeftY is number && data.quadBottomLeftY >= 0.0 && data.quadBottomLeftY <= 1.0 &&
+             data.aiDetected is bool &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 700000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      match /cloud_folders/{folderSyncId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(folderSyncId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(folderSyncId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'colorHex', 'clientCreatedAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'colorHex', 'clientCreatedAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudFolder(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(folderSyncId) &&
+                         isValidCloudFolder(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().clientCreatedAt == existing().clientCreatedAt &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'colorHex', 'updatedAt'
+                         ]);
+      }
+
+      match /cloud_documents/{docSyncId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(docSyncId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(docSyncId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'categoryKey', 'watermarkText', 'extractedText',
+                           'tags', 'receiptMerchant', 'receiptDate', 'receiptVat', 'receiptTotal',
+                           'receiptCurrency', 'reminderNote', 'favorite', 'pinned', 'locked',
+                           'pageCount', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'categoryKey', 'folderSyncId', 'watermarkText',
+                           'extractedText', 'tags', 'receiptMerchant', 'receiptDate', 'receiptVat',
+                           'receiptTotal', 'receiptCurrency', 'reminderAt', 'reminderNote',
+                           'favorite', 'pinned', 'locked', 'pageCount', 'deletedAt',
+                           'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudDocument(incoming()) &&
+                         (!('folderSyncId' in incoming()) ||
+                           exists(/databases/$(database)/documents/users/$(userId)/cloud_folders/$(incoming().folderSyncId)));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(docSyncId) &&
+                         isValidCloudDocument(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().clientCreatedAt == existing().clientCreatedAt &&
+                         incoming().createdAt == existing().createdAt &&
+                         (!('folderSyncId' in incoming()) ||
+                           exists(/databases/$(database)/documents/users/$(userId)/cloud_folders/$(incoming().folderSyncId))) &&
+                         (
+                           // Action: Sync full document metadata & status
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'categoryKey', 'folderSyncId', 'watermarkText',
+                             'extractedText', 'tags', 'receiptMerchant', 'receiptDate',
+                             'receiptVat', 'receiptTotal', 'receiptCurrency', 'reminderAt',
+                             'reminderNote', 'favorite', 'pinned', 'locked', 'pageCount',
+                             'deletedAt', 'clientUpdatedAt', 'updatedAt'
+                           ]) ||
+                           // Action: Quick toggle favorite / pin
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'favorite', 'pinned', 'clientUpdatedAt', 'updatedAt'
+                           ])
+                         );
+      }
+
+      match /cloud_pages/{pageSyncId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(pageSyncId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(pageSyncId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'docSyncId', 'pageIndex', 'filterName', 'brightness',
+                           'contrast', 'rotationDegrees', 'quadTopLeftX', 'quadTopLeftY',
+                           'quadTopRightX', 'quadTopRightY', 'quadBottomRightX',
+                           'quadBottomRightY', 'quadBottomLeftX', 'quadBottomLeftY',
+                           'aiDetected', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'docSyncId', 'pageIndex', 'filterName', 'brightness',
+                           'contrast', 'rotationDegrees', 'quadTopLeftX', 'quadTopLeftY',
+                           'quadTopRightX', 'quadTopRightY', 'quadBottomRightX',
+                           'quadBottomRightY', 'quadBottomLeftX', 'quadBottomLeftY',
+                           'aiDetected', 'imageBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudPage(incoming()) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/cloud_documents/$(incoming().docSyncId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(pageSyncId) &&
+                         isValidCloudPage(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().docSyncId == existing().docSyncId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'pageIndex', 'filterName', 'brightness', 'contrast',
+                           'rotationDegrees', 'quadTopLeftX', 'quadTopLeftY',
+                           'quadTopRightX', 'quadTopRightY', 'quadBottomRightX',
+                           'quadBottomRightY', 'quadBottomLeftX', 'quadBottomLeftY',
+                           'aiDetected', 'imageBase64', 'updatedAt'
+                         ]);
+      }
+    }
+  }
+}

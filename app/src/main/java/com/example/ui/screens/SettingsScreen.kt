@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.FolderEntity
+import com.example.scanner.AutoLockTimeout
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.NamingTemplate
@@ -112,10 +114,17 @@ fun SettingsScreen(
     onDisablePin: () -> Unit = {},
     onOpenBackup: () -> Unit = {},
     onToggleAutoDriveBackup: (Boolean) -> Unit = {},
+    firestoreCloudDocCount: Int = 0,
+    isFirestoreAuthenticated: Boolean = false,
+    firestoreUserEmail: String = "",
+    onToggleAutoFirestoreSync: (Boolean) -> Unit = {},
     folders: List<FolderEntity> = emptyList(),
     onToggleAutoMoveByCategory: (Boolean) -> Unit = {},
     onSetCategoryFolderRule: (DocumentCategory, Long?) -> Unit = { _, _ -> },
     onApplyCategoryFolderRulesNow: () -> Unit = {},
+    onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit = {},
+    usageProfile: String = "BUSINESS",
+    onChangeUsageProfile: (String) -> Unit = {},
     showBackButton: Boolean = true,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -135,6 +144,7 @@ fun SettingsScreen(
     var showPrefixDialog by remember { mutableStateOf(false) }
     var showCustomPatternDialog by remember { mutableStateOf(false) }
     var showRulesDialog by remember { mutableStateOf(false) }
+    var showAutoLockDialog by remember { mutableStateOf(false) }
 
     val content: @Composable () -> Unit = {
         Column(
@@ -247,6 +257,49 @@ fun SettingsScreen(
                     }
                 }
 
+                // Usage Profile Selector Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_usage_profile_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Kullanım Profili",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Ana sayfadaki hızlı kısayol şeridi seçtiğiniz profile göre düzenlenir.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(
+                                "BUSINESS" to "İş",
+                                "STUDENT" to "Öğrenci",
+                                "PERSONAL" to "Kişisel"
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = usageProfile == key,
+                                    onClick = { onChangeUsageProfile(key) },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("settings_profile_${key.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 SettingsSectionCard(
                     title = stringResource(R.string.settings_scan_section),
                     icon = Icons.Rounded.DocumentScanner
@@ -317,6 +370,13 @@ fun SettingsScreen(
                         subtitle = "Fiş veya fatura analizinde firma adı bulunduğunda belge adını şablona göre güncelle",
                         checked = settings.autoRenameOnVendor,
                         onCheckedChange = onToggleAutoRenameOnVendor
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSelectRow(
+                        title = "Otomatik Kilit Süresi",
+                        value = settings.autoLockTimeout.label,
+                        onClick = { showAutoLockDialog = true },
+                        modifier = Modifier.testTag("settings_autolock_timeout_row")
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
@@ -497,12 +557,15 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Google Drive Yedekleme", style = MaterialTheme.typography.titleSmall)
+                            Text("Bulut Senkronizasyon & Yedekleme", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = if (settings.lastBackupAt > 0L) {
-                                    "Son yedek: ${DocumentImageProcessor.formatBytes(settings.lastBackupSizeBytes)}"
-                                } else {
-                                    "Belgeleri yedekle veya geri yükle"
+                                text = when {
+                                    isFirestoreAuthenticated ->
+                                        "Firestore ($firestoreCloudDocCount belge) • Drive • .dsvault"
+                                    settings.lastBackupAt > 0L ->
+                                        "Son Drive yedeği: ${DocumentImageProcessor.formatBytes(settings.lastBackupSizeBytes)}"
+                                    else ->
+                                        "Firebase Firestore, Google Drive ve şifreli .dsvault"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -514,6 +577,18 @@ fun SettingsScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "Otomatik Firestore Bulut Senkronizasyonu",
+                        subtitle = if (isFirestoreAuthenticated) {
+                            "${firestoreUserEmail.ifBlank { "Google hesabı" }} ile belgeleri otomatik eşitler"
+                        } else {
+                            "Etkinleştirmek için yukarıdan Google hesabınızla giriş yapın"
+                        },
+                        checked = settings.autoFirestoreSyncOnSave,
+                        onCheckedChange = onToggleAutoFirestoreSync,
+                        testTag = "settings_auto_firestore_sync_switch"
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsSwitchRow(
                         title = "Belge Kaydedilince Otomatik Drive Yedeği",
@@ -761,6 +836,19 @@ fun SettingsScreen(
         )
     }
 
+    if (showAutoLockDialog) {
+        OptionPickerDialog(
+            title = "Otomatik Kilit Süresi",
+            options = AutoLockTimeout.entries.map { it to it.label },
+            selected = settings.autoLockTimeout,
+            onSelect = {
+                onSelectAutoLockTimeout(it)
+                showAutoLockDialog = false
+            },
+            onDismiss = { showAutoLockDialog = false }
+        )
+    }
+
     if (showThemeDialog) {
         OptionPickerDialog(
             title = "Uygulama Teması",
@@ -967,10 +1055,11 @@ private fun SettingsSwitchRow(
 private fun SettingsSelectRow(
     title: String,
     value: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),

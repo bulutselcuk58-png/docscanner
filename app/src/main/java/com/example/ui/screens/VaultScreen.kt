@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,21 +21,29 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -58,19 +69,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.DocumentWithPages
+import com.example.scanner.AutoLockTimeout
+import com.example.scanner.DocumentCategory
 import com.example.security.VaultSecurityManager
 import com.example.ui.components.SecureScreenEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class VaultSortOrder(val label: String) {
+    NEWEST("En Yeni"),
+    TITLE_ASC("Ad A-Z"),
+    MOST_PAGES("Sayfa Sayısı")
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun VaultScreen(
     lockedDocuments: List<DocumentWithPages>,
+    autoLockTimeout: AutoLockTimeout = AutoLockTimeout.IMMEDIATE,
+    onChangeAutoLockTimeout: (AutoLockTimeout) -> Unit = {},
+    onUserInteraction: () -> Unit = {},
+    onCheckAutoLockExpired: () -> Boolean = { false },
     onOpenDocument: (Long) -> Unit,
     onUnlockDocument: (DocumentWithPages) -> Unit,
     onSharePdf: (DocumentWithPages) -> Unit,
@@ -82,8 +106,53 @@ fun VaultScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val trLocale = remember { Locale("tr", "TR") }
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale("tr", "TR")) }
     var pendingDelete by remember { mutableStateOf<DocumentWithPages?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(DocumentCategory.ALL) }
+    var sortOrder by remember { mutableStateOf(VaultSortOrder.NEWEST) }
+    var showAutoLockDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onUserInteraction()
+    }
+
+    LaunchedEffect(autoLockTimeout) {
+        if (autoLockTimeout.timeoutMs > 0L) {
+            while (true) {
+                delay(5_000L)
+                if (onCheckAutoLockExpired()) {
+                    onBack()
+                    break
+                }
+            }
+        }
+    }
+
+    val availableCategories = remember(lockedDocuments) {
+        val cats = lockedDocuments.map { DocumentCategory.fromKey(it.document.categoryKey) }.distinct()
+        listOf(DocumentCategory.ALL) + cats
+    }
+
+    val filteredDocuments = remember(lockedDocuments, searchQuery, selectedCategory, sortOrder) {
+        val q = searchQuery.trim().lowercase(trLocale)
+        val filtered = lockedDocuments.filter { doc ->
+            val docCat = DocumentCategory.fromKey(doc.document.categoryKey)
+            val catOk = selectedCategory == DocumentCategory.ALL || docCat == selectedCategory
+            if (!catOk) return@filter false
+            if (q.isEmpty()) return@filter true
+            doc.document.title.lowercase(trLocale).contains(q) ||
+                docCat.label.lowercase(trLocale).contains(q) ||
+                doc.document.tagList.any { it.lowercase(trLocale).contains(q) } ||
+                doc.document.extractedText.lowercase(trLocale).contains(q)
+        }
+        when (sortOrder) {
+            VaultSortOrder.NEWEST -> filtered.sortedByDescending { it.document.updatedAt }
+            VaultSortOrder.TITLE_ASC -> filtered.sortedBy { it.document.title.lowercase(trLocale) }
+            VaultSortOrder.MOST_PAGES -> filtered.sortedByDescending { it.pages.size }
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -100,13 +169,24 @@ fun VaultScreen(
                     Column {
                         Text("Gizli Kasa", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "${lockedDocuments.size} şifreli belge",
+                            text = "${lockedDocuments.size} şifreli belge • ${autoLockTimeout.label}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            onUserInteraction()
+                            showAutoLockDialog = true
+                        },
+                        modifier = Modifier.testTag("vault_autolock_button")
+                    ) {
+                        Icon(Icons.Rounded.LockClock, contentDescription = "Otomatik kilit süresi")
+                    }
                     TextButton(
                         onClick = onLockNow,
                         modifier = Modifier.testTag("vault_lock_now_button")
@@ -124,17 +204,17 @@ fun VaultScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Security info banner
+            // Security info banner + auto-lock quick pill
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -151,9 +231,74 @@ fun VaultScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "Bu klasördeki belgeler ana liste ve aramadan tamamen gizlenir.",
+                            text = "Ana listeden ve dış aramadan gizlenir; otomatik kilit: ${autoLockTimeout.label}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+
+            if (lockedDocuments.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        onUserInteraction()
+                        searchQuery = it
+                    },
+                    placeholder = { Text("Kasada başlık, etiket veya OCR metni ara…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = {
+                                onUserInteraction()
+                                searchQuery = ""
+                            }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("vault_search_input")
+                )
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(availableCategories) { category ->
+                        FilterChip(
+                            selected = selectedCategory == category,
+                            onClick = {
+                                onUserInteraction()
+                                selectedCategory = category
+                            },
+                            label = { Text(category.label) },
+                            modifier = Modifier.testTag("vault_cat_${category.key.lowercase()}")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                onUserInteraction()
+                                val nextIdx = (sortOrder.ordinal + 1) % VaultSortOrder.entries.size
+                                sortOrder = VaultSortOrder.entries[nextIdx]
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(sortOrder.label) },
+                            modifier = Modifier.testTag("vault_sort_chip")
                         )
                     }
                 }
@@ -197,13 +342,38 @@ fun VaultScreen(
                         )
                     }
                 }
+            } else if (filteredDocuments.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Eşleşen şifreli belge bulunamadı",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(onClick = {
+                            onUserInteraction()
+                            searchQuery = ""
+                            selectedCategory = DocumentCategory.ALL
+                        }) {
+                            Text("Filtreyi Temizle")
+                        }
+                    }
+                }
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(lockedDocuments, key = { it.document.id }) { doc ->
+                    items(filteredDocuments, key = { it.document.id }) { doc ->
                         val previewPath by produceState<String?>(initialValue = null, doc.coverPath) {
                             val raw = doc.coverPath
                             value = if (raw != null) {
@@ -212,6 +382,19 @@ fun VaultScreen(
                                 }
                             } else null
                         }
+                        val ocrMatchSnippet = remember(doc.document.extractedText, searchQuery) {
+                            val q = searchQuery.trim()
+                            if (q.length < 2) ""
+                            else {
+                                val text = doc.document.extractedText
+                                val idx = text.indexOf(q, ignoreCase = true)
+                                if (idx >= 0) {
+                                    val start = (idx - 24).coerceAtLeast(0)
+                                    val end = (idx + q.length + 48).coerceAtMost(text.length)
+                                    text.substring(start, end).replace('\n', ' ').trim()
+                                } else ""
+                            }
+                        }
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -219,7 +402,10 @@ fun VaultScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenDocument(doc.document.id) }
+                                .clickable {
+                                    onUserInteraction()
+                                    onOpenDocument(doc.document.id)
+                                }
                                 .testTag("vault_doc_card_${doc.document.id}")
                         ) {
                             Row(
@@ -259,28 +445,56 @@ fun VaultScreen(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "${doc.pages.size} sayfa • ${dateFormatter.format(Date(doc.document.updatedAt))}",
+                                        text = "${DocumentCategory.fromKey(doc.document.categoryKey).label} • ${doc.pages.size} sayfa • ${dateFormatter.format(Date(doc.document.updatedAt))}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = "Şifreli",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    if (ocrMatchSnippet.isNotBlank()) {
+                                        Text(
+                                            text = "OCR: …$ocrMatchSnippet…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else if (doc.document.tagList.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            modifier = Modifier.padding(top = 3.dp)
+                                        ) {
+                                            doc.document.tagList.take(3).forEach { tag ->
+                                                Text(
+                                                    text = "#$tag",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                                IconButton(onClick = { onSharePdf(doc) }) {
+                                IconButton(onClick = {
+                                    onUserInteraction()
+                                    onSharePdf(doc)
+                                }) {
                                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = "PDF Paylaş")
                                 }
-                                IconButton(onClick = { onUnlockDocument(doc) }) {
+                                IconButton(onClick = {
+                                    onUserInteraction()
+                                    onUnlockDocument(doc)
+                                }) {
                                     Icon(
                                         Icons.Rounded.LockOpen,
                                         contentDescription = "Kasadan çıkar",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                IconButton(onClick = { pendingDelete = doc }) {
+                                IconButton(onClick = {
+                                    onUserInteraction()
+                                    pendingDelete = doc
+                                }) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
                                         contentDescription = "Sil",
@@ -293,6 +507,50 @@ fun VaultScreen(
                 }
             }
         }
+    }
+
+    if (showAutoLockDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoLockDialog = false },
+            title = { Text("Otomatik Kilit Süresi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Uygulama arka plana alındığında veya Kasa hareketsiz kaldığında kilitlenme süresi:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    AutoLockTimeout.entries.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onChangeAutoLockTimeout(option)
+                                    onUserInteraction()
+                                    showAutoLockDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = autoLockTimeout == option,
+                                onClick = {
+                                    onChangeAutoLockTimeout(option)
+                                    onUserInteraction()
+                                    showAutoLockDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAutoLockDialog = false }) { Text("Kapat") }
+            }
+        )
     }
 
     pendingDelete?.let { doc ->

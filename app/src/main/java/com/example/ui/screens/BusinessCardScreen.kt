@@ -28,10 +28,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Business
+import android.net.Uri
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -207,6 +211,90 @@ fun BusinessCardScreen(
                             if (previewPath == null) "Galeriden Kartvizit Seç" else "Farklı Kartvizit Seç"
                         )
                     }
+                }
+            }
+
+            // Quick contact shortcuts: Ara, E-posta, WhatsApp, Harita
+            val primaryPhone = draft.phone.ifBlank { draft.secondaryPhone }.trim()
+            val cleanEmail = draft.email.trim()
+            val cleanAddress = draft.address.trim()
+            if (primaryPhone.isNotBlank() || cleanEmail.isNotBlank() || cleanAddress.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickContactActionButton(
+                        label = "Ara",
+                        icon = Icons.Rounded.Call,
+                        enabled = primaryPhone.isNotBlank(),
+                        onClick = {
+                            try {
+                                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(primaryPhone)}"))
+                                context.startActivity(dialIntent)
+                            } catch (_: Exception) {
+                                onNotify("Arama uygulaması açılamadı.")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("business_card_quick_call")
+                    )
+                    QuickContactActionButton(
+                        label = "E-posta",
+                        icon = Icons.Rounded.Email,
+                        enabled = cleanEmail.isNotBlank(),
+                        onClick = {
+                            try {
+                                val mailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(cleanEmail)}"))
+                                context.startActivity(mailIntent)
+                            } catch (_: Exception) {
+                                onNotify("E-posta uygulaması açılamadı.")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("business_card_quick_email")
+                    )
+                    QuickContactActionButton(
+                        label = "WhatsApp",
+                        icon = Icons.Rounded.Chat,
+                        enabled = primaryPhone.isNotBlank(),
+                        onClick = {
+                            val digits = primaryPhone.filter { it.isDigit() }
+                            val waNumber = when {
+                                digits.startsWith("00") -> digits.drop(2)
+                                digits.startsWith("90") && digits.length >= 12 -> digits
+                                digits.startsWith("0") && digits.length == 11 -> "9$digits"
+                                digits.length == 10 && digits.startsWith("5") -> "90$digits"
+                                else -> digits
+                            }
+                            try {
+                                val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waNumber"))
+                                context.startActivity(waIntent)
+                            } catch (_: Exception) {
+                                onNotify("WhatsApp açılamadı.")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("business_card_quick_whatsapp")
+                    )
+                    QuickContactActionButton(
+                        label = "Harita",
+                        icon = Icons.Rounded.Map,
+                        enabled = cleanAddress.isNotBlank(),
+                        onClick = {
+                            try {
+                                val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(cleanAddress)}"))
+                                context.startActivity(geoIntent)
+                            } catch (_: Exception) {
+                                onNotify("Harita uygulaması açılamadı.")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("business_card_quick_map")
+                    )
                 }
             }
 
@@ -450,3 +538,47 @@ fun BusinessCardScreen(
         }
     }
 }
+
+@Composable
+private fun QuickContactActionButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        color = if (enabled) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)
+        },
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                maxLines = 1
+            )
+        }
+    }
+}
+

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -79,7 +80,8 @@ fun WarrantyGuideScreen(
     onSelectGalleryImage: (Uri) -> Unit,
     onAnalyze: () -> Unit,
     onBuildExportText: () -> String,
-    onShareTxt: () -> Unit
+    onShareTxt: () -> Unit,
+    onCreateAutoReminder: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -428,6 +430,29 @@ fun WarrantyGuideScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    item {
+                        OutlinedButton(
+                            onClick = onCreateAutoReminder,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("warranty_auto_reminder_button")
+                        ) {
+                            Icon(Icons.Rounded.AlarmAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (r.warrantyEndDate.isNotBlank()) {
+                                    "Garanti Sonunu Hatırlatıcı Yap (${r.warrantyEndDate})"
+                                } else {
+                                    "Kritik Tarihleri Hatırlatıcı Yap"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 

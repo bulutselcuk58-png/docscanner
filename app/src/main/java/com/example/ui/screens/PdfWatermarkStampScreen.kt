@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,11 +36,13 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,17 +59,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.scanner.PdfBatesPosition
+import com.example.scanner.PdfStampPosition
 import com.example.scanner.PdfWatermarkStampConfig
+import com.example.scanner.PdfWatermarkStampHelper
 import com.example.viewmodel.PdfWatermarkUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -93,13 +104,39 @@ fun PdfWatermarkStampScreen(
         if (uri != null) onSaveToUri(uri)
     }
 
-    val watermarkPresets = listOf("GİZLİDİR", "TASLAK", "KOPYA", "ONAYLANDI", "İPTAL")
+    val watermarkPresets = listOf("GİZLİDİR", "TASLAK", "KOPYA", "ONAYLANDI", "İPTAL", "GİZLİ • {TARIH}")
+    val stampPresets = listOf("ONAYLANDI", "ARŞİV KOPYASI", "ASLI GİBİDİR", "ÖDENDİ", "GİZLİ", "TASLAK", "İPTAL")
+    val dynamicTokens = listOf("{TARIH}", "{SAAT}", "{SAYFA}", "{TOPLAM}")
     val colorOptions = listOf(
         0xFFB91C1C to "Kırmızı",
         0xFF1D4ED8 to "Lacivert",
         0xFF0F766E to "Yeşil",
         0xFF334155 to "Koyu Gri"
     )
+    val now = remember { Date() }
+    val trLocale = remember { Locale("tr", "TR") }
+    val stampPreviewDate = remember(state.config.includeTimeInStamp) {
+        val pattern = if (state.config.includeTimeInStamp) "dd.MM.yyyy HH:mm" else "dd.MM.yyyy"
+        SimpleDateFormat(pattern, trLocale).format(now)
+    }
+    val resolvedWmPreview = remember(state.config.watermarkText, state.pageCount, state.displayName) {
+        PdfWatermarkStampHelper.resolveDynamicTokens(
+            template = state.config.watermarkText.trim(),
+            pageNumber = 1,
+            totalPages = state.pageCount.coerceAtLeast(1),
+            fileName = state.displayName,
+            now = now
+        )
+    }
+    val resolvedStampPreview = remember(state.config.stampText, state.pageCount, state.displayName) {
+        PdfWatermarkStampHelper.resolveDynamicTokens(
+            template = state.config.stampText.trim(),
+            pageNumber = 1,
+            totalPages = state.pageCount.coerceAtLeast(1),
+            fileName = state.displayName,
+            now = now
+        ).uppercase(trLocale)
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -109,7 +146,7 @@ fun PdfWatermarkStampScreen(
                 title = {
                     Column {
                         Text(
-                            text = "PDF Filigran, Damga & Numaralandırma",
+                            text = "PDF Filigran & Onay Kaşeleri",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -208,6 +245,174 @@ fun PdfWatermarkStampScreen(
                     }
                 }
 
+                // Live Dynamic Page Preview
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Canlı Önizleme (Sayfa 1)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (state.config.repeatTiledWatermark) "Döşeme" else "${state.config.watermarkAngleDeg.toInt()}°",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            val wmColor = Color(state.config.watermarkColorArgb)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.White,
+                                shadowElevation = 2.dp,
+                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier
+                                    .fillMaxWidth(0.68f)
+                                    .aspectRatio(0.76f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .testTag("pdf_wm_live_preview")
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                                    // Simulated document text lines
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(top = 26.dp, bottom = 22.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(0.85f, 0.96f, 0.72f, 0.92f, 0.88f, 0.6f, 0.94f).forEach { w ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(w)
+                                                    .height(5.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(Color(0xFFE2E8F0))
+                                            )
+                                        }
+                                    }
+
+                                    // Dynamic Watermark Overlay
+                                    if (resolvedWmPreview.isNotBlank()) {
+                                        if (state.config.repeatTiledWatermark) {
+                                            Column(
+                                                modifier = Modifier.fillMaxSize(),
+                                                verticalArrangement = Arrangement.SpaceEvenly
+                                            ) {
+                                                repeat(3) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceAround
+                                                    ) {
+                                                        repeat(2) {
+                                                            Text(
+                                                                text = resolvedWmPreview.take(14),
+                                                                color = wmColor.copy(alpha = state.config.watermarkOpacity),
+                                                                fontSize = 8.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                modifier = Modifier.graphicsLayer {
+                                                                    rotationZ = -state.config.watermarkAngleDeg
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = resolvedWmPreview,
+                                                color = wmColor.copy(alpha = state.config.watermarkOpacity),
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .align(Alignment.Center)
+                                                    .graphicsLayer {
+                                                        rotationZ = -state.config.watermarkAngleDeg
+                                                    }
+                                            )
+                                        }
+                                    }
+
+                                    // Official Stamp Badge Overlay
+                                    if (state.config.includeStampBadge && resolvedStampPreview.isNotBlank()) {
+                                        val stampAlign = when (state.config.stampPosition) {
+                                            PdfStampPosition.TOP_RIGHT -> Alignment.TopEnd
+                                            PdfStampPosition.TOP_LEFT -> Alignment.TopStart
+                                            PdfStampPosition.BOTTOM_LEFT -> Alignment.BottomStart
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(stampAlign)
+                                                .padding(bottom = if (state.config.stampPosition == PdfStampPosition.BOTTOM_LEFT) 14.dp else 0.dp)
+                                                .border(1.4.dp, wmColor.copy(alpha = 0.88f), RoundedCornerShape(3.dp))
+                                                .padding(1.5.dp)
+                                                .border(0.6.dp, wmColor.copy(alpha = 0.88f), RoundedCornerShape(2.dp))
+                                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = resolvedStampPreview.take(16),
+                                                    color = wmColor.copy(alpha = 0.92f),
+                                                    fontSize = 6.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1
+                                                )
+                                                if (state.config.includeDateInStamp) {
+                                                    HorizontalDivider(
+                                                        color = wmColor.copy(alpha = 0.55f),
+                                                        thickness = 0.5.dp,
+                                                        modifier = Modifier.width(42.dp).padding(vertical = 1.dp)
+                                                    )
+                                                    Text(
+                                                        text = stampPreviewDate,
+                                                        color = wmColor.copy(alpha = 0.88f),
+                                                        fontSize = 5.5.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Page / Bates number preview
+                                    if (state.config.includePageNumbers) {
+                                        val numAlign = when (state.config.pageNumPosition) {
+                                            PdfBatesPosition.BOTTOM_CENTER -> Alignment.BottomCenter
+                                            PdfBatesPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+                                            PdfBatesPosition.TOP_RIGHT -> {
+                                                if (state.config.includeStampBadge && state.config.stampPosition == PdfStampPosition.TOP_RIGHT) {
+                                                    Alignment.TopStart
+                                                } else Alignment.TopEnd
+                                            }
+                                        }
+                                        val batesLabel = if (state.config.batesPrefix.isNotBlank()) {
+                                            "${state.config.batesPrefix.trim()}-0001"
+                                        } else {
+                                            "Sayfa 1 / ${state.pageCount.coerceAtLeast(1)}"
+                                        }
+                                        Text(
+                                            text = batesLabel,
+                                            color = Color(0xFF334155),
+                                            fontSize = 7.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.align(numAlign)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (!state.errorMessage.isNullOrBlank()) {
                     item {
                         Surface(
@@ -232,6 +437,7 @@ fun PdfWatermarkStampScreen(
                     }
                 }
 
+                // Dynamic Watermark Settings
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -243,7 +449,7 @@ fun PdfWatermarkStampScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Çapraz Filigran",
+                                text = "Dinamik Filigran",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -261,7 +467,7 @@ fun PdfWatermarkStampScreen(
                             }
                             OutlinedTextField(
                                 value = state.config.watermarkText,
-                                onValueChange = { onConfigChange(state.config.copy(watermarkText = it.take(32))) },
+                                onValueChange = { onConfigChange(state.config.copy(watermarkText = it.take(40))) },
                                 label = { Text("Filigran Metni (boş bırakılırsa eklenmez)") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -269,6 +475,35 @@ fun PdfWatermarkStampScreen(
                                     .fillMaxWidth()
                                     .testTag("pdf_wm_text_input")
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                dynamicTokens.forEach { token ->
+                                    AssistChip(
+                                        onClick = {
+                                            val current = state.config.watermarkText
+                                            val next = if (current.isBlank()) token else "$current $token"
+                                            onConfigChange(state.config.copy(watermarkText = next.take(40)))
+                                        },
+                                        label = { Text("+ $token", style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.testTag("pdf_wm_token_${token.trim('{', '}').lowercase()}")
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Tekrarlı (döşeme) güvenlik deseni", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = state.config.repeatTiledWatermark,
+                                    onCheckedChange = { onConfigChange(state.config.copy(repeatTiledWatermark = it)) },
+                                    modifier = Modifier.testTag("pdf_wm_tiled_switch")
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -314,10 +549,23 @@ fun PdfWatermarkStampScreen(
                                     valueRange = 0.12f..0.65f
                                 )
                             }
+
+                            Column {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Eğim Açısı", style = MaterialTheme.typography.labelMedium)
+                                    Text("${state.config.watermarkAngleDeg.toInt()}°", style = MaterialTheme.typography.labelMedium)
+                                }
+                                Slider(
+                                    value = state.config.watermarkAngleDeg,
+                                    onValueChange = { onConfigChange(state.config.copy(watermarkAngleDeg = it)) },
+                                    valueRange = 0f..60f
+                                )
+                            }
                         }
                     }
                 }
 
+                // Official Approval / Date Stamp Badge
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -333,7 +581,7 @@ fun PdfWatermarkStampScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Sağ Üst Köşe Damgası", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Onay Kaşesi & Tarih Damgası", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Switch(
                                     checked = state.config.includeStampBadge,
                                     onCheckedChange = { onConfigChange(state.config.copy(includeStampBadge = it)) },
@@ -341,32 +589,74 @@ fun PdfWatermarkStampScreen(
                                 )
                             }
                             if (state.config.includeStampBadge) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    stampPresets.forEach { preset ->
+                                        FilterChip(
+                                            selected = state.config.stampText.equals(preset, ignoreCase = true),
+                                            onClick = { onConfigChange(state.config.copy(stampText = preset)) },
+                                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = state.config.stampText,
-                                    onValueChange = { onConfigChange(state.config.copy(stampText = it.take(24))) },
-                                    label = { Text("Damga Metni (Örn: ARŞİV KOPYASI)") },
+                                    onValueChange = { onConfigChange(state.config.copy(stampText = it.take(28))) },
+                                    label = { Text("Kaşe Metni (Örn: ONAYLANDI)") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("pdf_wm_stamp_input")
                                 )
+                                Text("Kaşe Konumu", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    PdfStampPosition.entries.forEachIndexed { idx, pos ->
+                                        SegmentedButton(
+                                            selected = state.config.stampPosition == pos,
+                                            onClick = { onConfigChange(state.config.copy(stampPosition = pos)) },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = idx,
+                                                count = PdfStampPosition.entries.size
+                                            )
+                                        ) {
+                                            Text(pos.label, maxLines = 1)
+                                        }
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Damgaya bugünün tarihini ekle", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Kaşeye bugünün tarihini ekle", style = MaterialTheme.typography.bodyMedium)
                                     Switch(
                                         checked = state.config.includeDateInStamp,
                                         onCheckedChange = { onConfigChange(state.config.copy(includeDateInStamp = it)) }
                                     )
+                                }
+                                if (state.config.includeDateInStamp) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Saati de göster (SS:DD)", style = MaterialTheme.typography.bodyMedium)
+                                        Switch(
+                                            checked = state.config.includeTimeInStamp,
+                                            onCheckedChange = { onConfigChange(state.config.copy(includeTimeInStamp = it)) },
+                                            modifier = Modifier.testTag("pdf_wm_stamp_time_switch")
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
+                // Page / Bates Numbering & Export
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -429,6 +719,7 @@ fun PdfWatermarkStampScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = accent),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(48.dp)
                                         .testTag("pdf_wm_share_button")
                                 ) {
                                     if (state.isExporting) {
@@ -448,6 +739,7 @@ fun PdfWatermarkStampScreen(
                                     enabled = state.sourcePdfPath != null && !state.isExporting,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(48.dp)
                                         .testTag("pdf_wm_save_button")
                                 ) {
                                     Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))

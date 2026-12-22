@@ -33,13 +33,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,7 +88,10 @@ import com.example.viewmodel.AudioReaderUiState
 import java.io.File
 import java.util.Locale
 
-private val SpeechRates = listOf(0.85f, 1.0f, 1.25f, 1.5f)
+import kotlinx.coroutines.delay
+
+private val SpeechRates = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val SleepTimerMinutes = listOf(0, 5, 15, 30)
 
 private fun splitIntoSpeechChunks(text: String): List<String> {
     val clean = text.replace(Regex("\\s+"), " ").trim()
@@ -115,13 +123,17 @@ fun AudioReaderScreen(
     onBack: () -> Unit,
     onPickImageUri: (Uri) -> Unit,
     onRegenerateSummary: () -> Unit,
-    onShareTxt: (String) -> Unit
+    onShareTxt: (String) -> Unit,
+    onSharePdf: (List<String>, List<String>, Int?, Boolean) -> Unit = { _, _, _, _ -> },
+    onSavePdfToUri: (Uri, List<String>, List<String>, Int?, Boolean) -> Unit = { _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
     var useAiSummary by remember { mutableStateOf(true) }
     var speechRate by remember { mutableFloatStateOf(1.0f) }
+    var sleepTimerMinutes by remember { mutableIntStateOf(0) }
+    var sleepSecondsRemaining by remember { mutableIntStateOf(0) }
     var ttsReady by remember { mutableStateOf(false) }
     var ttsError by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -222,6 +234,38 @@ fun AudioReaderScreen(
     BackHandler {
         stopSpeaking(resetPosition = true)
         onBack()
+    }
+
+    LaunchedEffect(sleepTimerMinutes, isPlaying) {
+        if (sleepTimerMinutes <= 0) {
+            sleepSecondsRemaining = 0
+            return@LaunchedEffect
+        }
+        if (sleepSecondsRemaining <= 0) {
+            sleepSecondsRemaining = sleepTimerMinutes * 60
+        }
+        while (sleepSecondsRemaining > 0 && isPlaying) {
+            delay(1000L)
+            sleepSecondsRemaining -= 1
+        }
+        if (sleepSecondsRemaining == 0 && sleepTimerMinutes > 0 && isPlaying) {
+            stopSpeaking(resetPosition = false)
+            sleepTimerMinutes = 0
+        }
+    }
+
+    val pdfSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null && chunks.isNotEmpty()) {
+            onSavePdfToUri(
+                uri,
+                if (useAiSummary) state.summaryResult?.highlights.orEmpty() else emptyList(),
+                chunks,
+                if (useAiSummary) state.summaryResult?.estimatedSeconds else null,
+                useAiSummary
+            )
+        }
     }
 
     val galleryPicker = rememberLauncherForActivityResult(
@@ -485,8 +529,21 @@ fun AudioReaderScreen(
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            val prev = (currentChunkIndex - 1).coerceAtLeast(0)
+                                            if (isPlaying) startSpeakingFrom(prev) else currentChunkIndex = prev
+                                        },
+                                        enabled = chunks.isNotEmpty() && currentChunkIndex > 0,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("audio_prev_chunk_button")
+                                    ) {
+                                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Önceki cümle")
+                                    }
+
                                     FilledTonalIconButton(
                                         onClick = { stopSpeaking(resetPosition = true) },
                                         enabled = isPlaying || currentChunkIndex > 0,
@@ -519,6 +576,19 @@ fun AudioReaderScreen(
                                     }
 
                                     FilledTonalIconButton(
+                                        onClick = {
+                                            val next = (currentChunkIndex + 1).coerceAtMost(chunks.lastIndex.coerceAtLeast(0))
+                                            if (isPlaying) startSpeakingFrom(next) else currentChunkIndex = next
+                                        },
+                                        enabled = chunks.isNotEmpty() && currentChunkIndex < chunks.lastIndex,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("audio_next_chunk_button")
+                                    ) {
+                                        Icon(Icons.Rounded.SkipNext, contentDescription = "Sonraki cümle")
+                                    }
+
+                                    FilledTonalIconButton(
                                         onClick = onRegenerateSummary,
                                         enabled = !state.isLoading,
                                         modifier = Modifier
@@ -539,6 +609,90 @@ fun AudioReaderScreen(
                                             label = { Text("${rate}x") },
                                             modifier = Modifier.testTag("audio_speed_$rate")
                                         )
+                                    }
+                                }
+
+                                // Sleep timer row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bedtime,
+                                        contentDescription = "Uyku zamanlayıcı",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (sleepSecondsRemaining > 0) {
+                                            val mm = sleepSecondsRemaining / 60
+                                            val ss = sleepSecondsRemaining % 60
+                                            String.format(Locale.US, "Uyku: %d:%02d", mm, ss)
+                                        } else {
+                                            "Uyku:"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(SleepTimerMinutes, key = { "sleep_$it" }) { mins ->
+                                            FilterChip(
+                                                selected = sleepTimerMinutes == mins,
+                                                onClick = {
+                                                    sleepTimerMinutes = mins
+                                                    sleepSecondsRemaining = mins * 60
+                                                },
+                                                label = { Text(if (mins == 0) "Kapalı" else "$mins dk") },
+                                                modifier = Modifier.testTag("audio_sleep_$mins")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (chunks.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onSharePdf(
+                                                    if (useAiSummary) state.summaryResult?.highlights.orEmpty() else emptyList(),
+                                                    chunks,
+                                                    if (useAiSummary) state.summaryResult?.estimatedSeconds else null,
+                                                    useAiSummary
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("audio_share_pdf_button")
+                                        ) {
+                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Bölümlü PDF", maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val baseName = state.documentTitle
+                                                    .ifBlank { "Sesli_Okuma" }
+                                                    .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]"), "_")
+                                                    .take(36)
+                                                pdfSaveLauncher.launch("${baseName}_Bolumlu_Okuma.pdf")
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("audio_save_pdf_button")
+                                        ) {
+                                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("PDF Kaydet", maxLines = 1)
+                                        }
                                     }
                                 }
                             }
@@ -641,7 +795,7 @@ fun AudioReaderScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     chunks.forEachIndexed { idx, chunk ->
-                                        val isCurrent = isPlaying && idx == currentChunkIndex
+                                        val isCurrent = idx == currentChunkIndex && (isPlaying || currentChunkIndex > 0)
                                         Surface(
                                             onClick = { startSpeakingFrom(idx) },
                                             shape = RoundedCornerShape(10.dp),
@@ -650,19 +804,47 @@ fun AudioReaderScreen(
                                             } else {
                                                 Color.Transparent
                                             },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("audio_chunk_$idx")
                                         ) {
-                                            Text(
-                                                text = chunk,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (isCurrent) {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isCurrent) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = "${idx + 1}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isCurrent) {
+                                                            MaterialTheme.colorScheme.onPrimary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = chunk,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (isCurrent) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
                                         }
                                     }
                                 }

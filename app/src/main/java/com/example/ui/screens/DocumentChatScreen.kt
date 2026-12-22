@@ -65,11 +65,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import com.example.scanner.AiFormValidationResult
 import com.example.scanner.DocumentChatMessage
 import com.example.ui.components.SecureScreenEffect
 import com.example.viewmodel.DocumentChatUiState
 
 private val SuggestedQuestions = listOf(
+    "Bu formda eksik veya boş alan var mı?",
     "Ana noktaları özetle",
     "Önemli tarihleri çıkar",
     "Tutar veya ödeme bilgisi var mı?",
@@ -85,6 +98,9 @@ fun DocumentChatScreen(
     onSendQuestion: (String) -> Unit,
     onClearChat: () -> Unit,
     onCopiedNotice: () -> Unit,
+    onRunFormAudit: () -> Unit = {},
+    onDismissFormWarning: () -> Unit = {},
+    onOpenFormExtractor: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -143,6 +159,16 @@ fun DocumentChatScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onRunFormAudit,
+                        enabled = !state.isAuditingForm,
+                        modifier = Modifier.testTag("doc_chat_form_audit_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FactCheck,
+                            contentDescription = "Form eksik alan kontrolü"
+                        )
+                    }
                     if (state.messages.isNotEmpty()) {
                         IconButton(
                             onClick = onClearChat,
@@ -252,6 +278,20 @@ fun DocumentChatScreen(
                         )
                     }
                 }
+            }
+
+            if (state.isAuditingForm || (!state.formWarningDismissed && (state.formAuditResult != null || !state.formAuditError.isNullOrBlank()))) {
+                DocumentFormMissingWarningBanner(
+                    isAuditing = state.isAuditingForm,
+                    auditResult = state.formAuditResult,
+                    auditError = state.formAuditError,
+                    onAskHowToFix = {
+                        submit("Bu formdaki tespit edilen eksik ve hatalı alanları listele ve nasıl tamamlamalıyım açıkla.")
+                    },
+                    onRerunAudit = onRunFormAudit,
+                    onDismiss = onDismissFormWarning,
+                    onOpenFormExtractor = onOpenFormExtractor
+                )
             }
 
             if (state.messages.isEmpty()) {
@@ -433,6 +473,236 @@ private fun ChatBubble(
                         MaterialTheme.colorScheme.onSurface
                     }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentFormMissingWarningBanner(
+    isAuditing: Boolean,
+    auditResult: AiFormValidationResult?,
+    auditError: String?,
+    onAskHowToFix: () -> Unit,
+    onRerunAudit: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenFormExtractor: (() -> Unit)?
+) {
+    var expanded by remember(auditResult) {
+        mutableStateOf(auditResult?.issues?.isNotEmpty() == true)
+    }
+
+    val issues = auditResult?.issues.orEmpty()
+    val hasCritical = issues.any { it.severity == "KRITIK" }
+    val hasIssues = issues.isNotEmpty()
+
+    val containerColor = when {
+        isAuditing -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        hasCritical -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+        hasIssues -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+        !auditError.isNullOrBlank() -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    }
+    val contentColor = when {
+        isAuditing -> MaterialTheme.colorScheme.onSecondaryContainer
+        hasCritical -> MaterialTheme.colorScheme.onErrorContainer
+        hasIssues -> MaterialTheme.colorScheme.onTertiaryContainer
+        !auditError.isNullOrBlank() -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val borderColor = when {
+        hasCritical -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+        hasIssues -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .testTag("doc_chat_form_warning_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isAuditing) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                        color = contentColor
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (hasIssues) Icons.Rounded.WarningAmber else Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            isAuditing -> "Form alanları otomatik denetleniyor…"
+                            hasIssues -> "Eksik Form Alanı Uyarısı (${issues.size})"
+                            !auditError.isNullOrBlank() -> "Form Denetim Durumu"
+                            else -> auditResult?.statusLabel?.ifBlank { "Form Kontrolü Tamam" } ?: "Form Kontrolü Tamam"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = contentColor
+                    )
+                    if (!isAuditing) {
+                        val sub = when {
+                            !auditError.isNullOrBlank() && issues.isEmpty() -> auditError
+                            auditResult != null && auditResult.summary.isNotBlank() ->
+                                "${auditResult.statusLabel} (%${auditResult.readinessScore}) • ${auditResult.summary}"
+                            hasIssues -> issues.joinToString(", ") { it.fieldLabel }
+                            else -> "Zorunlu form alanları eksiksiz görünüyor."
+                        }
+                        Text(
+                            text = sub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = contentColor.copy(alpha = 0.88f),
+                            maxLines = if (expanded) 4 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (issues.isNotEmpty()) {
+                    IconButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.testTag("doc_chat_form_warning_expand")
+                    ) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (expanded) "Detayı daralt" else "Detayı genişlet",
+                            tint = contentColor
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("doc_chat_form_warning_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Uyarıyı gizle",
+                        tint = contentColor
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded && issues.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    issues.take(5).forEach { issue ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (issue.severity == "KRITIK") {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiary
+                                        }
+                                    ) {
+                                        Text(
+                                            text = when (issue.severity) {
+                                                "KRITIK" -> "KRİTİK"
+                                                "KONTROL" -> "KONTROL"
+                                                else -> "EKSİK"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onError,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = issue.fieldLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = issue.issue,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (issue.suggestion.isNotBlank()) {
+                                    Text(
+                                        text = "Öneri: ${issue.suggestion}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onAskHowToFix,
+                            border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("doc_chat_ask_missing_fields_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Asistana Sor", style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (onOpenFormExtractor != null) {
+                            TextButton(
+                                onClick = onOpenFormExtractor,
+                                modifier = Modifier.testTag("doc_chat_open_form_extractor_button")
+                            ) {
+                                Text("Form Okuyucuyu Aç", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = onRerunAudit,
+                                modifier = Modifier.testTag("doc_chat_rerun_form_audit_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Yeniden Denetle", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

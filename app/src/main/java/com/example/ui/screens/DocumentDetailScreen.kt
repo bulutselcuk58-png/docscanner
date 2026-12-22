@@ -8,12 +8,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -49,8 +53,11 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CallSplit
@@ -135,6 +142,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -163,8 +171,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppSettings
@@ -188,7 +194,11 @@ import com.example.scanner.RelatedDocumentsHelper
 import com.example.scanner.ScanFilter
 import com.example.security.VaultSecurityManager
 import com.example.ui.components.DocumentChecklistSheet
+import com.example.ui.components.DocumentOcrSearchPanel
+import com.example.ui.components.FullscreenSwipeReaderDialog
 import com.example.ui.components.PdfExportSheet
+import com.example.ui.components.ReaderQuickToolbar
+import com.example.ui.components.ReaderVisualComfortMode
 import com.example.ui.components.SecureScreenEffect
 import com.example.ui.theme.FavoriteGold
 import com.example.viewmodel.AiSummaryUiState
@@ -303,9 +313,17 @@ fun DocumentDetailScreen(
     onOpenPdfWatermarkTool: () -> Unit = {},
     onOpenBilingualTranslate: (PageEntity?) -> Unit = {},
     onOpenPdfA4Normalizer: () -> Unit = {},
+    onOpenAnomalyAudit: (PageEntity?) -> Unit = {},
+    onOpenPdfNupLayout: () -> Unit = {},
+    onOpenPdfPrivacyPackager: () -> Unit = {},
+    onOpenPdfBookletTrim: () -> Unit = {},
+    onOpenPdfFormFill: () -> Unit = {},
     openPdfSheetOnStart: Boolean = false,
     initialLayoutModeOverride: PdfPageLayoutMode? = null,
-    onConsumeOpenPdfSheet: () -> Unit = {}
+    onConsumeOpenPdfSheet: () -> Unit = {},
+    bookmarkedPageIds: Set<Long> = emptySet(),
+    onTogglePageBookmark: (Long) -> Unit = {},
+    onExportBookmarkedPdf: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -388,7 +406,24 @@ fun DocumentDetailScreen(
         }
     }
     var showMoveFolderDialog by remember { mutableStateOf(false) }
-    var zoomedPage by remember { mutableStateOf<PageEntity?>(null) }
+    var readerPageIndex by remember { mutableStateOf<Int?>(null) }
+    var showOcrSearchBar by remember { mutableStateOf(false) }
+    var ocrSearchQuery by remember { mutableStateOf("") }
+    var readingComfortMode by remember { mutableStateOf(ReaderVisualComfortMode.ORIGINAL) }
+    var showBookmarkedOnly by remember { mutableStateOf(false) }
+    val validBookmarkedIds = remember(pages, bookmarkedPageIds) {
+        val pageIds = pages.map { it.id }.toSet()
+        bookmarkedPageIds.filter { it in pageIds }.toSet()
+    }
+    LaunchedEffect(validBookmarkedIds.size) {
+        if (validBookmarkedIds.isEmpty() && showBookmarkedOnly) {
+            showBookmarkedOnly = false
+        }
+    }
+
+    BackHandler(enabled = showOcrSearchBar) {
+        showOcrSearchBar = false
+    }
 
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)
@@ -460,6 +495,20 @@ fun DocumentDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showOcrSearchBar = !showOcrSearchBar },
+                        modifier = Modifier.testTag("detail_search_ocr_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Belge metninde ara",
+                            tint = if (showOcrSearchBar) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                     IconButton(
                         onClick = onTogglePin,
                         modifier = Modifier.testTag("detail_pin_button")
@@ -682,6 +731,46 @@ fun DocumentDetailScreen(
                                 onClick = {
                                     showMoreMenu = false
                                     onOpenPdfA4Normalizer()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color(0xFFDC2626)) },
+                                text = { Text("Gizli Ücret & Anomali Tara") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenAnomalyAudit(currentPage)
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null, tint = Color(0xFF0D9488)) },
+                                text = { Text("Çoklu Sayfa A4 Dizim (2'li/4'lü)") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenPdfNupLayout()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = Color(0xFF0284C7)) },
+                                text = { Text("Kenar Kırp & Kitapçık PDF") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenPdfBookletTrim()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                text = { Text("Meta Veri Temizle & Güvenli Paketle") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenPdfPrivacyPackager()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                text = { Text("PDF Form Doldur & Damga") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenPdfFormFill()
                                 }
                             )
                             DropdownMenuItem(
@@ -1156,7 +1245,204 @@ fun DocumentDetailScreen(
                     }
                 }
             }
+            ReaderQuickToolbar(
+                comfortMode = readingComfortMode,
+                hasOcrText = docWithPages.document.extractedText.isNotBlank(),
+                isSearchOpen = showOcrSearchBar,
+                onToggleSearch = { showOcrSearchBar = !showOcrSearchBar },
+                onCycleComfortMode = { readingComfortMode = readingComfortMode.next() },
+                onOpenFullscreenReader = {
+                    if (pages.isNotEmpty()) {
+                        readerPageIndex = currentPageIndex.coerceIn(0, pages.lastIndex)
+                    }
+                }
+            )
+            AnimatedVisibility(
+                visible = showOcrSearchBar,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                DocumentOcrSearchPanel(
+                    extractedText = docWithPages.document.extractedText,
+                    query = ocrSearchQuery,
+                    onQueryChange = { ocrSearchQuery = it },
+                    onClose = { showOcrSearchBar = false },
+                    onRunBatchOcr = onBatchOcrDocument,
+                    onOpenNotesEditor = { showNotesSheet = true }
+                )
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_page_jump_strip")
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item(key = "quick_quiz_shortcut") {
+                        Surface(
+                            onClick = { onGenerateStudyPack(currentPage) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF4F46E5).copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("detail_quick_quiz_shortcut")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.School, contentDescription = null, tint = Color(0xFF4F46E5), modifier = Modifier.size(16.dp))
+                                Text("Quiz", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF4F46E5))
+                            }
+                        }
+                    }
+                    item(key = "quick_compare_shortcut") {
+                        Surface(
+                            onClick = onCompareDocument,
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF0D9488).copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color(0xFF0D9488).copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("detail_quick_compare_shortcut")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.CompareArrows, contentDescription = null, tint = Color(0xFF0D9488), modifier = Modifier.size(16.dp))
+                                Text("Karşılaştır", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF0D9488))
+                            }
+                        }
+                    }
+                    if (validBookmarkedIds.isNotEmpty()) {
+                        item(key = "bm_filter_toggle") {
+                            FilterChip(
+                                selected = showBookmarkedOnly,
+                                onClick = { showBookmarkedOnly = !showBookmarkedOnly },
+                                label = { Text("Yer İmleri (${validBookmarkedIds.size})") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (showBookmarkedOnly) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                            contentDescription = null,
+                                            tint = Color(0xFFD97706),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("detail_bookmark_filter_chip")
+                                )
+                            }
+                            item(key = "bm_export_pdf") {
+                                Surface(
+                                    onClick = onExportBookmarkedPdf,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFB45309).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("detail_export_bookmarked_pdf_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PictureAsPdf,
+                                            contentDescription = "Yer imli sayfaları PDF yap",
+                                            tint = Color(0xFFB45309),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Yer İmli PDF",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFB45309)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val jumpList = if (showBookmarkedOnly) {
+                            pages.mapIndexedNotNull { idx, p ->
+                                if (p.id in validBookmarkedIds) idx to p else null
+                            }
+                        } else {
+                            pages.mapIndexed { idx, p -> idx to p }
+                        }
+                        items(jumpList, key = { "jump_${it.second.id}" }) { (origIdx, page) ->
+                            val isCurrent = origIdx == currentPageIndex
+                            val isBookmarked = page.id in validBookmarkedIds
+                            Surface(
+                                onClick = {
+                                    scope.launch {
+                                        if (showBookmarkedOnly) {
+                                            val filteredIdx = jumpList.indexOfFirst { it.second.id == page.id }
+                                            if (filteredIdx >= 0) listState.animateScrollToItem(filteredIdx)
+                                        } else {
+                                            listState.animateScrollToItem(origIdx)
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = when {
+                                    isCurrent -> MaterialTheme.colorScheme.primary
+                                    isBookmarked -> Color(0xFFD97706).copy(alpha = 0.14f)
+                                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        isCurrent -> MaterialTheme.colorScheme.primary
+                                        isBookmarked -> Color(0xFFD97706).copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("detail_jump_page_${origIdx + 1}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "${origIdx + 1}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isCurrent || isBookmarked) FontWeight.Bold else FontWeight.Medium,
+                                        color = when {
+                                            isCurrent -> MaterialTheme.colorScheme.onPrimary
+                                            isBookmarked -> Color(0xFFB45309)
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    if (isBookmarked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bookmark,
+                                            contentDescription = "Yer imi",
+                                            tint = if (isCurrent) Color(0xFFFDE68A) else Color(0xFFD97706),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             // Continuous Vertical PDF/Word-Style Document Reader
+            val displayedPages = remember(pages, validBookmarkedIds, showBookmarkedOnly) {
+                if (showBookmarkedOnly) pages.mapIndexedNotNull { idx, p -> if (p.id in validBookmarkedIds) idx to p else null }
+                else pages.mapIndexed { idx, p -> idx to p }
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1171,16 +1457,19 @@ fun DocumentDetailScreen(
                         .fillMaxSize()
                         .testTag("vertical_document_reader")
                 ) {
-                    itemsIndexed(pages, key = { _, p -> p.id }) { idx, page ->
+                    itemsIndexed(displayedPages, key = { _, pair -> pair.second.id }) { _, (origIdx, page) ->
                         VerticalDocumentPageCard(
                             page = page,
-                            pageNumber = idx + 1,
+                            pageNumber = origIdx + 1,
                             totalPages = pages.size,
-                            isFocused = idx == currentPageIndex,
+                            isFocused = origIdx == currentPageIndex,
+                            isBookmarked = page.id in validBookmarkedIds,
                             watermarkText = docWithPages.document.watermarkText,
-                            onZoomClick = { zoomedPage = page },
+                            comfortMode = readingComfortMode,
+                            onZoomClick = { readerPageIndex = origIdx },
                             onAnnotateClick = { onOpenAnnotatePage(page) },
-                            onEditClick = { onEditPage(page) }
+                            onEditClick = { onEditPage(page) },
+                            onToggleBookmark = { onTogglePageBookmark(page.id) }
                         )
                     }
                     item(key = "doc_end_footer") {
@@ -1336,15 +1625,107 @@ fun DocumentDetailScreen(
                 }
             }
 
-            // Thumbnail Quick-Jump Strip
+            // Inline Active-Page Management Strip + Auto-Scrolling Thumbnail Quick-Jump Strip
             if (pages.size > 1) {
+                val stripListState = rememberLazyListState()
+                LaunchedEffect(currentPageIndex) {
+                    if (currentPageIndex in pages.indices) {
+                        stripListState.animateScrollToItem((currentPageIndex - 1).coerceAtLeast(0))
+                    }
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                if (currentPageIndex > 0) {
+                                    val target = currentPageIndex - 1
+                                    onMovePage(currentPageIndex, target)
+                                    scope.launch { listState.animateScrollToItem(target) }
+                                }
+                            },
+                            enabled = currentPageIndex > 0,
+                            modifier = Modifier.testTag("detail_page_move_prev_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = "Sayfayı öne taşı",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (currentPageIndex < pages.lastIndex) {
+                                    val target = currentPageIndex + 1
+                                    onMovePage(currentPageIndex, target)
+                                    scope.launch { listState.animateScrollToItem(target) }
+                                }
+                            },
+                            enabled = currentPageIndex < pages.lastIndex,
+                            modifier = Modifier.testTag("detail_page_move_next_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = "Sayfayı arkaya taşı",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "Sayfa ${currentPageIndex + 1}/${pages.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { currentPage?.let(onDuplicatePage) },
+                            modifier = Modifier.testTag("detail_page_duplicate_inline_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Bu sayfayı çoğalt",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { showReorderSheet = true },
+                            modifier = Modifier.testTag("detail_page_reorder_inline_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapVert,
+                                contentDescription = "Sayfa sırasını düzenle",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { currentPage?.let { showDeletePageDialog = it } },
+                            modifier = Modifier.testTag("detail_page_delete_inline_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Bu sayfayı sil",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    state = stripListState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface)
+                        .testTag("detail_thumbnail_strip")
                 ) {
                     itemsIndexed(pages, key = { _, p -> p.id }) { idx, p ->
                         val isActive = idx == currentPageIndex
@@ -1353,7 +1734,7 @@ fun DocumentDetailScreen(
                                 .size(width = 48.dp, height = 64.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(
-                                    width = if (isActive) 2.dp else 1.dp,
+                                    width = if (isActive) 2.5.dp else 1.dp,
                                     color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                     shape = RoundedCornerShape(8.dp)
                                 )
@@ -1397,12 +1778,15 @@ fun DocumentDetailScreen(
         }
     }
 
-    // Full-screen pinch-to-zoom dialog for inspecting fine print on a page
-    zoomedPage?.let { page ->
-        FullscreenZoomDialog(
-            page = page,
-            pageNumber = (pages.indexOfFirst { it.id == page.id } + 1).coerceAtLeast(1),
-            onDismiss = { zoomedPage = null }
+    // Full-screen swipeable multi-page reader with pinch-to-zoom, reading comfort filter & OCR drawer
+    readerPageIndex?.let { startIdx ->
+        FullscreenSwipeReaderDialog(
+            pages = pages,
+            initialPageIndex = startIdx,
+            extractedText = docWithPages.document.extractedText,
+            initialComfortMode = readingComfortMode,
+            onComfortModeChange = { readingComfortMode = it },
+            onDismiss = { readerPageIndex = null }
         )
     }
 
@@ -2661,10 +3045,13 @@ private fun VerticalDocumentPageCard(
     pageNumber: Int,
     totalPages: Int,
     isFocused: Boolean,
+    isBookmarked: Boolean = false,
     watermarkText: String,
+    comfortMode: ReaderVisualComfortMode,
     onZoomClick: () -> Unit,
     onAnnotateClick: () -> Unit,
-    onEditClick: () -> Unit
+    onEditClick: () -> Unit,
+    onToggleBookmark: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val readablePath by produceState<String?>(initialValue = null, page.processedPath) {
@@ -2705,6 +3092,7 @@ private fun VerticalDocumentPageCard(
                         model = File(readablePath!!),
                         contentDescription = "Belge sayfası $pageNumber",
                         contentScale = ContentScale.FillWidth,
+                        colorFilter = comfortMode.toColorFilter(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
@@ -2729,6 +3117,33 @@ private fun VerticalDocumentPageCard(
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF0F172A).copy(alpha = 0.16f),
                             modifier = Modifier.rotate(-28f)
+                        )
+                    }
+                }
+
+                // Top-left bookmark toggle (48dp touch target)
+                IconButton(
+                    onClick = onToggleBookmark,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .testTag("doc_page_bookmark_$pageNumber")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isBookmarked) Color(0xFFD97706).copy(alpha = 0.92f)
+                                else Color.Black.copy(alpha = 0.45f)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = if (isBookmarked) "Yer imini kaldır" else "Sayfaya yer imi ekle",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -2801,102 +3216,6 @@ private fun VerticalDocumentPageCard(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-private fun FullscreenZoomDialog(
-    page: PageEntity,
-    pageNumber: Int,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val readablePath by produceState<String?>(initialValue = null, page.processedPath) {
-        value = withContext(Dispatchers.IO) {
-            VaultSecurityManager.resolveReadablePath(context, page.processedPath)
-        }
-    }
-    var scale by remember(page.id) { mutableFloatStateOf(1f) }
-    var offsetX by remember(page.id) { mutableFloatStateOf(0f) }
-    var offsetY by remember(page.id) { mutableFloatStateOf(0f) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.94f))
-                .pointerInput(page.id) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val newScale = (scale * zoom).coerceIn(1f, 4f)
-                        scale = newScale
-                        if (newScale > 1f) {
-                            offsetX += pan.x
-                            offsetY += pan.y
-                        } else {
-                            offsetX = 0f
-                            offsetY = 0f
-                        }
-                    }
-                }
-        ) {
-            if (readablePath != null) {
-                AsyncImage(
-                    model = File(readablePath!!),
-                    contentDescription = "Yakınlaştırılmış sayfa $pageNumber",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp)
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offsetX,
-                            translationY = offsetY
-                        )
-                )
-            } else {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
-                    .align(Alignment.TopCenter),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text(
-                        text = "Sayfa $pageNumber • İki parmakla yakınlaştırın",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    )
-                }
-                Surface(
-                    color = Color.Black.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Kapat",
-                            tint = Color.White
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

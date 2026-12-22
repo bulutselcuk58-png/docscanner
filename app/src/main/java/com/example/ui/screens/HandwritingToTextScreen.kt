@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,18 +30,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TextSnippet
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +58,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -62,8 +71,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.scanner.HandwritingTaskItem
+import com.example.scanner.TaskPriority
 import com.example.viewmodel.HandwritingUiState
 import java.io.File
 
@@ -78,7 +90,16 @@ fun HandwritingToTextScreen(
     onSaveToDocument: () -> Unit,
     onShareTxt: () -> Unit,
     onShareDocx: () -> Unit,
-    onNotifyCopied: () -> Unit
+    onNotifyCopied: () -> Unit,
+    onExtractTasks: () -> Unit = {},
+    onToggleTaskDone: (String) -> Unit = {},
+    onAddTaskToCalendar: (HandwritingTaskItem) -> Unit = {},
+    onSetTaskReminder: (HandwritingTaskItem) -> Unit = {},
+    onExportTasksIcs: () -> Unit = {},
+    onGenerateSummary: () -> Unit = {},
+    onToggleChecklistDone: (String) -> Unit = {},
+    onSaveChecklistToDocument: () -> Unit = {},
+    onBuildSummaryText: () -> String = { "" }
 ) {
     val clipboard = LocalClipboardManager.current
     val pickMediaLauncher = rememberLauncherForActivityResult(
@@ -102,7 +123,7 @@ fun HandwritingToTextScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Defter, ajanda veya tahta notlarını temiz metne çevir",
+                            text = "Notları metne, görev listesine ve takvime çevir",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -203,7 +224,7 @@ fun HandwritingToTextScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "El yazıları noktalama ve paragraf düzeniyle okunur dijital metne dönüştürülür.",
+                                        text = "El yazıları temiz metne, görev listesine ve takvim etkinliklerine dönüştürülür.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -219,6 +240,7 @@ fun HandwritingToTextScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .height(48.dp)
                                     .testTag("handwriting_pick_image_button")
                             ) {
                                 Icon(
@@ -347,12 +369,461 @@ fun HandwritingToTextScreen(
                                     value = state.cleanText,
                                     onValueChange = onTextChange,
                                     label = { Text("Dijital Metin (Düzenlenebilir)") },
-                                    minLines = 8,
+                                    minLines = 7,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("handwriting_text_input")
                                 )
+                            }
+                        }
+                    }
+
+                    // AI Structured Summary & Interactive Checklist Card
+                    item(key = "handwriting_summary_card") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Checklist,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Düzenli Özet & Kontrol Listesi",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Dağınık el yazısını temiz özet ve işaretlenebilir listeye çevir",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (state.summaryResult != null) {
+                                        IconButton(
+                                            onClick = {
+                                                val txt = onBuildSummaryText()
+                                                if (txt.isNotBlank()) {
+                                                    clipboard.setText(AnnotatedString(txt))
+                                                    onNotifyCopied()
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("handwriting_copy_summary_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "Özeti ve listeyi kopyala",
+                                                tint = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Button(
+                                    onClick = onGenerateSummary,
+                                    enabled = state.cleanText.isNotBlank() && !state.isGeneratingSummary,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("handwriting_generate_summary_button")
+                                ) {
+                                    if (state.isGeneratingSummary) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Özet ve liste hazırlanıyor…")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (state.summaryResult != null) "Özeti & Listeyi Yenile"
+                                            else "Düzenli Özet ve Kontrol Listesi Üret",
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                if (!state.summaryError.isNullOrBlank()) {
+                                    Text(
+                                        text = state.summaryError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                state.summaryResult?.let { sum ->
+                                    if (sum.headline.isNotBlank() || sum.executiveSummary.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (sum.headline.isNotBlank()) {
+                                                    Text(
+                                                        text = sum.headline,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                                if (sum.executiveSummary.isNotBlank()) {
+                                                    Text(
+                                                        text = sum.executiveSummary,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (sum.keyTakeaways.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "Ana Çıkarımlar",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            sum.keyTakeaways.forEach { pt ->
+                                                Text(
+                                                    text = "• $pt",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (sum.checklistItems.isNotEmpty()) {
+                                        val doneCount = sum.checklistItems.count { it.isDone }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Kontrol Listesi",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "$doneCount / ${sum.checklistItems.size} tamamlandı",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        sum.checklistItems.forEach { item ->
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (item.isDone) {
+                                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                                },
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { onToggleChecklistDone(item.id) }
+                                                    .testTag("handwriting_checklist_item_${item.id}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (item.isDone) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                                        contentDescription = if (item.isDone) "Tamamlandı" else "Tamamlanmadı",
+                                                        tint = if (item.isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = item.text,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                                            color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        if (item.group.isNotBlank()) {
+                                                            Text(
+                                                                text = item.group,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.tertiary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (state.sourceDocumentId != null) {
+                                            OutlinedButton(
+                                                onClick = onSaveChecklistToDocument,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("handwriting_save_checklist_to_doc")
+                                            ) {
+                                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Kontrol Listesini Belgeye Aktar")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // AI Task & Calendar Extraction Card
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.EventAvailable,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Görev Listesi & Takvim",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Nottaki yapılacak işleri ve tarihleri otomatik ayıkla",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    val hasDated = state.extractedTasks.any { it.dueDateIso.isNotBlank() }
+                                    if (hasDated) {
+                                        TextButton(
+                                            onClick = onExportTasksIcs,
+                                            modifier = Modifier.testTag("handwriting_export_ics_button")
+                                        ) {
+                                            Text(".ics")
+                                        }
+                                    }
+                                }
+
+                                FilledTonalButton(
+                                    onClick = onExtractTasks,
+                                    enabled = state.cleanText.isNotBlank() && !state.isExtractingTasks,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("handwriting_extract_tasks_button")
+                                ) {
+                                    if (state.isExtractingTasks) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Görevler ve tarihler çıkarılıyor…")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (state.extractedTasks.isNotEmpty()) "Görevleri Yeniden Çıkar" else "Notlardan Görev & Takvim Çıkar",
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                if (!state.taskError.isNullOrBlank()) {
+                                    Text(
+                                        text = state.taskError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                if (state.tasksExtractedOnce && state.extractedTasks.isEmpty() && !state.isExtractingTasks) {
+                                    Text(
+                                        text = "Bu metinde belirgin bir görev veya tarih maddesi bulunamadı.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                state.extractedTasks.forEach { task ->
+                                    val priorityColor = when (task.priority) {
+                                        TaskPriority.HIGH -> MaterialTheme.colorScheme.error
+                                        TaskPriority.MEDIUM -> MaterialTheme.colorScheme.tertiary
+                                        TaskPriority.NORMAL -> MaterialTheme.colorScheme.primary
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (task.isDone) {
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLowest
+                                        },
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onToggleTaskDone(task.id) }
+                                            .testTag("handwriting_task_item_${task.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Icon(
+                                                imageVector = if (task.isDone) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                                contentDescription = if (task.isDone) "Tamamlandı" else "Tamamlanmadı",
+                                                tint = if (task.isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = task.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                                    color = if (task.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                                )
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = priorityColor.copy(alpha = 0.14f)
+                                                    ) {
+                                                        Text(
+                                                            text = task.priority.label,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = priorityColor,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                    if (task.dueDateIso.isNotBlank()) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Schedule,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                    modifier = Modifier.size(12.dp)
+                                                                )
+                                                                Text(
+                                                                    text = buildString {
+                                                                        append(task.dueDateIso)
+                                                                        if (task.timeText.isNotBlank()) append(" ${task.timeText}")
+                                                                    },
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (task.notes.isNotBlank()) {
+                                                    Text(
+                                                        text = task.notes,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { onAddTaskToCalendar(task) },
+                                                modifier = Modifier.testTag("handwriting_task_cal_${task.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CalendarMonth,
+                                                    contentDescription = "Takvime ekle",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            if (state.sourceDocumentId != null) {
+                                                IconButton(
+                                                    onClick = { onSetTaskReminder(task) },
+                                                    modifier = Modifier.testTag("handwriting_task_rem_${task.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.NotificationsActive,
+                                                        contentDescription = "Hatırlatıcı kur",
+                                                        tint = MaterialTheme.colorScheme.tertiary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -401,8 +872,8 @@ fun HandwritingToTextScreen(
                         item {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFFB45309).copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.25f)),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -416,14 +887,14 @@ fun HandwritingToTextScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.HelpOutline,
                                             contentDescription = null,
-                                            tint = Color(0xFFB45309),
+                                            tint = MaterialTheme.colorScheme.tertiary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
                                             text = "Kontrol Edilmesi Önerilen Kelimeler",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFB45309)
+                                            color = MaterialTheme.colorScheme.tertiary
                                         )
                                     }
                                     FlowRow(
