@@ -105,8 +105,8 @@ fun FormExtractorScreen(
     }
 
     fun copyText(label: String, value: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
         Toast.makeText(context, "$label kopyalandı", Toast.LENGTH_SHORT).show()
     }
 

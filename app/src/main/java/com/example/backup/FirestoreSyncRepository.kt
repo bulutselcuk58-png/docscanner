@@ -984,6 +984,20 @@ class FirestoreSyncRepository(
         syncPrefs.edit().putString(docMapKey(uid, localId), syncId).apply()
     }
 
+    fun getLocalDocSyncMapSnapshot(uid: String): Map<Long, String> {
+        if (uid.isBlank()) return emptyMap()
+        val prefix = "doc_${uid}_"
+        val map = mutableMapOf<Long, String>()
+        syncPrefs.all.forEach { (key, value) ->
+            if (key.startsWith(prefix) && value is String && value.isNotBlank()) {
+                key.removePrefix(prefix).toLongOrNull()?.let { localId ->
+                    map[localId] = value
+                }
+            }
+        }
+        return map
+    }
+
     private fun folderMapKey(uid: String, localId: Long) = "fld_${uid}_$localId"
     private fun docMapKey(uid: String, localId: Long) = "doc_${uid}_$localId"
 

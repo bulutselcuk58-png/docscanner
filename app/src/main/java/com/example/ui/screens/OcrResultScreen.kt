@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
@@ -62,6 +64,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -74,6 +77,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -112,6 +117,7 @@ fun OcrResultScreen(
     BackHandler { onBack() }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val editorFocusRequester = remember { FocusRequester() }
 
     val previewPath = remember(state.readableImagePath, state.sourceImagePath) {
         listOfNotNull(state.readableImagePath, state.sourceImagePath)
@@ -506,6 +512,96 @@ fun OcrResultScreen(
                         }
                     }
 
+                    // One-Tap Edit, Copy & Plain-Text Share Quick Actions
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AssistChip(
+                            onClick = { editorFocusRequester.requestFocus() },
+                            enabled = !state.isLoading,
+                            label = { Text("Düzenle", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("ocr_quick_edit_button")
+                        )
+                        AssistChip(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(state.text))
+                                onCopiedNotice()
+                            },
+                            enabled = state.text.isNotBlank(),
+                            label = { Text("Kopyala", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("ocr_quick_copy_button")
+                        )
+                        AssistChip(
+                            onClick = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, state.title)
+                                    putExtra(Intent.EXTRA_TEXT, state.text)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Metni Paylaş"))
+                            },
+                            enabled = state.text.isNotBlank(),
+                            label = { Text("Metni Paylaş", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("ocr_quick_share_plain_button")
+                        )
+                    }
+
+                    // One-Tap Edit, Copy & Plain-Text Share Quick Actions
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AssistChip(
+                            onClick = { editorFocusRequester.requestFocus() },
+                            enabled = !state.isLoading,
+                            label = { Text("Düzenle", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("ocr_quick_edit_button")
+                        )
+                        AssistChip(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(state.text))
+                                onCopiedNotice()
+                            },
+                            enabled = state.text.isNotBlank(),
+                            label = { Text("Kopyala", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("ocr_quick_copy_button")
+                        )
+                        AssistChip(
+                            onClick = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, state.title)
+                                    putExtra(Intent.EXTRA_TEXT, state.text)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Metni Paylaş"))
+                            },
+                            enabled = state.text.isNotBlank(),
+                            label = { Text("Metni Paylaş", style = MaterialTheme.typography.labelSmall) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            modifier = Modifier.testTag("ocr_quick_share_plain_button")
+                        )
+                    }
+
                     // AI Repair & Table Extractor Action Strip
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -601,7 +697,9 @@ fun OcrResultScreen(
                                     }
                                 },
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = mod.testTag("ocr_text_editor")
+                                modifier = mod
+                                    .focusRequester(editorFocusRequester)
+                                    .testTag("ocr_text_editor")
                             )
                         }
 

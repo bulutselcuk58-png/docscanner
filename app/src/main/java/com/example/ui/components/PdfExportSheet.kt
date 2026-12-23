@@ -27,12 +27,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.GridView
@@ -64,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -86,16 +90,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.PageEntity
+import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.PageNumberFormat
 import com.example.scanner.PageNumberPosition
 import com.example.scanner.PdfCompressionPreset
 import com.example.scanner.PdfExportOptions
 import com.example.scanner.PdfExporter
+import com.example.scanner.PdfFilenameTemplate
 import com.example.scanner.PdfPageLayoutMode
 import com.example.scanner.PdfPageSize
 import com.example.scanner.QuickSharePreset
 import com.example.scanner.WatermarkStyle
+import com.example.scanner.formatPdfExportFilename
 import com.example.security.VaultSecurityManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -117,7 +124,9 @@ fun PdfExportSheet(
     onShare: (PdfExportOptions) -> Unit,
     onDismiss: () -> Unit,
     hasOcrText: Boolean = false,
-    onRunBatchOcr: (() -> Unit)? = null
+    onRunBatchOcr: (() -> Unit)? = null,
+    documentTitle: String = "Belge",
+    documentCategory: DocumentCategory = DocumentCategory.OTHER
 ) {
     var options by remember { mutableStateOf(initialOptions) }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -202,6 +211,77 @@ fun PdfExportSheet(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
+            // Always-visible quick size & quality selector before sharing/saving
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .testTag("pdf_top_quality_selector"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PdfCompressionPreset.entries.forEach { preset ->
+                    val selected = !options.targetSizeEnabled && preset == options.compression
+                    val presetEst = remember(imagePaths, preset, options.grayscaleOptimization, options.layoutMode) {
+                        PdfExporter.estimatePdfSizeBytes(
+                            imagePaths,
+                            PdfExportOptions(
+                                compression = preset,
+                                customQualityPercent = preset.jpegQuality,
+                                grayscaleOptimization = options.grayscaleOptimization,
+                                layoutMode = options.layoutMode
+                            )
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            update(
+                                options.copy(
+                                    compression = preset,
+                                    customQualityPercent = preset.jpegQuality,
+                                    targetSizeEnabled = false
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pdf_top_preset_${preset.name.lowercase()}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = when (preset) {
+                                    PdfCompressionPreset.COMPACT -> "Küçük"
+                                    PdfCompressionPreset.BALANCED -> "Dengeli"
+                                    PdfCompressionPreset.HIGH -> "Yüksek"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "≈ ${DocumentImageProcessor.formatBytes(presetEst)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // Scrollable Controls Area
@@ -214,9 +294,11 @@ fun PdfExportSheet(
             ) {
                 // Live Mini Preview Card
                 PdfMiniPreviewCard(
-                    pagePaths = imagePaths.take(4),
+                    pagePaths = imagePaths,
                     totalPages = pages.size,
                     rawBytes = rawBytes,
+                    estimatedBytes = estimatedBytes,
+                    savingsPercent = savingsPercent,
                     options = options,
                     hasOcrText = hasOcrText
                 )
@@ -284,6 +366,57 @@ fun PdfExportSheet(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Filename Template Picker & Live Preview
+                val previewFilename = remember(documentTitle, documentCategory, options.filenameTemplate) {
+                    "${formatPdfExportFilename(documentTitle, documentCategory, options.filenameTemplate)}.pdf"
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Dosya Adı Şablonu",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = previewFilename,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(PdfFilenameTemplate.entries) { tpl ->
+                            FilterChip(
+                                selected = options.filenameTemplate == tpl,
+                                onClick = { update(options.copy(filenameTemplate = tpl)) },
+                                label = { Text(tpl.label) },
+                                modifier = Modifier.testTag("pdf_filename_tpl_${tpl.key.lowercase()}")
+                            )
                         }
                     }
                 }
@@ -1193,7 +1326,15 @@ fun PdfExportSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Paylaş", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = if (options.targetSizeEnabled) {
+                            "Paylaş (≤%.1f MB)".format(options.targetMaxSizeMb)
+                        } else {
+                            "Paylaş (${DocumentImageProcessor.formatBytes(estimatedBytes)})"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -1248,6 +1389,8 @@ private fun PdfMiniPreviewCard(
     pagePaths: List<String>,
     totalPages: Int,
     rawBytes: Long,
+    estimatedBytes: Long,
+    savingsPercent: Int,
     options: PdfExportOptions,
     hasOcrText: Boolean = false
 ) {
@@ -1264,9 +1407,13 @@ private fun PdfMiniPreviewCard(
         } else null
     }
     val activeWm = if (options.watermarkEnabled) options.watermarkText.trim().uppercase() else ""
-    val sheetCount = ceil(totalPages.coerceAtLeast(1) / options.layoutMode.pagesPerSheet.coerceAtLeast(1).toDouble())
+    val perSheet = options.layoutMode.pagesPerSheet.coerceAtLeast(1)
+    val sheetCount = ceil(totalPages.coerceAtLeast(1) / perSheet.toDouble())
         .toInt()
         .coerceAtLeast(1)
+    var previewSheetIndex by remember(pagePaths.size, options.layoutMode) { mutableIntStateOf(0) }
+    val safeSheetIndex = previewSheetIndex.coerceIn(0, sheetCount - 1)
+    val pageOffset = safeSheetIndex * perSheet
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1298,10 +1445,10 @@ private fun PdfMiniPreviewCard(
 
                     when (options.layoutMode) {
                         PdfPageLayoutMode.SINGLE -> {
-                            val firstPath = pagePaths.firstOrNull()
-                            if (firstPath != null) {
+                            val activePath = pagePaths.getOrNull(pageOffset)
+                            if (activePath != null) {
                                 MiniCellImage(
-                                    imagePath = firstPath,
+                                    imagePath = activePath,
                                     grayscaleFilter = grayscaleFilter,
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1317,7 +1464,7 @@ private fun PdfMiniPreviewCard(
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 repeat(2) { slot ->
-                                    val path = pagePaths.getOrNull(slot)
+                                    val path = pagePaths.getOrNull(pageOffset + slot)
                                     Surface(
                                         color = Color(0xFFF8FAFC),
                                         border = BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
@@ -1354,7 +1501,7 @@ private fun PdfMiniPreviewCard(
                                     ) {
                                         repeat(2) { colIdx ->
                                             val slot = rowIdx * 2 + colIdx
-                                            val path = pagePaths.getOrNull(slot)
+                                            val path = pagePaths.getOrNull(pageOffset + slot)
                                             Surface(
                                                 color = Color(0xFFF8FAFC),
                                                 border = BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
@@ -1451,7 +1598,7 @@ private fun PdfMiniPreviewCard(
                             options.pageNumberPosition != PageNumberPosition.TOP_RIGHT
                         ) 11.dp else 2.dp
                         Text(
-                            text = options.formatPageNumber(0, sheetCount),
+                            text = options.formatPageNumber(safeSheetIndex, sheetCount),
                             color = Color(0xFF334155),
                             fontSize = 6.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1463,7 +1610,7 @@ private fun PdfMiniPreviewCard(
                 }
             }
 
-            // Live Summary Info
+            // Live Summary Info + Multi-page Preview Steppers
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1483,11 +1630,58 @@ private fun PdfMiniPreviewCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val sizeLine = buildString {
+                    append("Boyut: ")
+                    append(DocumentImageProcessor.formatBytes(rawBytes))
+                    append(" → ≈ ")
+                    append(DocumentImageProcessor.formatBytes(estimatedBytes))
+                    if (savingsPercent > 0 && !options.targetSizeEnabled) {
+                        append(" (-%$savingsPercent)")
+                    }
+                }
                 Text(
-                    text = "Kaynak boyut: ${DocumentImageProcessor.formatBytes(rawBytes)}",
+                    text = sizeLine,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
                 )
+                if (sheetCount > 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = { previewSheetIndex = (safeSheetIndex - 1).coerceAtLeast(0) },
+                            enabled = safeSheetIndex > 0,
+                            modifier = Modifier.testTag("pdf_preview_prev_sheet")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Önceki sayfa önizlemesi"
+                            )
+                        }
+                        Text(
+                            text = if (options.layoutMode == PdfPageLayoutMode.SINGLE) {
+                                "Sayfa ${safeSheetIndex + 1}/$sheetCount"
+                            } else {
+                                "Yaprak ${safeSheetIndex + 1}/$sheetCount"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = { previewSheetIndex = (safeSheetIndex + 1).coerceAtMost(sheetCount - 1) },
+                            enabled = safeSheetIndex < sheetCount - 1,
+                            modifier = Modifier.testTag("pdf_preview_next_sheet")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Sonraki sayfa önizlemesi"
+                            )
+                        }
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 2.dp)

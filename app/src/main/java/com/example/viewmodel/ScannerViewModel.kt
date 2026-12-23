@@ -128,6 +128,7 @@ import com.example.scanner.DateFilter
 import com.example.scanner.DeadlineEventType
 import com.example.scanner.DetectedPiiItem
 import com.example.scanner.DocumentCategory
+import com.example.scanner.formatPdfExportFilename
 import com.example.scanner.DocumentChatMessage
 import com.example.scanner.DocumentChecklistItem
 import com.example.scanner.DocumentEdgeDetector
@@ -136,6 +137,7 @@ import com.example.scanner.DocumentQuad
 import com.example.scanner.DocumentToolsUtils
 import com.example.scanner.DocumentWorkflowStatus
 import com.example.scanner.DocxExporter
+import com.example.scanner.ExternalShareMode
 import com.example.scanner.ExternalPdfMergeItem
 import com.example.scanner.ExternalPdfMergeResult
 import com.example.scanner.ExternalPdfMergerHelper
@@ -143,6 +145,7 @@ import com.example.scanner.ExternalPdfSplitterHelper
 import com.example.scanner.ExtractedPdfImage
 import com.example.scanner.ExtractedPdfPageText
 import com.example.scanner.NamingTemplate
+import com.example.scanner.SavedPdfExportProfile
 import com.example.scanner.NormalizedRectBox
 import com.example.scanner.NormalizedStroke
 import com.example.scanner.NormalizedTextStamp
@@ -258,10 +261,9 @@ import com.example.scanner.PdfFormInkColor
 import com.example.scanner.PdfFormLoadResult
 import com.example.scanner.PdfFormSizePreset
 import com.example.scanner.parseFlexibleAmount
+import com.example.core.FirebaseRuntimeHelper
 import com.example.widget.DocScannerWidgetProvider
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -276,6 +278,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import com.example.ui.components.matchesDocumentTurkishQuery
+import kotlinx.coroutines.flow.first
+import com.example.ui.components.matchesDocumentTurkishQuery
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -734,6 +740,7 @@ data class MeetingMinutesUiState(
     val isLoading: Boolean = false,
     val result: AiMeetingMinutesResult? = null,
     val completedActionIndices: Set<Int> = emptySet(),
+    val linkedDocumentId: Long? = null,
     val errorMessage: String? = null
 )
 
@@ -1320,12 +1327,37 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     private val _ocrIndexState = MutableStateFlow(OcrIndexUiState())
     val ocrIndexState: StateFlow<OcrIndexUiState> = _ocrIndexState.asStateFlow()
 
-    private val _firestoreSyncState = MutableStateFlow(FirestoreSyncUiState())
+    private val _firestoreSyncState = MutableStateFlow(
+        FirestoreSyncUiState(
+            isCloudAvailable = FirebaseRuntimeHelper.ensureInitialized(getApplication())
+        )
+    )
     val firestoreSyncState: StateFlow<FirestoreSyncUiState> = _firestoreSyncState.asStateFlow()
 
-    private val firebaseAuth: FirebaseAuth by lazy { Firebase.auth }
-    private val firestoreSyncRepo: FirestoreSyncRepository by lazy {
-        FirestoreSyncRepository(getApplication())
+    private var isAuthListenerAttached = false
+    private var cachedFirestoreSyncRepo: FirestoreSyncRepository? = null
+
+    private fun getFirebaseAuth(): FirebaseAuth? {
+        return runCatching {
+            val auth = FirebaseRuntimeHelper.safeFirebaseAuthOrNull(getApplication())
+            if (auth != null && !isAuthListenerAttached) {
+                auth.addAuthStateListener(firebaseAuthStateListener)
+                isAuthListenerAttached = true
+            }
+            val available = auth != null
+            if (_firestoreSyncState.value.isCloudAvailable != available) {
+                _firestoreSyncState.update { it.copy(isCloudAvailable = available) }
+            }
+            auth
+        }.getOrNull()
+    }
+
+    private fun getFirestoreSyncRepo(): FirestoreSyncRepository? {
+        cachedFirestoreSyncRepo?.let { return it }
+        if (!FirebaseRuntimeHelper.ensureInitialized(getApplication())) return null
+        return runCatching {
+            FirestoreSyncRepository(getApplication()).also { cachedFirestoreSyncRepo = it }
+        }.getOrNull()
     }
     private var cloudObserversJob: Job? = null
     private var autoFirestoreSyncJob: Job? = null
@@ -1367,9 +1399,22 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     private var lastVaultActivityMs: Long = 0L
 
     init {
-        firebaseAuth.addAuthStateListener(firebaseAuthStateListener)
+        getFirebaseAuth()
         viewModelScope.launch {
-            runCatching { repository.purgeExpiredTrash() }
+            runCatching {
+                val loaded = settingsPrefs.settings.first()
+                val retentionDays = loaded.trashRetentionDays
+                val retentionMs = retentionDays.coerceAtLeast(1) * 24L * 60L * 60L * 1000L
+                repository.purgeExpiredTrash(retentionMs)
+                if (loaded.monthlyReceiptBudgetLimit > 0.0 && _receiptBudgetAiState.value.monthlyBudgetInput.isBlank()) {
+                    val formatted = if (loaded.monthlyReceiptBudgetLimit % 1.0 == 0.0) {
+                        loaded.monthlyReceiptBudgetLimit.toLong().toString()
+                    } else {
+                        String.format(Locale.US, "%.2f", loaded.monthlyReceiptBudgetLimit)
+                    }
+                    _receiptBudgetAiState.update { it.copy(monthlyBudgetInput = formatted) }
+                }
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             _meetingRecords.value = MeetingRecordsStore.loadAll(getApplication())
@@ -1449,14 +1494,14 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             val matchesFav = !extra.favoritesOnly || d.isFavorite
             val matchesTag = extra.selectedTag.isNullOrBlank() ||
                 d.tagList.any { it.equals(extra.selectedTag, ignoreCase = true) }
-            val matchesQuery = when {
-                trimmedQuery.isBlank() -> true
-                ocrOnly -> d.extractedText.contains(trimmedQuery, ignoreCase = true)
-                else -> d.title.contains(trimmedQuery, ignoreCase = true) ||
-                    d.extractedText.contains(trimmedQuery, ignoreCase = true) ||
-                    d.tags.contains(trimmedQuery, ignoreCase = true) ||
-                    d.receiptMerchant.contains(trimmedQuery, ignoreCase = true)
-            }
+            val matchesQuery = matchesDocumentTurkishQuery(
+                title = d.title,
+                extractedText = d.extractedText,
+                tags = d.tags,
+                merchant = d.receiptMerchant,
+                query = trimmedQuery,
+                ocrOnly = ocrOnly
+            )
             matchesCat && matchesFolder && matchesDate && matchesFav && matchesTag && matchesQuery
         }
     }
@@ -1538,6 +1583,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessage = _toastMessage.asSharedFlow()
 
+    data class UndoDeleteEvent(val message: String, val docIds: Set<Long>)
+
+    private val _undoDeleteEvent = MutableSharedFlow<UndoDeleteEvent>(extraBufferCapacity = 4)
+    val undoDeleteEvent = _undoDeleteEvent.asSharedFlow()
+
     private var aiJob: Job? = null
     private var filterJob: Job? = null
     private var aiCleanupJob: Job? = null
@@ -1557,7 +1607,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         ocrIndexJob = viewModelScope.launch {
             val context = getApplication<Application>()
             val allDocs = withContext(Dispatchers.IO) { repository.getAllActiveDocumentsOnce() }
-            val missing = allDocs.filter { it.document.extractedText.isBlank() && it.sortedPages.isNotEmpty() }
+            val missing = com.example.ui.components.filterDocumentsMissingOcr(allDocs)
             if (missing.isEmpty()) {
                 _toastMessage.tryEmit("Tüm belgelerin OCR metni zaten hazır")
                 return@launch
@@ -1594,9 +1644,49 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 _toastMessage.tryEmit("$indexedCount / ${missing.size} belge tam metin arama için indekslendi")
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } finally {
                 _ocrIndexState.value = OcrIndexUiState()
             }
+        }
+    }
+
+    fun cancelMissingOcrIndexing() {
+        val job = ocrIndexJob ?: return
+        if (job.isActive) {
+            job.cancel()
+            _ocrIndexState.value = OcrIndexUiState()
+            _toastMessage.tryEmit("Toplu OCR taraması durduruldu")
+        }
+    }
+
+    fun dismissStaleBackupReminder() {
+        viewModelScope.launch {
+            settingsPrefs.dismissStaleBackupReminder(System.currentTimeMillis())
+        }
+    }
+
+    fun setBackupReminderDays(days: Int) {
+        viewModelScope.launch {
+            settingsPrefs.setBackupReminderDays(days)
+            val label = com.example.ui.components.formatBackupReminderIntervalLabel(days)
+            _toastMessage.tryEmit("Yedekleme hatırlatması: $label")
+        }
+    }
+
+    fun setTrashRetentionDays(days: Int) {
+        viewModelScope.launch {
+            settingsPrefs.setTrashRetentionDays(days)
+            val retentionMs = days.coerceIn(7, 60) * 24L * 60L * 60L * 1000L
+            val purged = runCatching { repository.purgeExpiredTrash(retentionMs) }.getOrDefault(0)
+            refreshStorageStats()
+            val msg = if (purged > 0) {
+                "Çöp kutusu süresi $days gün oldu ($purged eski belge temizlendi)"
+            } else {
+                "Çöp kutusu saklama süresi $days gün olarak ayarlandı"
+            }
+            _toastMessage.tryEmit(msg)
         }
     }
 
@@ -1967,8 +2057,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             )
 
             if (_captureMode.value == CaptureMode.BATCH && _pendingPages.value.isNotEmpty()) {
+                val nextIndex = _pendingPages.value.size
                 _pendingPages.update { it + newPage }
-                _toastMessage.tryEmit("Sayfa ${_pendingPages.value.size} eklendi")
+                _activePendingIndex.value = nextIndex
+                _toastMessage.tryEmit("Sayfa ${nextIndex + 1} eklendi • Düzenlemek için önizlemeye dokunun")
             } else if (_captureMode.value == CaptureMode.BATCH) {
                 _pendingPages.value = listOf(newPage)
                 _toastMessage.tryEmit("Sayfa 1 eklendi • Devam edin veya tamamlayın")
@@ -2057,12 +2149,20 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 _toastMessage.tryEmit("Seçilen görseller yüklenemedi.")
                 return@launch
             }
-            _pendingPages.value = importedPages
-            _activePendingIndex.value = 0
-            loadCropEditorForActivePage(autoRunAi = settings.value.autoAiRefine && !isBookMode)
-            if (isBookMode) {
-                _toastMessage.tryEmit("Kitap çift sayfası ${importedPages.size} sayfaya bölündü")
+            val shouldAppend = _captureMode.value == CaptureMode.BATCH && _pendingPages.value.isNotEmpty()
+            if (shouldAppend) {
+                val startIdx = _pendingPages.value.size
+                _pendingPages.update { it + importedPages }
+                _activePendingIndex.value = startIdx
+                _toastMessage.tryEmit("${importedPages.size} yeni sayfa eklendi")
+            } else {
+                _pendingPages.value = importedPages
+                _activePendingIndex.value = 0
+                if (isBookMode) {
+                    _toastMessage.tryEmit("Kitap çift sayfası ${importedPages.size} sayfaya bölündü")
+                }
             }
+            loadCropEditorForActivePage(autoRunAi = settings.value.autoAiRefine && !isBookMode)
             onNavigateToCrop()
         }
     }
@@ -2090,6 +2190,90 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun quickSaveSharedImages(
+        uris: List<Uri>,
+        onSaved: (documentId: Long) -> Unit
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val quality = settings.value.scanQuality
+            val defaultFilter = settings.value.defaultFilter
+            val autoDetect = settings.value.autoEdgeDetection
+            val autoShadow = settings.value.autoEnhanceOnCrop
+            val scansDir = DocumentImageProcessor.getScansDir(context)
+            val inputs = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    val bmp = DocumentImageProcessor.loadBitmapFromUri(context, uri, quality.maxDimPx)
+                        ?: return@mapNotNull null
+                    val origFile = DocumentImageProcessor.saveBitmapAsJpeg(
+                        bmp,
+                        scansDir,
+                        prefix = "orig",
+                        quality = quality.jpegQuality
+                    )
+                    val detectedQuad = if (autoDetect) {
+                        val det = DocumentEdgeDetector.detectFromBitmap(bmp)
+                        if (det.detected && det.quad.area() >= 0.25f) det.quad else DocumentQuad.fullFrame()
+                    } else {
+                        DocumentQuad.fullFrame()
+                    }
+                    val warped = if (detectedQuad.isRoughlyEqual(DocumentQuad.fullFrame(), 0.02f)) {
+                        bmp
+                    } else {
+                        DocumentImageProcessor.warpPerspective(bmp, detectedQuad, quality.maxDimPx).also {
+                            bmp.recycle()
+                        }
+                    }
+                    val filtered = DocumentImageProcessor.applyFilter(
+                        warped,
+                        defaultFilter,
+                        0f,
+                        1f,
+                        cleanShadows = autoShadow
+                    )
+                    val processedFile = DocumentImageProcessor.saveBitmapAsJpeg(
+                        filtered,
+                        scansDir,
+                        prefix = "page",
+                        quality = quality.jpegQuality
+                    )
+                    if (filtered !== warped) filtered.recycle()
+                    if (!warped.isRecycled) warped.recycle()
+                    SavedPageInput(
+                        originalPath = origFile.absolutePath,
+                        processedPath = processedFile.absolutePath,
+                        quad = detectedQuad,
+                        rotationDegrees = 0,
+                        filter = defaultFilter,
+                        brightness = 0f,
+                        contrast = 1f,
+                        aiDetected = autoDetect
+                    )
+                }
+            }
+            if (inputs.isEmpty()) {
+                _toastMessage.tryEmit("Paylaşılan görseller içe aktarılamadı.")
+                return@launch
+            }
+            val title = generateDefaultTitle(DocumentCategory.OTHER)
+            val newDocId = withContext(Dispatchers.IO) {
+                repository.createDocumentWithPages(
+                    title = title,
+                    category = DocumentCategory.OTHER,
+                    pages = inputs,
+                    folderId = resolveAutoFolderId(DocumentCategory.OTHER, _selectedFolderId.value)
+                )
+            }
+            refreshStorageStats()
+            refreshHomeWidget()
+            triggerAutoDriveBackupIfEnabled()
+            triggerAutoOcrAndTagAfterSave(newDocId)
+            _toastMessage.tryEmit("${inputs.size} sayfa arşive kaydedildi")
+            onSaved(newDocId)
+        }
+    }
+
     fun scanQrFromGalleryUri(uri: Uri) {
         viewModelScope.launch {
             _qrState.value = QrResultState(isLoading = true)
@@ -2114,10 +2298,27 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openPendingBatchInCrop(onNavigateToCrop: () -> Unit) {
-        if (_pendingPages.value.isEmpty()) return
-        _activePendingIndex.value = 0
+        val pages = _pendingPages.value
+        if (pages.isEmpty()) return
+        _activePendingIndex.value = _activePendingIndex.value.coerceIn(0, pages.lastIndex)
         loadCropEditorForActivePage(autoRunAi = settings.value.autoAiRefine)
         onNavigateToCrop()
+    }
+
+    fun isEditingExistingPage(): Boolean = editingExistingPageId != null
+
+    fun prepareAddPageFromCrop() {
+        if (editingExistingPageId != null) return
+        persistActiveCropToPending()
+        _captureMode.value = CaptureMode.BATCH
+        _toastMessage.tryEmit("Ek sayfa çekin veya galeriden seçin")
+    }
+
+    fun prepareAddPageFromEnhance() {
+        if (editingExistingPageId != null) return
+        persistActiveEnhanceToPending()
+        _captureMode.value = CaptureMode.BATCH
+        _toastMessage.tryEmit("Ek sayfa çekin veya galeriden seçin")
     }
 
     fun openExistingPageForEdit(page: PageEntity, onNavigateToCrop: () -> Unit) {
@@ -2257,6 +2458,48 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     quad = it.quad.rotated90CW()
                 )
             }
+            persistActiveCropToPending()
+        }
+    }
+
+    fun movePendingPageInCrop(fromIndex: Int, toIndex: Int) {
+        val pages = _pendingPages.value
+        if (fromIndex !in pages.indices || toIndex !in pages.indices || fromIndex == toIndex) return
+        persistActiveCropToPending()
+        val (reordered, nextActive) = com.example.ui.components.movePendingPage(
+            pages = _pendingPages.value,
+            activeIndex = _activePendingIndex.value,
+            fromIndex = fromIndex,
+            toIndex = toIndex
+        )
+        _pendingPages.value = reordered
+        _activePendingIndex.value = nextActive
+        _toastMessage.tryEmit("Sayfa ${toIndex + 1}. sıraya taşındı")
+    }
+
+    fun deletePendingPageInCrop(index: Int, onEmpty: () -> Unit) {
+        val pages = _pendingPages.value
+        if (index !in pages.indices) return
+        val wasActive = index == _activePendingIndex.value
+        if (!wasActive) {
+            persistActiveCropToPending()
+        }
+        val (remaining, nextActive) = com.example.ui.components.removePendingPage(
+            pages = _pendingPages.value,
+            activeIndex = _activePendingIndex.value,
+            removeIndex = index
+        )
+        _pendingPages.value = remaining
+        _activePendingIndex.value = nextActive
+        if (remaining.isEmpty()) {
+            _cropState.value = CropEditorState()
+            _toastMessage.tryEmit("Sayfa silindi")
+            onEmpty()
+            return
+        }
+        _toastMessage.tryEmit("Sayfa silindi")
+        if (wasActive) {
+            loadCropEditorForActivePage(autoRunAi = false)
         }
     }
 
@@ -2699,6 +2942,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 val copy = raw.copy(raw.config ?: Bitmap.Config.ARGB_8888, false)
                 DocumentImageProcessor.rotateBitmap(copy, 90)
             }
+            val activeIdx = _activePendingIndex.value
+            _pendingPages.update { list ->
+                list.mapIndexed { idx, p ->
+                    if (idx == activeIdx) p.copy(quad = p.quad.rotated90CW()) else p
+                }
+            }
             _enhanceState.update {
                 it.copy(
                     rawCroppedBitmap = rotated,
@@ -2708,6 +2957,151 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             persistActiveEnhanceToPending()
             recomputeEnhancePreview()
         }
+    }
+
+    fun rotateAllPendingPages90() {
+        val pages = _pendingPages.value
+        if (pages.size <= 1) {
+            rotateEnhanceImage90()
+            return
+        }
+        val raw = _enhanceState.value.rawCroppedBitmap ?: return
+        viewModelScope.launch {
+            persistActiveEnhanceToPending()
+            val rotated = withContext(Dispatchers.Default) {
+                val copy = raw.copy(raw.config ?: Bitmap.Config.ARGB_8888, false)
+                DocumentImageProcessor.rotateBitmap(copy, 90)
+            }
+            _pendingPages.update { list ->
+                list.map { p ->
+                    p.copy(
+                        quad = p.quad.rotated90CW(),
+                        rotationDegrees = (p.rotationDegrees + 90) % 360
+                    )
+                }
+            }
+            _enhanceState.update {
+                it.copy(
+                    rawCroppedBitmap = rotated,
+                    rotationDegrees = (it.rotationDegrees + 90) % 360
+                )
+            }
+            recomputeEnhancePreview()
+            _toastMessage.tryEmit("Tüm ${pages.size} sayfa 90° döndürüldü")
+        }
+    }
+
+    fun movePendingPageInEnhance(fromIndex: Int, toIndex: Int) {
+        val pages = _pendingPages.value
+        if (fromIndex !in pages.indices || toIndex !in pages.indices || fromIndex == toIndex) return
+        persistActiveEnhanceToPending()
+        val (reordered, nextActive) = com.example.ui.components.movePendingPage(
+            pages = _pendingPages.value,
+            activeIndex = _activePendingIndex.value,
+            fromIndex = fromIndex,
+            toIndex = toIndex
+        )
+        _pendingPages.value = reordered
+        _activePendingIndex.value = nextActive
+        _toastMessage.tryEmit("Sayfa ${toIndex + 1}. sıraya taşındı")
+    }
+
+    fun deletePendingPageInEnhance(index: Int, onEmpty: () -> Unit) {
+        val pages = _pendingPages.value
+        if (index !in pages.indices) return
+        val wasActive = index == _activePendingIndex.value
+        if (!wasActive) {
+            persistActiveEnhanceToPending()
+        }
+        val (remaining, nextActive) = com.example.ui.components.removePendingPage(
+            pages = _pendingPages.value,
+            activeIndex = _activePendingIndex.value,
+            removeIndex = index
+        )
+        _pendingPages.value = remaining
+        _activePendingIndex.value = nextActive
+        if (remaining.isEmpty()) {
+            _enhanceState.value = EnhanceEditorState()
+            _toastMessage.tryEmit("Sayfa silindi")
+            onEmpty()
+            return
+        }
+        _toastMessage.tryEmit("Sayfa silindi")
+        if (wasActive) {
+            // Force reload active enhance page since _activePendingIndex already points to target
+            val target = remaining[nextActive]
+            loadEnhancePage(target)
+        }
+    }
+
+    private fun loadEnhancePage(target: PendingScanPage) {
+        val quality = settings.value.scanQuality
+        val currentTitle = _enhanceState.value.documentTitle
+        val currentCategory = _enhanceState.value.documentCategory
+        val currentTags = _enhanceState.value.tags
+        viewModelScope.launch {
+            _enhanceState.update { it.copy(isProcessing = true) }
+            val result = withContext(Dispatchers.Default) {
+                val base = DocumentImageProcessor.loadBitmapFromFile(target.originalPath, quality.maxDimPx)
+                    ?: return@withContext null
+                val rotated = if (target.rotationDegrees != 0) {
+                    DocumentImageProcessor.rotateBitmap(base, target.rotationDegrees)
+                } else base
+                val warped = DocumentImageProcessor.warpPerspective(rotated, target.quad, quality.maxDimPx)
+                if (rotated !== base) rotated.recycle()
+                if (base !== rotated) base.recycle()
+                val processedRaw = if (target.autoDeskewOnWarp) {
+                    val fixed = DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warped)
+                    if (fixed !== warped) warped.recycle()
+                    fixed
+                } else {
+                    warped
+                }
+                val preview = DocumentImageProcessor.applyFilter(
+                    processedRaw,
+                    target.filter,
+                    target.brightness,
+                    target.contrast,
+                    cleanShadows = target.shadowCleanEnabled
+                )
+                processedRaw to preview
+            }
+            if (result == null) {
+                _enhanceState.update { it.copy(isProcessing = false) }
+                _toastMessage.tryEmit("Sayfa yüklenemedi.")
+                return@launch
+            }
+            preAiCleanupBitmap = null
+            _enhanceState.value = EnhanceEditorState(
+                rawCroppedBitmap = result.first,
+                previewBitmap = result.second,
+                filter = target.filter,
+                brightness = target.brightness,
+                contrast = target.contrast,
+                rotationDegrees = target.rotationDegrees,
+                shadowCleanEnabled = target.shadowCleanEnabled,
+                documentTitle = currentTitle,
+                documentCategory = currentCategory,
+                tags = currentTags
+            )
+        }
+    }
+
+    fun applyEnhanceSettingsToAllPendingPages() {
+        val pages = _pendingPages.value
+        if (pages.size <= 1) return
+        val state = _enhanceState.value
+        _pendingPages.value = com.example.ui.components.applyEnhanceSettingsToAllPages(
+            pages = pages,
+            filter = state.filter,
+            brightness = state.brightness,
+            contrast = state.contrast,
+            shadowCleanEnabled = state.shadowCleanEnabled
+        )
+        val shadowNote = if (state.shadowCleanEnabled) " ve gölge temizliği" else ""
+        _toastMessage.tryEmit(
+            "${state.filter.shortLabel}$shadowNote tüm ${pages.size} sayfaya uygulandı"
+        )
     }
 
     fun updateEnhanceTitle(title: String) {
@@ -3076,8 +3470,74 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             refreshStorageStats()
             refreshHomeWidget()
             triggerAutoDriveBackupIfEnabled()
+            triggerAutoOcrAndTagAfterSave(savedDocId)
             _toastMessage.tryEmit("Belge kaydedildi")
             onSaved(savedDocId)
+        }
+    }
+
+    private fun triggerAutoOcrAndTagAfterSave(docId: Long) {
+        if (!settings.value.autoOcrOnSave) return
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val doc = withContext(Dispatchers.IO) { repository.getDocumentOnce(docId) } ?: return@launch
+            val docEntity = doc.document
+            // Ensure invoice documents get automatic "fatura" tag without clobbering user tags
+            val currentCategory = DocumentCategory.fromKey(docEntity.categoryKey)
+            if (currentCategory == DocumentCategory.INVOICE && docEntity.tagList.none {
+                    it.equals("fatura", ignoreCase = true) || it.equals("fiş", ignoreCase = true)
+                }
+            ) {
+                withContext(Dispatchers.IO) {
+                    repository.updateTags(docId, (docEntity.tagList + "fatura").distinct())
+                }
+            }
+            if (docEntity.extractedText.isNotBlank() || doc.sortedPages.isEmpty()) return@launch
+            val firstPath = doc.sortedPages.first().processedPath
+            val bmp = withContext(Dispatchers.IO) {
+                val readable = VaultSecurityManager.resolveReadablePath(context, firstPath)
+                DocumentImageProcessor.loadBitmapFromFile(readable, 1400)
+            } ?: return@launch
+            try {
+                when (val res = aiAnalyzer.extractOcrText(bmp)) {
+                    is AiOcrOutcome.Success -> {
+                        val extracted = res.result.fullText.trim()
+                        if (extracted.isNotBlank()) {
+                            withContext(Dispatchers.IO) {
+                                repository.updateExtractedText(docId, extracted)
+                                val lower = extracted.lowercase(Locale("tr", "TR"))
+                                val inferredCat = when {
+                                    currentCategory != DocumentCategory.OTHER -> currentCategory
+                                    listOf("kdv", "toplam", "fatura", "e-arşiv", "matrah", "fiş no")
+                                        .count { it in lower } >= 2 -> DocumentCategory.INVOICE
+                                    listOf("sözleşme", "madde", "taraflar", "taahhüt")
+                                        .count { it in lower } >= 2 -> DocumentCategory.CONTRACT
+                                    listOf("kimlik", "nüfus", "pasaport", "sürücü belgesi")
+                                        .any { it in lower } -> DocumentCategory.ID
+                                    else -> currentCategory
+                                }
+                                if (inferredCat != currentCategory) {
+                                    repository.updateCategory(docId, inferredCat)
+                                }
+                                val autoTag = when (inferredCat) {
+                                    DocumentCategory.INVOICE -> "fatura"
+                                    DocumentCategory.CONTRACT -> "sözleşme"
+                                    DocumentCategory.ID -> "kimlik"
+                                    else -> null
+                                }
+                                if (autoTag != null && docEntity.tagList.none { it.equals(autoTag, ignoreCase = true) }) {
+                                    repository.updateTags(docId, (docEntity.tagList + autoTag).distinct())
+                                }
+                            }
+                        }
+                    }
+                    is AiOcrOutcome.Error -> {
+                        Log.d(TAG, "Background auto-OCR skipped/failed for doc $docId: ${res.message}")
+                    }
+                }
+            } finally {
+                bmp.recycle()
+            }
         }
     }
 
@@ -3540,6 +4000,120 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun transferPageToDocument(
+        page: PageEntity,
+        targetDocumentId: Long,
+        move: Boolean,
+        onSourceDocumentRemoved: () -> Unit = {}
+    ) {
+        if (page.documentId == targetDocumentId) return
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val sourceDoc = repository.getDocumentOnce(page.documentId)
+            val targetDoc = repository.getDocumentOnce(targetDocumentId)
+            if (targetDoc == null) {
+                _toastMessage.tryEmit("Hedef belge bulunamadı.")
+                return@launch
+            }
+            val sourceLocked = sourceDoc?.document?.isLocked == true
+            val targetLocked = targetDoc.document.isLocked
+            val needsFileCopy = !move || sourceLocked != targetLocked
+
+            var copiedPath: String? = null
+            if (needsFileCopy) {
+                copiedPath = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val scansDir = DocumentImageProcessor.getScansDir(context)
+                        val readable = VaultSecurityManager.resolveReadablePath(context, page.processedPath)
+                        val srcFile = File(readable)
+                        if (!srcFile.exists()) return@runCatching null
+                        val destPlain = File(scansDir, "trf_${System.currentTimeMillis()}.jpg")
+                        srcFile.copyTo(destPlain, overwrite = true)
+                        if (targetLocked) {
+                            val enc = VaultSecurityManager.encryptFileToVault(context, destPlain.absolutePath)
+                            DocumentImageProcessor.deleteFileQuietly(destPlain.absolutePath)
+                            enc?.absolutePath
+                        } else {
+                            destPlain.absolutePath
+                        }
+                    }.getOrNull()
+                }
+                if (copiedPath == null) {
+                    _toastMessage.tryEmit("Sayfa dosyası hazırlanamadı.")
+                    return@launch
+                }
+            }
+
+            val sourceRemoved = repository.transferPageToDocument(
+                page = page,
+                targetDocumentId = targetDocumentId,
+                move = move,
+                copiedOriginalPath = copiedPath,
+                copiedProcessedPath = copiedPath
+            )
+            if (move && sourceLocked != targetLocked) {
+                withContext(Dispatchers.IO) {
+                    DocumentImageProcessor.deleteFileQuietly(page.processedPath)
+                    if (page.originalPath != page.processedPath) {
+                        DocumentImageProcessor.deleteFileQuietly(page.originalPath)
+                    }
+                }
+            }
+            refreshStorageStats()
+            val verb = if (move) "taşındı" else "kopyalandı"
+            _toastMessage.tryEmit("Sayfa \"${targetDoc.document.title}\" belgesine $verb")
+            if (sourceRemoved) {
+                onSourceDocumentRemoved()
+            }
+        }
+    }
+
+    fun rotatePage90(page: PageEntity) {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            val newPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val isEncrypted = VaultSecurityManager.isVaultEncryptedPath(context, page.processedPath)
+                    val readablePath = VaultSecurityManager.resolveReadablePath(context, page.processedPath)
+                    val src = DocumentImageProcessor.loadBitmapFromFile(readablePath, 2400) ?: return@runCatching null
+                    val rotated = DocumentImageProcessor.rotateBitmap(src, 90)
+                    if (rotated !== src) src.recycle()
+                    val scansDir = DocumentImageProcessor.getScansDir(context)
+                    val savedFile = DocumentImageProcessor.saveBitmapAsJpeg(
+                        bitmap = rotated,
+                        directory = scansDir,
+                        prefix = "rot",
+                        quality = 92
+                    )
+                    if (!rotated.isRecycled) rotated.recycle()
+                    if (isEncrypted) {
+                        val encFile = VaultSecurityManager.encryptFileToVault(context, savedFile.absolutePath)
+                        DocumentImageProcessor.deleteFileQuietly(savedFile.absolutePath)
+                        encFile?.absolutePath
+                    } else {
+                        savedFile.absolutePath
+                    }
+                }.getOrNull()
+            }
+            if (newPath != null) {
+                repository.updateExistingPage(
+                    pageId = page.id,
+                    processedPath = newPath,
+                    quad = page.toQuad(),
+                    rotationDegrees = (page.rotationDegrees + 90) % 360,
+                    filter = runCatching { ScanFilter.valueOf(page.filterName) }.getOrDefault(ScanFilter.AUTO),
+                    brightness = page.brightness,
+                    contrast = page.contrast,
+                    aiDetected = page.aiDetected
+                )
+                refreshStorageStats()
+                _toastMessage.tryEmit("Sayfa 90° döndürüldü")
+            } else {
+                _toastMessage.tryEmit("Sayfa döndürülemedi.")
+            }
+        }
+    }
+
     fun updateDocumentNotes(documentId: Long, text: String) {
         viewModelScope.launch {
             repository.updateExtractedText(documentId, text.trim())
@@ -3606,20 +4180,33 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteDocument(docWithPages: DocumentWithPages, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.moveToTrash(docWithPages.document.id)
+            val docId = docWithPages.document.id
+            repository.moveToTrash(docId)
             refreshStorageStats()
             refreshHomeWidget()
-            _toastMessage.tryEmit("Çöp kutusuna taşındı (30 gün saklanır)")
+            _undoDeleteEvent.tryEmit(
+                UndoDeleteEvent(
+                    message = "\"${docWithPages.document.title}\" çöp kutusuna taşındı",
+                    docIds = setOf(docId)
+                )
+            )
             onDeleted()
         }
     }
 
     fun batchDeleteDocuments(docs: List<DocumentWithPages>) {
+        if (docs.isEmpty()) return
         viewModelScope.launch {
-            docs.forEach { repository.moveToTrash(it.document.id) }
+            val ids = docs.map { it.document.id }.toSet()
+            ids.forEach { repository.moveToTrash(it) }
             refreshStorageStats()
             refreshHomeWidget()
-            _toastMessage.tryEmit("${docs.size} belge çöp kutusuna taşındı")
+            _undoDeleteEvent.tryEmit(
+                UndoDeleteEvent(
+                    message = "${ids.size} belge çöp kutusuna taşındı",
+                    docIds = ids
+                )
+            )
         }
     }
 
@@ -3632,12 +4219,32 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun restoreDocumentsBatch(docIds: Set<Long>) {
+        if (docIds.isEmpty()) return
+        viewModelScope.launch {
+            docIds.forEach { repository.restoreFromTrash(it) }
+            refreshStorageStats()
+            refreshHomeWidget()
+            _toastMessage.tryEmit("${docIds.size} belge geri yüklendi")
+        }
+    }
+
     fun permanentlyDeleteDocument(docWithPages: DocumentWithPages) {
         viewModelScope.launch {
             repository.permanentlyDeleteDocument(docWithPages)
             refreshStorageStats()
             refreshHomeWidget()
             _toastMessage.tryEmit("Belge kalıcı olarak silindi")
+        }
+    }
+
+    fun permanentlyDeleteDocumentsBatch(docs: List<DocumentWithPages>) {
+        if (docs.isEmpty()) return
+        viewModelScope.launch {
+            docs.forEach { repository.permanentlyDeleteDocument(it) }
+            refreshStorageStats()
+            refreshHomeWidget()
+            _toastMessage.tryEmit("${docs.size} belge kalıcı olarak silindi")
         }
     }
 
@@ -3671,6 +4278,83 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             val item = mutable.removeAt(fromIndex)
             mutable.add(toIndex, item)
             repository.reorderPages(documentId, mutable)
+        }
+    }
+
+    fun rotatePagesBatch(pages: List<PageEntity>) {
+        if (pages.isEmpty()) return
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            var rotatedCount = 0
+            pages.forEach { page ->
+                val newPath = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val isEncrypted = VaultSecurityManager.isVaultEncryptedPath(context, page.processedPath)
+                        val readablePath = VaultSecurityManager.resolveReadablePath(context, page.processedPath)
+                        val src = DocumentImageProcessor.loadBitmapFromFile(readablePath, 2400) ?: return@runCatching null
+                        val rotated = DocumentImageProcessor.rotateBitmap(src, 90)
+                        if (rotated !== src) src.recycle()
+                        val scansDir = DocumentImageProcessor.getScansDir(context)
+                        val savedFile = DocumentImageProcessor.saveBitmapAsJpeg(
+                            bitmap = rotated,
+                            directory = scansDir,
+                            prefix = "rot",
+                            quality = 92
+                        )
+                        if (!rotated.isRecycled) rotated.recycle()
+                        if (isEncrypted) {
+                            val encFile = VaultSecurityManager.encryptFileToVault(context, savedFile.absolutePath)
+                            DocumentImageProcessor.deleteFileQuietly(savedFile.absolutePath)
+                            encFile?.absolutePath
+                        } else {
+                            savedFile.absolutePath
+                        }
+                    }.getOrNull()
+                }
+                if (newPath != null) {
+                    repository.updateExistingPage(
+                        pageId = page.id,
+                        processedPath = newPath,
+                        quad = page.toQuad(),
+                        rotationDegrees = (page.rotationDegrees + 90) % 360,
+                        filter = runCatching { ScanFilter.valueOf(page.filterName) }.getOrDefault(ScanFilter.AUTO),
+                        brightness = page.brightness,
+                        contrast = page.contrast,
+                        aiDetected = page.aiDetected
+                    )
+                    rotatedCount++
+                }
+            }
+            if (rotatedCount > 0) {
+                refreshStorageStats()
+                _toastMessage.tryEmit("$rotatedCount sayfa 90° döndürüldü")
+            } else {
+                _toastMessage.tryEmit("Seçili sayfalar döndürülemedi.")
+            }
+        }
+    }
+
+    fun deletePagesBatch(pages: List<PageEntity>, onDocumentRemoved: () -> Unit) {
+        if (pages.isEmpty()) return
+        viewModelScope.launch {
+            var docRemoved = false
+            var deletedCount = 0
+            for (page in pages) {
+                val removed = repository.deletePage(page)
+                deletedCount++
+                if (removed) {
+                    docRemoved = true
+                    break
+                }
+            }
+            refreshStorageStats()
+            refreshHomeWidget()
+            if (docRemoved) {
+                _toastMessage.tryEmit("Tüm sayfalar silindi, belge kaldırıldı")
+                onDocumentRemoved()
+            } else {
+                _toastMessage.tryEmit("$deletedCount sayfa silindi")
+            }
         }
     }
 
@@ -3889,10 +4573,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     emptyList()
                 }
+                val exportTitle = formatPdfExportFilename(
+                    title = docWithPages.document.title,
+                    category = DocumentCategory.fromKey(docWithPages.document.categoryKey),
+                    template = options.filenameTemplate
+                )
                 val pdfFile = withContext(Dispatchers.IO) {
                     PdfExporter.generatePdf(
                         context = context,
-                        title = docWithPages.document.title,
+                        title = exportTitle,
                         imagePaths = readablePaths,
                         options = options,
                         searchableLayers = searchableLayers
@@ -3949,10 +4638,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     emptyList()
                 }
+                val exportTitle = formatPdfExportFilename(
+                    title = docWithPages.document.title,
+                    category = DocumentCategory.fromKey(docWithPages.document.categoryKey),
+                    template = options.filenameTemplate
+                )
                 val savedBytes = withContext(Dispatchers.IO) {
                     val tempPdf = PdfExporter.generatePdf(
                         context = context,
-                        title = docWithPages.document.title,
+                        title = exportTitle,
                         imagePaths = readablePaths,
                         options = options,
                         searchableLayers = searchableLayers
@@ -3990,16 +4684,21 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     emptyList()
                 }
+                val exportTitle = formatPdfExportFilename(
+                    title = docWithPages.document.title,
+                    category = DocumentCategory.fromKey(docWithPages.document.categoryKey),
+                    template = options.filenameTemplate
+                )
                 val pdfFile = withContext(Dispatchers.IO) {
                     PdfExporter.generatePdf(
                         context = context,
-                        title = docWithPages.document.title,
+                        title = exportTitle,
                         imagePaths = readablePaths,
                         options = options,
                         searchableLayers = searchableLayers
                     )
                 }
-                PdfExporter.printPdf(context, pdfFile, docWithPages.document.title)
+                PdfExporter.printPdf(context, pdfFile, exportTitle)
             } catch (e: Exception) {
                 Log.e(TAG, "PDF print failed", e)
                 _searchablePdfState.value = SearchablePdfUiState()
@@ -4273,14 +4972,47 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     fun setAutoEdgeDetection(enabled: Boolean) = viewModelScope.launch { settingsPrefs.setAutoEdgeDetection(enabled) }
     fun setAutoCapture(enabled: Boolean) = viewModelScope.launch { settingsPrefs.setAutoCapture(enabled) }
     fun setAutoAiRefine(enabled: Boolean) = viewModelScope.launch { settingsPrefs.setAutoAiRefine(enabled) }
+    fun setAutoOcrOnSave(enabled: Boolean) = viewModelScope.launch { settingsPrefs.setAutoOcrOnSave(enabled) }
     fun setAutoEnhanceOnCrop(enabled: Boolean) = viewModelScope.launch { settingsPrefs.setAutoEnhanceOnCrop(enabled) }
+    fun setMonthlyReceiptBudgetLimit(limit: Double) = viewModelScope.launch { settingsPrefs.setMonthlyReceiptBudgetLimit(limit) }
+    fun setReaderPaperModeKey(key: String) = viewModelScope.launch { settingsPrefs.setReaderPaperModeKey(key) }
     fun setDefaultFilter(filter: ScanFilter) = viewModelScope.launch { settingsPrefs.setDefaultFilter(filter) }
     fun setPdfPageSize(size: PdfPageSize) = viewModelScope.launch { settingsPrefs.setPdfPageSize(size) }
     fun setPdfCompression(preset: PdfCompressionPreset) = viewModelScope.launch { settingsPrefs.setPdfCompression(preset) }
     fun setPdfIncludePageNumbers(enabled: Boolean) = viewModelScope.launch { settingsPrefs.setPdfIncludePageNumbers(enabled) }
     fun setScanQuality(quality: ScanQuality) = viewModelScope.launch { settingsPrefs.setScanQuality(quality) }
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsPrefs.setThemeMode(mode) }
+    fun setGridView(grid: Boolean) = viewModelScope.launch { settingsPrefs.setGridView(grid) }
     fun toggleGridView() = viewModelScope.launch { settingsPrefs.setGridView(!settings.value.isGridView) }
+    fun setExternalShareMode(mode: ExternalShareMode) = viewModelScope.launch {
+        settingsPrefs.setExternalShareMode(mode)
+        _toastMessage.tryEmit("Dış paylaşım modu: ${mode.label}")
+    }
+    fun togglePinnedFolder(folderId: Long) = viewModelScope.launch {
+        val wasPinned = folderId in settings.value.pinnedFolderIds
+        settingsPrefs.togglePinnedFolder(folderId)
+        _toastMessage.tryEmit(if (wasPinned) "Klasör sabitlemesi kaldırıldı" else "Klasör başa sabitlendi")
+    }
+    fun setFolderColor(folderId: Long, colorArgb: Long?) = viewModelScope.launch {
+        settingsPrefs.setFolderColor(folderId, colorArgb)
+    }
+    fun saveCustomPdfProfile(name: String, options: PdfExportOptions) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val profile = SavedPdfExportProfile.fromOptions(
+                id = UUID.randomUUID().toString(),
+                name = trimmed,
+                options = options
+            )
+            settingsPrefs.savePdfProfile(profile)
+            _toastMessage.tryEmit("\"${profile.name}\" PDF profili kaydedildi")
+        }
+    }
+    fun deleteCustomPdfProfile(profileId: String) = viewModelScope.launch {
+        settingsPrefs.deletePdfProfile(profileId)
+        _toastMessage.tryEmit("PDF profili silindi")
+    }
 
     fun refreshStorageStats() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -4311,14 +5043,102 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun clearExportCache() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val context = getApplication<Application>()
-            DocumentImageProcessor.getExportDir(context).deleteRecursively()
-            DocumentImageProcessor.getExportDir(context).mkdirs()
-            refreshStorageStats()
-            _toastMessage.tryEmit("PDF önbelleği temizlendi")
+    suspend fun loadTempCleanupSummary(): com.example.scanner.TempCleanupSummary = withContext(Dispatchers.IO) {
+        val context = getApplication<Application>()
+        val referenced = buildReferencedFilePaths()
+        com.example.scanner.StorageHygieneHelper.scanTempAndOrphanFiles(
+            exportDir = DocumentImageProcessor.getExportDir(context),
+            tempDir = DocumentImageProcessor.getTempDir(context),
+            scansDir = DocumentImageProcessor.getScansDir(context),
+            referencedPaths = referenced
+        ).first
+    }
+
+    private suspend fun buildReferencedFilePaths(): Set<String> {
+        val all = buildList {
+            addAll(allDocumentsRaw.value)
+            addAll(lockedDocuments.value)
+            addAll(trashedDocuments.value)
         }
+        val refs = mutableSetOf<String>()
+        all.forEach { dwp ->
+            dwp.pages.forEach { page ->
+                if (page.processedPath.isNotBlank()) refs.add(page.processedPath)
+                if (page.originalPath.isNotBlank()) refs.add(page.originalPath)
+            }
+        }
+        _pendingPages.value.forEach { pending ->
+            if (pending.originalPath.isNotBlank()) refs.add(pending.originalPath)
+            pending.croppedPath?.takeIf { it.isNotBlank() }?.let { refs.add(it) }
+        }
+        return refs
+    }
+
+    fun clearAllTempFiles(onResult: (com.example.scanner.TempCleanupSummary) -> Unit = {}) {
+        viewModelScope.launch {
+            val cleanedSummary = withContext(Dispatchers.IO) {
+                val context = getApplication<Application>()
+                val referenced = buildReferencedFilePaths()
+                val (_, candidates) = com.example.scanner.StorageHygieneHelper.scanTempAndOrphanFiles(
+                    exportDir = DocumentImageProcessor.getExportDir(context),
+                    tempDir = DocumentImageProcessor.getTempDir(context),
+                    scansDir = DocumentImageProcessor.getScansDir(context),
+                    referencedPaths = referenced
+                )
+                val exportDir = DocumentImageProcessor.getExportDir(context)
+                val tempDir = DocumentImageProcessor.getTempDir(context)
+                val exportPath = exportDir.canonicalPath
+                val tempPath = tempDir.canonicalPath
+                var expCount = 0
+                var tmpCount = 0
+                var orpCount = 0
+                var expBytes = 0L
+                var tmpBytes = 0L
+                var orpBytes = 0L
+                candidates.forEach { file ->
+                    val len = file.length()
+                    val canon = runCatching { file.canonicalPath }.getOrNull().orEmpty()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        when {
+                            canon.startsWith(exportPath) -> {
+                                expCount++
+                                expBytes += len
+                            }
+                            canon.startsWith(tempPath) -> {
+                                tmpCount++
+                                tmpBytes += len
+                            }
+                            else -> {
+                                orpCount++
+                                orpBytes += len
+                            }
+                        }
+                    }
+                }
+                exportDir.mkdirs()
+                tempDir.mkdirs()
+                com.example.scanner.TempCleanupSummary(
+                    exportBytes = expBytes,
+                    exportFileCount = expCount,
+                    tempBytes = tmpBytes,
+                    tempFileCount = tmpCount,
+                    orphanBytes = orpBytes,
+                    orphanFileCount = orpCount
+                )
+            }
+            refreshStorageStats()
+            val msg = if (cleanedSummary.totalFileCount > 0) {
+                "${cleanedSummary.totalFileCount} geçici dosya silindi • ${DocumentImageProcessor.formatBytes(cleanedSummary.totalBytes)} yer açıldı"
+            } else {
+                "Temizlenecek geçici dosya bulunamadı"
+            }
+            _toastMessage.tryEmit(msg)
+            onResult(cleanedSummary)
+        }
+    }
+
+    fun clearExportCache() {
+        clearAllTempFiles()
     }
 
     // Security: PIN App Lock & Encrypted Vault
@@ -10124,7 +10944,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             val context = getApplication<Application>()
             val copied = withContext(Dispatchers.IO) {
                 runCatching {
-                    val mime = context.contentResolver.getType(uri)?.takeIf { it.startsWith("audio/") } ?: "audio/mp4"
+                    val rawMime = context.contentResolver.getType(uri)
                     val displayName = context.contentResolver.query(
                         uri,
                         arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
@@ -10134,6 +10954,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     )?.use { cursor ->
                         if (cursor.moveToFirst()) cursor.getString(0) else null
                     }?.takeIf { it.isNotBlank() } ?: "Toplanti_Sesi_${System.currentTimeMillis()}.m4a"
+                    val mime = FirebaseRuntimeHelper.normalizeAudioMimeType(rawMime, displayName)
                     val ext = when {
                         displayName.contains('.') -> displayName.substringAfterLast('.').lowercase(java.util.Locale.US).take(6)
                         mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
@@ -10206,6 +11027,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             }
             _meetingMinutesState.value = MeetingMinutesUiState(
                 documentId = doc.document.id,
+                linkedDocumentId = doc.document.id,
                 documentTitle = doc.document.title,
                 sourcePreviewPath = readablePath,
                 extraText = doc.document.extractedText
@@ -10236,6 +11058,30 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateMeetingMinutesExtraText(text: String) {
         _meetingMinutesState.update { it.copy(extraText = text) }
+    }
+
+    fun clearMeetingAudioAttachment() {
+        meetingAudioRecorder.stopAndDiscardIfActive()
+        _meetingMinutesState.update {
+            it.copy(
+                audioFilePath = null,
+                audioDisplayName = "",
+                audioMimeType = "audio/mp4",
+                isRecordingAudio = false,
+                recordingStartedAtMs = 0L,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun clearMeetingImageAttachment() {
+        _meetingMinutesState.update {
+            it.copy(
+                documentId = null,
+                sourcePreviewPath = null,
+                errorMessage = null
+            )
+        }
     }
 
     fun generateMeetingMinutesNow() {
@@ -10286,6 +11132,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                             errorMessage = null
                         )
                     }
+                    val linkedDocId = snapshot.linkedDocumentId ?: snapshot.documentId
                     val record = SavedMeetingRecord(
                         id = newId,
                         title = outcome.result.title.ifBlank { snapshot.documentTitle.ifBlank { "Toplantı Tutanağı" } },
@@ -10293,7 +11140,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         audioFilePath = snapshot.audioFilePath,
                         audioDisplayName = snapshot.audioDisplayName,
                         result = outcome.result,
-                        completedActionIndices = emptySet()
+                        completedActionIndices = emptySet(),
+                        linkedDocumentId = linkedDocId
                     )
                     val updated = listOf(record) + _meetingRecords.value
                     _meetingRecords.value = updated
@@ -10312,14 +11160,39 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     fun openSavedMeetingRecord(record: SavedMeetingRecord) {
         _meetingMinutesState.value = MeetingMinutesUiState(
-            documentId = null,
+            documentId = record.linkedDocumentId,
+            linkedDocumentId = record.linkedDocumentId,
             activeRecordId = record.id,
             documentTitle = record.title,
             audioFilePath = record.audioFilePath,
             audioDisplayName = record.audioDisplayName,
-            audioMimeType = "audio/mp4",
+            audioMimeType = FirebaseRuntimeHelper.normalizeAudioMimeType(
+                rawMime = null,
+                fileNameOrPath = record.audioFilePath ?: record.audioDisplayName
+            ),
             result = record.result,
             completedActionIndices = record.completedActionIndices
+        )
+    }
+
+    fun linkMeetingToDocument(recordId: String?, docId: Long?) {
+        _meetingMinutesState.update {
+            if (recordId == null || it.activeRecordId == recordId) {
+                it.copy(linkedDocumentId = docId, documentId = docId)
+            } else {
+                it
+            }
+        }
+        val targetId = recordId ?: _meetingMinutesState.value.activeRecordId ?: return
+        val updated = _meetingRecords.value.map { rec ->
+            if (rec.id == targetId) rec.copy(linkedDocumentId = docId) else rec
+        }
+        _meetingRecords.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            MeetingRecordsStore.saveAll(getApplication(), updated)
+        }
+        _toastMessage.tryEmit(
+            if (docId != null) "Tutanak belgeye bağlandı" else "Belge bağlantısı kaldırıldı"
         )
     }
 
@@ -10336,6 +11209,42 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             MeetingRecordsStore.saveAll(getApplication(), updated)
         }
+    }
+
+    fun updateMeetingMinutesResult(
+        updatedResult: AiMeetingMinutesResult,
+        remappedCompletedIndices: Set<Int>? = null
+    ) {
+        val currentState = _meetingMinutesState.value
+        val validIndices = (remappedCompletedIndices ?: currentState.completedActionIndices)
+            .filter { it in updatedResult.actionItems.indices }
+            .toSet()
+        _meetingMinutesState.update {
+            it.copy(
+                documentTitle = updatedResult.title.ifBlank { it.documentTitle },
+                result = updatedResult,
+                completedActionIndices = validIndices
+            )
+        }
+        val recordId = currentState.activeRecordId
+        if (recordId != null) {
+            val updatedRecords = _meetingRecords.value.map { rec ->
+                if (rec.id == recordId) {
+                    rec.copy(
+                        title = updatedResult.title.ifBlank { rec.title },
+                        result = updatedResult,
+                        completedActionIndices = validIndices
+                    )
+                } else {
+                    rec
+                }
+            }
+            _meetingRecords.value = updatedRecords
+            viewModelScope.launch(Dispatchers.IO) {
+                MeetingRecordsStore.saveAll(getApplication(), updatedRecords)
+            }
+        }
+        _toastMessage.tryEmit("Toplantı bilgileri güncellendi.")
     }
 
     fun toggleMeetingRecordActionCompleted(recordId: String, actionIndex: Int) {
@@ -10464,6 +11373,53 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         if (!ok) {
             _toastMessage.tryEmit("Takvim dosyası (.ics) oluşturulamadı.")
         }
+    }
+
+    fun exportSavedMeetingRecordToCalendarIcs(record: SavedMeetingRecord) {
+        val events = CalendarEventHelper.buildMeetingCalendarEvents(record.result)
+        if (events.isEmpty()) {
+            addMeetingItemToCalendar(
+                title = record.title,
+                rawDateText = record.result.nextMeetingDate,
+                notes = record.result.summary
+            )
+            return
+        }
+        val ok = CalendarEventHelper.shareIcsFile(
+            context = getApplication(),
+            events = events,
+            baseName = record.title.ifBlank { "Toplanti_Takvimi" }
+        )
+        if (!ok) {
+            _toastMessage.tryEmit("Takvim dosyası (.ics) oluşturulamadı.")
+        }
+    }
+
+    fun createReminderFromMeetingRecord(record: SavedMeetingRecord) {
+        val openAction = record.result.actionItems.firstOrNull { item ->
+            val idx = record.result.actionItems.indexOf(item)
+            idx !in record.completedActionIndices
+        }
+        val rawDate = openAction?.dueDate?.ifBlank { record.result.nextMeetingDate }
+            ?: record.result.nextMeetingDate
+        val title = openAction?.task?.let { "${record.title}: $it" } ?: record.title
+        val notes = buildString {
+            if (openAction != null && openAction.owner.isNotBlank()) append("Sorumlu: ${openAction.owner} • ")
+            if (record.result.summary.isNotBlank()) append(record.result.summary.take(120))
+        }
+        val linkedDoc = record.linkedDocumentId?.let { id ->
+            allDocumentsRaw.value.firstOrNull { it.document.id == id }
+        }
+        val parsedIso = CalendarEventHelper.parseFlexibleTurkishDateIso(rawDate)
+        if (linkedDoc != null && parsedIso != null) {
+            val triggerMs = CalendarEventHelper.parseIsoDateToMillis(parsedIso, "09:00")
+            if (triggerMs != null) {
+                setDocumentReminder(linkedDoc, triggerMs, title.take(120))
+                _toastMessage.tryEmit("Bağlı belge için hatırlatıcı kuruldu")
+                return
+            }
+        }
+        addMeetingItemToCalendar(title = title, rawDateText = rawDate, notes = notes)
     }
 
     fun togglePageBookmark(docId: Long, pageId: Long) {
@@ -11993,6 +12949,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _multiDocBriefingState.value = MultiDocBriefingUiState(selectedDocIds = limited)
         if (docIds.size > 6) {
             _toastMessage.tryEmit("Brifing için ilk 6 belge seçildi.")
+        }
+        if (limited.size >= 2) {
+            generateMultiDocBriefingNow()
         }
     }
 
@@ -13639,6 +14598,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     fun updateMonthlyBudgetInput(raw: String) {
         val filtered = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(12)
         _receiptBudgetAiState.update { it.copy(monthlyBudgetInput = filtered, errorMessage = null) }
+        val parsed = com.example.scanner.parseFlexibleAmount(filtered)
+        viewModelScope.launch {
+            settingsPrefs.setMonthlyReceiptBudgetLimit(if (parsed > 0.0) parsed else 0.0)
+        }
     }
 
     fun clearReceiptBudgetAi() {
@@ -13653,6 +14616,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val budgetLimit = parseFlexibleAmount(_receiptBudgetAiState.value.monthlyBudgetInput).takeIf { it > 0.0 }
+        if (budgetLimit != null) {
+            viewModelScope.launch { settingsPrefs.setMonthlyReceiptBudgetLimit(budgetLimit) }
+        }
         viewModelScope.launch {
             _receiptBudgetAiState.update {
                 it.copy(isLoading = true, errorMessage = null, analyzedCurrency = currency)
@@ -15194,10 +16160,20 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         stopCloudObserversSync()
         activeObservedUid = uid
         _firestoreSyncState.update { it.copy(isCloudLoading = true, errorMessage = null) }
+        val repo = getFirestoreSyncRepo() ?: run {
+            _firestoreSyncState.update {
+                it.copy(
+                    isCloudLoading = false,
+                    isCloudAvailable = false,
+                    errorMessage = FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE
+                )
+            }
+            return
+        }
         cloudObserversJob = viewModelScope.launch {
             combine(
-                firestoreSyncRepo.observeCloudDocuments(uid),
-                firestoreSyncRepo.observeCloudFolders(uid)
+                repo.observeCloudDocuments(uid),
+                repo.observeCloudFolders(uid)
             ) { docs, cloudFolders ->
                 docs to cloudFolders
             }.catch { error ->
@@ -15206,7 +16182,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
                 val root = firestoreError ?: error
-                if (firebaseAuth.currentUser?.uid == uid) {
+                if (getFirebaseAuth()?.currentUser?.uid == uid) {
                     handleFirestoreError(root, OperationType.LIST, "users/$uid/cloud_documents")
                     _firestoreSyncState.update {
                         it.copy(
@@ -15234,7 +16210,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun attemptSilentFirestoreSignIn(activityContext: Context) {
-        if (firebaseAuth.currentUser != null) return
+        val auth = getFirebaseAuth() ?: return
+        if (auth.currentUser != null) return
         attemptAutoSignIn(
             context = activityContext,
             scope = viewModelScope,
@@ -15294,7 +16271,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             },
             onSignOutComplete = {
                 _firestoreSyncState.update {
-                    FirestoreSyncUiState(lastResultText = "Firestore bulut oturumu kapatıldı")
+                    FirestoreSyncUiState(
+                        isCloudAvailable = FirebaseRuntimeHelper.isInitialized(),
+                        lastResultText = "Firestore bulut oturumu kapatıldı"
+                    )
                 }
                 _toastMessage.tryEmit("Firestore bulut oturumu kapatıldı")
             }
@@ -15302,7 +16282,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setAutoFirestoreSyncOnSave(enabled: Boolean) = viewModelScope.launch {
-        if (enabled && firebaseAuth.currentUser == null) {
+        if (enabled && getFirebaseAuth()?.currentUser == null) {
             settingsPrefs.setAutoFirestoreSyncOnSave(false)
             _toastMessage.tryEmit("Otomatik senkronizasyon için önce Google hesabınızla giriş yapın")
             return@launch
@@ -15315,7 +16295,17 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun syncDocumentsToFirestore(silent: Boolean = false) {
-        val user = firebaseAuth.currentUser
+        val auth = getFirebaseAuth()
+        val repo = getFirestoreSyncRepo()
+        if (auth == null || repo == null) {
+            if (!silent) {
+                val msg = FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE
+                _firestoreSyncState.update { it.copy(isCloudAvailable = false, errorMessage = msg) }
+                _toastMessage.tryEmit(msg)
+            }
+            return
+        }
+        val user = auth.currentUser
         if (user == null || user.uid.isBlank()) {
             val msg = "Buluta yedeklemek için önce Google hesabınızla giriş yapın."
             if (!silent) {
@@ -15336,7 +16326,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             }
             val docs = withContext(Dispatchers.IO) { repository.getAllActiveDocumentsOnce() }
             val allFolders = withContext(Dispatchers.IO) { repository.getAllFoldersOnce() }
-            val result = firestoreSyncRepo.syncUpToFirestore(user.uid, docs, allFolders)
+            val result = repo.syncUpToFirestore(user.uid, docs, allFolders)
             result.onSuccess { report ->
                 settingsPrefs.recordFirestoreSyncComplete(
                     timestampMs = System.currentTimeMillis(),
@@ -15372,7 +16362,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun restoreDocumentsFromFirestore() {
-        val user = firebaseAuth.currentUser
+        val auth = getFirebaseAuth()
+        val repo = getFirestoreSyncRepo()
+        if (auth == null || repo == null) {
+            val msg = FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE
+            _firestoreSyncState.update { it.copy(isCloudAvailable = false, errorMessage = msg) }
+            _toastMessage.tryEmit(msg)
+            return
+        }
+        val user = auth.currentUser
         if (user == null || user.uid.isBlank()) {
             val msg = "Buluttan geri yüklemek için önce Google hesabınızla giriş yapın."
             _firestoreSyncState.update { it.copy(errorMessage = msg) }
@@ -15387,7 +16385,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val result = firestoreSyncRepo.restoreFromFirestore(user.uid, repository)
+            val result = repo.restoreFromFirestore(user.uid, repository)
             result.onSuccess { report ->
                 refreshStorageStats()
                 refreshHomeWidget()
@@ -15416,7 +16414,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun restoreSingleCloudDocument(docSyncId: String) {
-        val user = firebaseAuth.currentUser
+        val auth = getFirebaseAuth()
+        val repo = getFirestoreSyncRepo()
+        if (auth == null || repo == null) {
+            val msg = FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE
+            _firestoreSyncState.update { it.copy(isCloudAvailable = false, errorMessage = msg) }
+            _toastMessage.tryEmit(msg)
+            return
+        }
+        val user = auth.currentUser
         if (user == null || user.uid.isBlank()) {
             val msg = "Buluttan belge indirmek için önce Google hesabınızla giriş yapın."
             _firestoreSyncState.update { it.copy(errorMessage = msg) }
@@ -15431,7 +16437,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val result = firestoreSyncRepo.restoreSingleDocument(user.uid, docSyncId, repository)
+            val result = repo.restoreSingleDocument(user.uid, docSyncId, repository)
             result.onSuccess { report ->
                 refreshStorageStats()
                 refreshHomeWidget()
@@ -15463,8 +16469,66 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun getLocalDocSyncMapForCurrentUser(): Map<Long, String> {
+        val uid = getFirebaseAuth()?.currentUser?.uid ?: return emptyMap()
+        val repo = getFirestoreSyncRepo() ?: return emptyMap()
+        return repo.getLocalDocSyncMapSnapshot(uid)
+    }
+
+    fun pushLocalDocumentToCloud(localDoc: DocumentWithPages) {
+        val auth = getFirebaseAuth()
+        val repo = getFirestoreSyncRepo()
+        if (auth == null || repo == null) {
+            val msg = FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE
+            _firestoreSyncState.update { it.copy(isCloudAvailable = false, errorMessage = msg) }
+            _toastMessage.tryEmit(msg)
+            return
+        }
+        val user = auth.currentUser
+        if (user == null || user.uid.isBlank()) {
+            val msg = "Buluta göndermek için önce Google hesabınızla giriş yapın."
+            _firestoreSyncState.update { it.copy(errorMessage = msg) }
+            _toastMessage.tryEmit(msg)
+            return
+        }
+        viewModelScope.launch {
+            _firestoreSyncState.update {
+                it.copy(
+                    isSyncing = true,
+                    syncStatusText = "\"${localDoc.document.title}\" buluta gönderiliyor…",
+                    errorMessage = null
+                )
+            }
+            val allFolders = withContext(Dispatchers.IO) { repository.getAllFoldersOnce() }
+            val result = repo.syncUpToFirestore(user.uid, listOf(localDoc), allFolders)
+            result.onSuccess { report ->
+                val msg = "\"${localDoc.document.title}\" (${report.syncedPages} sayfa) buluta gönderildi"
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        lastResultText = msg,
+                        errorMessage = null
+                    )
+                }
+                _toastMessage.tryEmit(msg)
+            }.onFailure { err ->
+                val friendly = friendlyFirestoreErrorMessage(err)
+                _firestoreSyncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        syncStatusText = "",
+                        errorMessage = friendly
+                    )
+                }
+                _toastMessage.tryEmit(friendly)
+            }
+        }
+    }
+
     fun deleteCloudFirestoreDocument(docSyncId: String) {
-        val user = firebaseAuth.currentUser ?: return
+        val repo = getFirestoreSyncRepo() ?: return
+        val user = getFirebaseAuth()?.currentUser ?: return
         viewModelScope.launch {
             _firestoreSyncState.update {
                 it.copy(
@@ -15473,7 +16537,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val result = firestoreSyncRepo.deleteCloudDocument(user.uid, docSyncId)
+            val result = repo.deleteCloudDocument(user.uid, docSyncId)
             result.onSuccess {
                 _firestoreSyncState.update {
                     it.copy(
@@ -15498,7 +16562,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateCloudDocumentTags(docSyncId: String, tags: List<String>) {
-        val user = firebaseAuth.currentUser
+        val repo = getFirestoreSyncRepo() ?: run {
+            _toastMessage.tryEmit(FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE)
+            return
+        }
+        val user = getFirebaseAuth()?.currentUser
         if (user == null || user.uid.isBlank()) {
             _toastMessage.tryEmit("Etiket güncellemek için Google hesabınızla giriş yapın")
             return
@@ -15511,7 +16579,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val result = firestoreSyncRepo.updateCloudDocumentTags(
+            val result = repo.updateCloudDocumentTags(
                 userId = user.uid,
                 docSyncId = docSyncId,
                 tags = tags,
@@ -15551,7 +16619,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         tags: List<String>,
         replaceExisting: Boolean
     ) {
-        val user = firebaseAuth.currentUser
+        val repo = getFirestoreSyncRepo() ?: return
+        val user = getFirebaseAuth()?.currentUser
         if (user == null || user.uid.isBlank() || docSyncIds.isEmpty()) return
         viewModelScope.launch {
             _firestoreSyncState.update {
@@ -15561,7 +16630,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val result = firestoreSyncRepo.batchUpdateCloudDocumentTags(
+            val result = repo.batchUpdateCloudDocumentTags(
                 userId = user.uid,
                 docSyncIds = docSyncIds,
                 tags = tags,
@@ -15594,7 +16663,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun batchRestoreCloudDocuments(docSyncIds: List<String>) {
-        val user = firebaseAuth.currentUser
+        val repo = getFirestoreSyncRepo() ?: return
+        val user = getFirebaseAuth()?.currentUser
         if (user == null || user.uid.isBlank() || docSyncIds.isEmpty()) return
         viewModelScope.launch {
             _firestoreSyncState.update {
@@ -15604,7 +16674,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val result = firestoreSyncRepo.batchRestoreCloudDocuments(
+            val result = repo.batchRestoreCloudDocuments(
                 userId = user.uid,
                 docSyncIds = docSyncIds,
                 repository = repository
@@ -15637,7 +16707,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun batchDeleteCloudDocuments(docSyncIds: List<String>) {
-        val user = firebaseAuth.currentUser
+        val repo = getFirestoreSyncRepo() ?: return
+        val user = getFirebaseAuth()?.currentUser
         if (user == null || user.uid.isBlank() || docSyncIds.isEmpty()) return
         viewModelScope.launch {
             _firestoreSyncState.update {
@@ -15647,7 +16718,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     errorMessage = null
                 )
             }
-            val result = firestoreSyncRepo.batchDeleteCloudDocuments(user.uid, docSyncIds)
+            val result = repo.batchDeleteCloudDocuments(user.uid, docSyncIds)
             result.onSuccess { deletedCount ->
                 val msg = "$deletedCount belge Firestore bulutundan silindi"
                 _firestoreSyncState.update {
@@ -15675,7 +16746,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     private fun triggerAutoFirestoreSyncIfEnabled() {
         val currentSettings = settings.value
-        val uid = firebaseAuth.currentUser?.uid
+        val uid = getFirebaseAuth()?.currentUser?.uid
         if (!currentSettings.autoFirestoreSyncOnSave || uid.isNullOrBlank()) return
         autoFirestoreSyncJob?.cancel()
         autoFirestoreSyncJob = viewModelScope.launch {
@@ -15685,7 +16756,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
-        firebaseAuth.removeAuthStateListener(firebaseAuthStateListener)
+        if (isAuthListenerAttached) {
+            runCatching { FirebaseRuntimeHelper.safeFirebaseAuthOrNull()?.removeAuthStateListener(firebaseAuthStateListener) }
+            isAuthListenerAttached = false
+        }
         stopCloudObserversSync()
         autoFirestoreSyncJob?.cancel()
         meetingAudioRecorder.stopAndDiscardIfActive()

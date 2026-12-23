@@ -446,6 +446,9 @@ fun CameraScannerScreen(
     val statusText = buildString {
         append(baseStatusText)
         if (cameraError == null && !isCapturing) {
+            if (showSpiritLevel) {
+                append(if (isCameraLevel) " • Açı Düz" else " • Açıyı Düzelt")
+            }
             if (autoPerspectiveShadowFix) append(" • Oto Düzelt")
             if (previewFilter != CameraPreviewFilter.NORMAL) append(" • ${previewFilter.label}")
         }

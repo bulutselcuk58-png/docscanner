@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -11,12 +12,16 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.scanner.AutoLockTimeout
 import com.example.scanner.DocumentCategory
+import com.example.scanner.ExternalShareMode
 import com.example.scanner.NamingTemplate
 import com.example.scanner.PdfCompressionPreset
 import com.example.scanner.PdfPageSize
+import com.example.scanner.SavedPdfExportProfile
 import com.example.scanner.ScanFilter
 import com.example.scanner.ScanQuality
 import com.example.scanner.ThemeMode
+import com.example.scanner.decodeSavedPdfProfiles
+import com.example.scanner.encodeSavedPdfProfiles
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -55,7 +60,17 @@ data class AppSettings(
     val autoLockTimeout: AutoLockTimeout = AutoLockTimeout.IMMEDIATE,
     val autoFirestoreSyncOnSave: Boolean = false,
     val lastFirestoreSyncAt: Long = 0L,
-    val lastFirestoreSyncCount: Int = 0
+    val lastFirestoreSyncCount: Int = 0,
+    val staleBackupReminderDismissedAt: Long = 0L,
+    val backupReminderDays: Int = 7,
+    val trashRetentionDays: Int = 30,
+    val autoOcrOnSave: Boolean = true,
+    val monthlyReceiptBudgetLimit: Double = 0.0,
+    val readerPaperModeKey: String = "ORIGINAL",
+    val externalShareMode: ExternalShareMode = ExternalShareMode.ASK,
+    val pinnedFolderIds: Set<Long> = emptySet(),
+    val folderColorMap: Map<Long, Long> = emptyMap(),
+    val savedPdfProfiles: List<SavedPdfExportProfile> = emptyList()
 ) {
     val hasPinSet: Boolean get() = pinHash.isNotBlank() && pinSalt.isNotBlank()
     val isDriveConnected: Boolean get() = driveAccountEmail.isNotBlank()
@@ -97,6 +112,16 @@ class SettingsPreferences(private val context: Context) {
         val AUTO_FIRESTORE_SYNC_ON_SAVE = booleanPreferencesKey("auto_firestore_sync_on_save")
         val LAST_FIRESTORE_SYNC_AT = longPreferencesKey("last_firestore_sync_at")
         val LAST_FIRESTORE_SYNC_COUNT = intPreferencesKey("last_firestore_sync_count")
+        val STALE_BACKUP_REMINDER_DISMISSED_AT = longPreferencesKey("stale_backup_reminder_dismissed_at")
+        val BACKUP_REMINDER_DAYS = intPreferencesKey("backup_reminder_days")
+        val TRASH_RETENTION_DAYS = intPreferencesKey("trash_retention_days")
+        val AUTO_OCR_ON_SAVE = booleanPreferencesKey("auto_ocr_on_save")
+        val MONTHLY_RECEIPT_BUDGET_LIMIT = doublePreferencesKey("monthly_receipt_budget_limit")
+        val READER_PAPER_MODE = stringPreferencesKey("reader_paper_mode")
+        val EXTERNAL_SHARE_MODE = stringPreferencesKey("external_share_mode")
+        val PINNED_FOLDER_IDS = stringPreferencesKey("pinned_folder_ids")
+        val FOLDER_COLOR_MAP = stringPreferencesKey("folder_color_map")
+        val SAVED_PDF_PROFILES = stringPreferencesKey("saved_pdf_profiles")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -149,7 +174,23 @@ class SettingsPreferences(private val context: Context) {
                 ?: AutoLockTimeout.IMMEDIATE,
             autoFirestoreSyncOnSave = prefs[Keys.AUTO_FIRESTORE_SYNC_ON_SAVE] ?: false,
             lastFirestoreSyncAt = prefs[Keys.LAST_FIRESTORE_SYNC_AT] ?: 0L,
-            lastFirestoreSyncCount = prefs[Keys.LAST_FIRESTORE_SYNC_COUNT] ?: 0
+            lastFirestoreSyncCount = prefs[Keys.LAST_FIRESTORE_SYNC_COUNT] ?: 0,
+            staleBackupReminderDismissedAt = prefs[Keys.STALE_BACKUP_REMINDER_DISMISSED_AT] ?: 0L,
+            backupReminderDays = (prefs[Keys.BACKUP_REMINDER_DAYS] ?: 7).takeIf {
+                it in setOf(0, 3, 7, 14, 30)
+            } ?: 7,
+            trashRetentionDays = (prefs[Keys.TRASH_RETENTION_DAYS] ?: 30).takeIf {
+                it in setOf(7, 14, 30, 60)
+            } ?: 30,
+            autoOcrOnSave = prefs[Keys.AUTO_OCR_ON_SAVE] ?: true,
+            monthlyReceiptBudgetLimit = (prefs[Keys.MONTHLY_RECEIPT_BUDGET_LIMIT] ?: 0.0).coerceAtLeast(0.0),
+            readerPaperModeKey = prefs[Keys.READER_PAPER_MODE]?.takeIf { it.isNotBlank() } ?: "ORIGINAL",
+            externalShareMode = prefs[Keys.EXTERNAL_SHARE_MODE]
+                ?.let { key -> ExternalShareMode.entries.firstOrNull { it.key == key } }
+                ?: ExternalShareMode.ASK,
+            pinnedFolderIds = parsePinnedFolderIds(prefs[Keys.PINNED_FOLDER_IDS]),
+            folderColorMap = parseFolderColorMap(prefs[Keys.FOLDER_COLOR_MAP]),
+            savedPdfProfiles = decodeSavedPdfProfiles(prefs[Keys.SAVED_PDF_PROFILES])
         )
     }
 
@@ -316,6 +357,108 @@ class SettingsPreferences(private val context: Context) {
             it[Keys.LAST_FIRESTORE_SYNC_AT] = timestampMs
             it[Keys.LAST_FIRESTORE_SYNC_COUNT] = syncedDocCount
         }
+    }
+
+    suspend fun dismissStaleBackupReminder(timestampMs: Long) {
+        context.settingsDataStore.edit {
+            it[Keys.STALE_BACKUP_REMINDER_DISMISSED_AT] = timestampMs
+        }
+    }
+
+    suspend fun setBackupReminderDays(days: Int) {
+        val safeDays = if (days in setOf(0, 3, 7, 14, 30)) days else 7
+        context.settingsDataStore.edit {
+            it[Keys.BACKUP_REMINDER_DAYS] = safeDays
+            // Reset snooze when user explicitly changes interval
+            it[Keys.STALE_BACKUP_REMINDER_DISMISSED_AT] = 0L
+        }
+    }
+
+    suspend fun setTrashRetentionDays(days: Int) {
+        val safeDays = if (days in setOf(7, 14, 30, 60)) days else 30
+        context.settingsDataStore.edit { it[Keys.TRASH_RETENTION_DAYS] = safeDays }
+    }
+
+    suspend fun setAutoOcrOnSave(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTO_OCR_ON_SAVE] = enabled }
+    }
+
+    suspend fun setMonthlyReceiptBudgetLimit(limit: Double) {
+        context.settingsDataStore.edit { it[Keys.MONTHLY_RECEIPT_BUDGET_LIMIT] = limit.coerceAtLeast(0.0) }
+    }
+
+    suspend fun setReaderPaperModeKey(key: String) {
+        context.settingsDataStore.edit { it[Keys.READER_PAPER_MODE] = key.ifBlank { "ORIGINAL" } }
+    }
+
+    suspend fun setExternalShareMode(mode: ExternalShareMode) {
+        context.settingsDataStore.edit { it[Keys.EXTERNAL_SHARE_MODE] = mode.key }
+    }
+
+    suspend fun togglePinnedFolder(folderId: Long) {
+        if (folderId <= 0L) return
+        context.settingsDataStore.edit { prefs ->
+            val current = parsePinnedFolderIds(prefs[Keys.PINNED_FOLDER_IDS]).toMutableSet()
+            if (!current.add(folderId)) {
+                current.remove(folderId)
+            }
+            prefs[Keys.PINNED_FOLDER_IDS] = current.sorted().joinToString(",")
+        }
+    }
+
+    suspend fun setFolderColor(folderId: Long, colorArgb: Long?) {
+        if (folderId <= 0L) return
+        context.settingsDataStore.edit { prefs ->
+            val current = parseFolderColorMap(prefs[Keys.FOLDER_COLOR_MAP]).toMutableMap()
+            if (colorArgb == null) {
+                current.remove(folderId)
+            } else {
+                current[folderId] = colorArgb
+            }
+            prefs[Keys.FOLDER_COLOR_MAP] = current.entries
+                .joinToString(",") { "${it.key}=${it.value}" }
+        }
+    }
+
+    suspend fun savePdfProfile(profile: SavedPdfExportProfile) {
+        context.settingsDataStore.edit { prefs ->
+            val current = decodeSavedPdfProfiles(prefs[Keys.SAVED_PDF_PROFILES])
+                .filterNot { it.id == profile.id || it.name.equals(profile.name, ignoreCase = true) }
+            val updated = (listOf(profile) + current).take(12)
+            prefs[Keys.SAVED_PDF_PROFILES] = encodeSavedPdfProfiles(updated)
+        }
+    }
+
+    suspend fun deletePdfProfile(profileId: String) {
+        context.settingsDataStore.edit { prefs ->
+            val updated = decodeSavedPdfProfiles(prefs[Keys.SAVED_PDF_PROFILES])
+                .filterNot { it.id == profileId }
+            prefs[Keys.SAVED_PDF_PROFILES] = encodeSavedPdfProfiles(updated)
+        }
+    }
+
+    private fun parsePinnedFolderIds(raw: String?): Set<Long> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return raw.split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+            .filter { it > 0L }
+            .toSet()
+    }
+
+    private fun parseFolderColorMap(raw: String?): Map<Long, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val result = mutableMapOf<Long, Long>()
+        raw.split(",").forEach { entry ->
+            val parts = entry.split("=")
+            if (parts.size == 2) {
+                val id = parts[0].trim().toLongOrNull()
+                val argb = parts[1].trim().toLongOrNull()
+                if (id != null && id > 0L && argb != null) {
+                    result[id] = argb
+                }
+            }
+        }
+        return result
     }
 
     private fun parseCategoryFolderRules(raw: String?): Map<DocumentCategory, Long> {

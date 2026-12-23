@@ -30,21 +30,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -54,6 +62,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,10 +79,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.DocumentWithPages
 import com.example.scanner.SavedMeetingRecord
+import com.example.ui.components.MeetingAudioPlayerCard
+import com.example.ui.components.normalizeTurkishSearch
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,12 +109,20 @@ fun MeetingsHubScreen(
     onShareRecordPdf: (SavedMeetingRecord) -> Unit,
     onDeleteRecord: (String) -> Unit,
     onExportOpenTasksPdf: () -> Unit = {},
+    documents: List<DocumentWithPages> = emptyList(),
+    onToggleActionCompleted: (String, Int) -> Unit = { _, _ -> },
+    onLinkDocument: (String, Long?) -> Unit = { _, _ -> },
+    onOpenDocument: (Long) -> Unit = {},
+    onExportRecordCalendarIcs: (SavedMeetingRecord) -> Unit = {},
+    onCreateRecordReminder: (SavedMeetingRecord) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val accent = Color(0xFF7C3AED)
     var searchQuery by remember { mutableStateOf("") }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
+    var expandedAudioRecordId by remember { mutableStateOf<String?>(null) }
+    var linkingRecord by remember { mutableStateOf<SavedMeetingRecord?>(null) }
 
     LaunchedEffect(isRecording, recordingStartedAtMs) {
         if (!isRecording || recordingStartedAtMs <= 0L) {
@@ -131,13 +153,17 @@ fun MeetingsHubScreen(
 
     var statusFilter by remember { mutableIntStateOf(0) } // 0: Tümü, 1: Açık Görevli, 2: Tamamlanan, 3: Ses Kayıtlı
     val filteredRecords = remember(records, searchQuery, statusFilter) {
-        val q = searchQuery.trim().lowercase(Locale("tr", "TR"))
+        val q = normalizeTurkishSearch(searchQuery)
         records.filter { rec ->
             val matchesQuery = q.isEmpty() ||
-                rec.title.lowercase(Locale("tr", "TR")).contains(q) ||
-                rec.result.summary.lowercase(Locale("tr", "TR")).contains(q) ||
-                rec.result.decisions.any { it.lowercase(Locale("tr", "TR")).contains(q) } ||
-                rec.result.attendees.any { it.lowercase(Locale("tr", "TR")).contains(q) }
+                normalizeTurkishSearch(rec.title).contains(q) ||
+                normalizeTurkishSearch(rec.result.summary).contains(q) ||
+                rec.result.decisions.any { normalizeTurkishSearch(it).contains(q) } ||
+                rec.result.attendees.any { normalizeTurkishSearch(it).contains(q) } ||
+                rec.result.actionItems.any {
+                    normalizeTurkishSearch(it.task).contains(q) ||
+                        normalizeTurkishSearch(it.owner).contains(q)
+                }
             val totalTasks = rec.result.actionItems.size
             val doneTasks = rec.result.actionItems.indices.count { it in rec.completedActionIndices }
             val matchesStatus = when (statusFilter) {
@@ -318,7 +344,7 @@ fun MeetingsHubScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Tutanak, karar veya katılımcı ara…") },
+                        placeholder = { Text("Tutanak, karar, görev veya katılımcı ara…") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -442,6 +468,13 @@ fun MeetingsHubScreen(
                 }
             } else {
                 items(filteredRecords, key = { it.id }) { rec ->
+                    val linkedDoc = remember(rec.linkedDocumentId, documents) {
+                        rec.linkedDocumentId?.let { id ->
+                            documents.firstOrNull { it.document.id == id && it.document.deletedAt == null }
+                        }
+                    }
+                    val isAudioExpanded = expandedAudioRecordId == rec.id && !rec.audioFilePath.isNullOrBlank()
+
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -511,6 +544,68 @@ fun MeetingsHubScreen(
                                 )
                             }
 
+                            // Inline quick task completion list (up to 3 tasks)
+                            if (rec.result.actionItems.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        val previewItems = rec.result.actionItems.take(3)
+                                        previewItems.forEachIndexed { idx, action ->
+                                            val isDone = idx in rec.completedActionIndices
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onToggleActionCompleted(rec.id, idx) }
+                                                    .testTag("meeting_hub_task_check_${rec.id}_$idx")
+                                            ) {
+                                                Checkbox(
+                                                    checked = isDone,
+                                                    onCheckedChange = { onToggleActionCompleted(rec.id, idx) }
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = action.task,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                                        color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    if (action.owner.isNotBlank() || action.dueDate.isNotBlank()) {
+                                                        Text(
+                                                            text = listOfNotNull(
+                                                                action.owner.takeIf { it.isNotBlank() },
+                                                                action.dueDate.takeIf { it.isNotBlank() }
+                                                            ).joinToString(" • "),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (rec.result.actionItems.size > 3) {
+                                            Text(
+                                                text = "+${rec.result.actionItems.size - 3} görev daha • tümünü gör",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -548,11 +643,230 @@ fun MeetingsHubScreen(
                                     )
                                 }
                             }
+
+                            // 1-tap quick utility strip: Audio play, Document link/open, Calendar (.ics), Reminder
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (!rec.audioFilePath.isNullOrBlank()) {
+                                    FilterChip(
+                                        selected = isAudioExpanded,
+                                        onClick = {
+                                            expandedAudioRecordId = if (isAudioExpanded) null else rec.id
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isAudioExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text(if (isAudioExpanded) "Sesi Gizle" else "Ses Oynat") },
+                                        modifier = Modifier.testTag("meeting_hub_play_audio_${rec.id}")
+                                    )
+                                }
+
+                                if (linkedDoc != null) {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { onOpenDocument(linkedDoc.document.id) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Description,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = linkedDoc.document.title,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("meeting_hub_open_linked_doc_${rec.id}")
+                                    )
+                                    if (documents.isNotEmpty()) {
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { linkingRecord = rec },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Link,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = { Text("Bağlantı") },
+                                            modifier = Modifier.testTag("meeting_hub_change_link_${rec.id}")
+                                        )
+                                    }
+                                } else if (documents.isNotEmpty()) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { linkingRecord = rec },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Link,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text("Belge Bağla") },
+                                        modifier = Modifier.testTag("meeting_hub_link_doc_${rec.id}")
+                                    )
+                                }
+
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onExportRecordCalendarIcs(rec) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarMonth,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Takvim (.ics)") },
+                                    modifier = Modifier.testTag("meeting_hub_calendar_${rec.id}")
+                                )
+
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onCreateRecordReminder(rec) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.NotificationsActive,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Hatırlat") },
+                                    modifier = Modifier.testTag("meeting_hub_reminder_${rec.id}")
+                                )
+                            }
+
+                            AnimatedVisibility(visible = isAudioExpanded) {
+                                val audioPath = rec.audioFilePath.orEmpty()
+                                if (audioPath.isNotBlank()) {
+                                    MeetingAudioPlayerCard(
+                                        audioFilePath = audioPath,
+                                        displayName = rec.audioDisplayName.ifBlank { rec.title },
+                                        accent = accent
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    val activeLinkRecord = linkingRecord
+    if (activeLinkRecord != null) {
+        val activeDocs = remember(documents) {
+            documents.filter { it.document.deletedAt == null }
+        }
+        var docFilter by remember(activeLinkRecord.id) { mutableStateOf("") }
+        val filteredDocs = remember(activeDocs, docFilter) {
+            val q = normalizeTurkishSearch(docFilter)
+            if (q.isEmpty()) activeDocs
+            else activeDocs.filter { normalizeTurkishSearch(it.document.title).contains(q) }
+        }
+        AlertDialog(
+            onDismissRequest = { linkingRecord = null },
+            title = { Text("Belge Bağla") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "\"${activeLinkRecord.title}\" tutanağını bir taramayla ilişkilendirin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = docFilter,
+                        onValueChange = { docFilter = it },
+                        placeholder = { Text("Belge ara…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (activeLinkRecord.linkedDocumentId != null) {
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        onLinkDocument(activeLinkRecord.id, null)
+                                        linkingRecord = null
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                ) {
+                                    Text("Belge Bağlantısını Kaldır")
+                                }
+                            }
+                        }
+                        items(filteredDocs, key = { it.document.id }) { docWithPages ->
+                            val selected = docWithPages.document.id == activeLinkRecord.linkedDocumentId
+                            Surface(
+                                onClick = {
+                                    onLinkDocument(activeLinkRecord.id, docWithPages.document.id)
+                                    linkingRecord = null
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = docWithPages.document.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${docWithPages.pages.size} sayfa",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { linkingRecord = null }) {
+                    Text("Kapat")
+                }
+            }
+        )
     }
 }
 

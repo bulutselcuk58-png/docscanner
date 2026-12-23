@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -53,10 +56,13 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TextSnippet
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -78,6 +84,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,16 +99,191 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.backup.CloudDocument
+import com.example.backup.CloudSyncConflict
 import com.example.backup.FirestoreSyncUiState
+import com.example.backup.LocalSyncSnapshot
+import com.example.backup.detectCloudSyncConflicts
+import com.example.data.DocumentWithPages
 import com.example.scanner.DocumentCategory
+import com.example.ui.components.CloudConflictCompareDialog
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 private sealed interface CloudTagFilter {
     data object All : CloudTagFilter
     data class Tag(val keyLower: String, val label: String) : CloudTagFilter
     data object Untagged : CloudTagFilter
+}
+
+internal enum class CloudDateFilterPreset(val label: String) {
+    ALL("Tümü"),
+    TODAY("Bugün"),
+    LAST_7_DAYS("Son 7 Gün"),
+    LAST_30_DAYS("Son 30 Gün"),
+    THIS_YEAR("Bu Yıl"),
+    CUSTOM("Tarih Aralığı")
+}
+
+internal data class CloudDateRange(
+    val startUtcMs: Long?,
+    val endUtcMs: Long?
+)
+
+internal fun resolveCloudDocumentTimestamp(doc: CloudDocument): Long {
+    val updated = doc.updatedAt?.toDate()?.time ?: 0L
+    if (updated > 0L) return updated
+    if (doc.clientUpdatedAt > 0L) return doc.clientUpdatedAt
+    val created = doc.createdAt?.toDate()?.time ?: 0L
+    if (created > 0L) return created
+    return doc.clientCreatedAt
+}
+
+internal fun utcPickerMillisToLocalDayBoundary(
+    utcMillis: Long,
+    endOfDay: Boolean,
+    timeZone: TimeZone = TimeZone.getDefault()
+): Long {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = utcMillis
+    }
+    val localCal = Calendar.getInstance(timeZone).apply {
+        set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+        set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+        set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+        if (endOfDay) {
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        } else {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    }
+    return localCal.timeInMillis
+}
+
+internal fun matchesCloudDateFilter(
+    timestampMs: Long,
+    preset: CloudDateFilterPreset,
+    customRange: CloudDateRange? = null,
+    nowMs: Long = System.currentTimeMillis(),
+    timeZone: TimeZone = TimeZone.getDefault()
+): Boolean {
+    if (preset == CloudDateFilterPreset.ALL) return true
+    if (timestampMs <= 0L) return false
+
+    val endOfToday = Calendar.getInstance(timeZone).apply {
+        timeInMillis = nowMs
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 999)
+    }.timeInMillis
+
+    return when (preset) {
+        CloudDateFilterPreset.ALL -> true
+        CloudDateFilterPreset.TODAY -> {
+            val startOfToday = Calendar.getInstance(timeZone).apply {
+                timeInMillis = nowMs
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            timestampMs in startOfToday..endOfToday
+        }
+        CloudDateFilterPreset.LAST_7_DAYS -> {
+            val start = Calendar.getInstance(timeZone).apply {
+                timeInMillis = nowMs
+                add(Calendar.DAY_OF_YEAR, -6)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            timestampMs in start..endOfToday
+        }
+        CloudDateFilterPreset.LAST_30_DAYS -> {
+            val start = Calendar.getInstance(timeZone).apply {
+                timeInMillis = nowMs
+                add(Calendar.DAY_OF_YEAR, -29)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            timestampMs in start..endOfToday
+        }
+        CloudDateFilterPreset.THIS_YEAR -> {
+            val startOfYear = Calendar.getInstance(timeZone).apply {
+                timeInMillis = nowMs
+                set(Calendar.MONTH, Calendar.JANUARY)
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val endOfYear = Calendar.getInstance(timeZone).apply {
+                timeInMillis = nowMs
+                set(Calendar.MONTH, Calendar.DECEMBER)
+                set(Calendar.DAY_OF_MONTH, 31)
+                set(Calendar.HOUR_OF_DAY, 23)
+                set(Calendar.MINUTE, 59)
+                set(Calendar.SECOND, 59)
+                set(Calendar.MILLISECOND, 999)
+            }.timeInMillis
+            timestampMs in startOfYear..endOfYear
+        }
+        CloudDateFilterPreset.CUSTOM -> {
+            val startUtc = customRange?.startUtcMs ?: return true
+            val endUtc = customRange.endUtcMs ?: startUtc
+            val rangeStart = utcPickerMillisToLocalDayBoundary(minOf(startUtc, endUtc), endOfDay = false, timeZone = timeZone)
+            val rangeEnd = utcPickerMillisToLocalDayBoundary(maxOf(startUtc, endUtc), endOfDay = true, timeZone = timeZone)
+            timestampMs in rangeStart..rangeEnd
+        }
+    }
+}
+
+internal fun matchesCloudQuickSearch(
+    doc: CloudDocument,
+    query: String,
+    folderName: String,
+    formattedDate: String,
+    locale: Locale = Locale("tr", "TR")
+): Boolean {
+    val cleanQuery = query.trim().lowercase(locale)
+    if (cleanQuery.isEmpty()) return true
+
+    val tokens = cleanQuery.split(Regex("\\s+")).filter { it.isNotBlank() }
+    val titleLower = doc.title.lowercase(locale)
+    val ocrLower = doc.extractedText.lowercase(locale)
+    val merchantLower = doc.receiptMerchant.lowercase(locale)
+    val folderLower = folderName.lowercase(locale)
+    val receiptDateLower = doc.receiptDate.lowercase(locale)
+    val dateLower = formattedDate.lowercase(locale)
+    val tagsLower = doc.tags.map { it.trim().lowercase(locale) }
+
+    return tokens.all { token ->
+        if (token.startsWith("#") && token.length > 1) {
+            val tagNeedle = token.removePrefix("#")
+            tagsLower.any { it.contains(tagNeedle) }
+        } else {
+            titleLower.contains(token) ||
+                ocrLower.contains(token) ||
+                merchantLower.contains(token) ||
+                folderLower.contains(token) ||
+                receiptDateLower.contains(token) ||
+                dateLower.contains(token) ||
+                tagsLower.any { it.contains(token) }
+        }
+    }
 }
 
 private data class CloudTagFacet(
@@ -125,12 +307,22 @@ fun CloudArchiveScreen(
     onBatchUpdateCloudTags: (List<String>, List<String>, Boolean) -> Unit = { _, _, _ -> },
     onBatchRestoreCloudDocuments: (List<String>) -> Unit = {},
     onBatchDeleteCloudDocuments: (List<String>) -> Unit = {},
+    localDocuments: List<DocumentWithPages> = emptyList(),
+    localSyncMap: Map<Long, String> = emptyMap(),
+    onPushLocalToCloud: (DocumentWithPages) -> Unit = {},
     onBack: () -> Unit
 ) {
     val localeTr = remember { Locale("tr", "TR") }
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", localeTr) }
+    val shortDateFormatter = remember { SimpleDateFormat("dd MMM", localeTr) }
+    val searchableDateFormatter = remember { SimpleDateFormat("dd.MM.yyyy dd MMM yyyy", localeTr) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTagFilter by remember { mutableStateOf<CloudTagFilter>(CloudTagFilter.All) }
+    var selectedDatePreset by remember { mutableStateOf(CloudDateFilterPreset.ALL) }
+    var customDateRange by remember { mutableStateOf<CloudDateRange?>(null) }
+    var showDateRangePicker by remember { mutableStateOf(false) }
+    var onlyConflicts by remember { mutableStateOf(false) }
+    var activeConflict by remember { mutableStateOf<CloudSyncConflict?>(null) }
     var previewDoc by remember { mutableStateOf<CloudDocument?>(null) }
     var pendingDeleteDoc by remember { mutableStateOf<CloudDocument?>(null) }
     var editingTagsDoc by remember { mutableStateOf<CloudDocument?>(null) }
@@ -215,23 +407,119 @@ fun CloudArchiveScreen(
         }
     }
 
-    val filteredDocs = remember(activeCloudDocs, selectedTagFilter, searchQuery, folderNameBySyncId, localeTr) {
-        val q = searchQuery.trim().lowercase(localeTr)
+    val docTimestamps = remember(activeCloudDocs) {
+        activeCloudDocs.associate { it.id to resolveCloudDocumentTimestamp(it) }
+    }
+
+    val datePresetCounts = remember(activeCloudDocs, docTimestamps, customDateRange) {
+        val nowMs = System.currentTimeMillis()
+        CloudDateFilterPreset.entries.associateWith { preset ->
+            activeCloudDocs.count { doc ->
+                matchesCloudDateFilter(
+                    timestampMs = docTimestamps[doc.id] ?: 0L,
+                    preset = preset,
+                    customRange = customDateRange,
+                    nowMs = nowMs
+                )
+            }
+        }
+    }
+
+    val localSnapshots = remember(localDocuments) {
+        localDocuments.filter { it.document.deletedAt == null }.map { dwp ->
+            LocalSyncSnapshot(
+                localId = dwp.document.id,
+                title = dwp.document.title,
+                pageCount = dwp.pages.size,
+                tags = dwp.document.tagList,
+                extractedText = dwp.document.extractedText,
+                createdAt = dwp.document.createdAt,
+                updatedAt = dwp.document.updatedAt,
+                isLocked = dwp.document.isLocked
+            )
+        }
+    }
+
+    val localById = remember(localDocuments) {
+        localDocuments.associateBy { it.document.id }
+    }
+
+    val conflictsByCloudId = remember(activeCloudDocs, localSnapshots, localSyncMap) {
+        detectCloudSyncConflicts(activeCloudDocs, localSnapshots, localSyncMap)
+    }
+
+    LaunchedEffect(conflictsByCloudId.size) {
+        if (conflictsByCloudId.isEmpty() && onlyConflicts) onlyConflicts = false
+        val currentConflictId = activeConflict?.cloudDoc?.id
+        if (currentConflictId != null && currentConflictId !in conflictsByCloudId) {
+            activeConflict = null
+        }
+    }
+
+    val activeFilterCount = remember(selectedTagFilter, selectedDatePreset, searchQuery, onlyConflicts) {
+        var count = 0
+        if (selectedTagFilter != CloudTagFilter.All) count++
+        if (selectedDatePreset != CloudDateFilterPreset.ALL) count++
+        if (searchQuery.isNotBlank()) count++
+        if (onlyConflicts) count++
+        count
+    }
+
+    val customDateRangeLabel = remember(customDateRange, shortDateFormatter) {
+        val start = customDateRange?.startUtcMs
+        val end = customDateRange?.endUtcMs
+        if (start == null) {
+            CloudDateFilterPreset.CUSTOM.label
+        } else {
+            val s = shortDateFormatter.format(Date(utcPickerMillisToLocalDayBoundary(start, endOfDay = false)))
+            if (end == null || end == start) s
+            else {
+                val e = shortDateFormatter.format(Date(utcPickerMillisToLocalDayBoundary(end, endOfDay = false)))
+                "$s – $e"
+            }
+        }
+    }
+
+    val filteredDocs = remember(
+        activeCloudDocs,
+        selectedTagFilter,
+        selectedDatePreset,
+        customDateRange,
+        searchQuery,
+        onlyConflicts,
+        conflictsByCloudId,
+        folderNameBySyncId,
+        docTimestamps,
+        searchableDateFormatter,
+        localeTr
+    ) {
+        val nowMs = System.currentTimeMillis()
         activeCloudDocs.filter { doc ->
+            if (onlyConflicts && doc.id !in conflictsByCloudId) return@filter false
+
             val tagMatch = when (val filter = selectedTagFilter) {
                 CloudTagFilter.All -> true
                 CloudTagFilter.Untagged -> doc.tags.none { it.isNotBlank() }
                 is CloudTagFilter.Tag -> doc.tags.any { it.trim().lowercase(localeTr) == filter.keyLower }
             }
             if (!tagMatch) return@filter false
-            if (q.isEmpty()) return@filter true
+
+            val timestamp = docTimestamps[doc.id] ?: 0L
+            if (!matchesCloudDateFilter(timestamp, selectedDatePreset, customDateRange, nowMs)) {
+                return@filter false
+            }
+
+            if (searchQuery.isBlank()) return@filter true
 
             val folderName = doc.folderSyncId?.let { folderNameBySyncId[it] }.orEmpty()
-            doc.title.lowercase(localeTr).contains(q) ||
-                doc.extractedText.lowercase(localeTr).contains(q) ||
-                doc.receiptMerchant.lowercase(localeTr).contains(q) ||
-                folderName.lowercase(localeTr).contains(q) ||
-                doc.tags.any { it.trim().lowercase(localeTr).contains(q) }
+            val formattedDate = if (timestamp > 0L) searchableDateFormatter.format(Date(timestamp)) else ""
+            matchesCloudQuickSearch(
+                doc = doc,
+                query = searchQuery,
+                folderName = folderName,
+                formattedDate = formattedDate,
+                locale = localeTr
+            )
         }
     }
 
@@ -459,14 +747,23 @@ fun CloudArchiveScreen(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
-                        Text(
-                            text = "Bulutta senkronize edilen belgelerinizi görüntülemek, etiketlerini düzenlemek ve cihazınıza indirmek için Google hesabınızla giriş yapın.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                        )
+                        if (!firestoreSyncState.isCloudAvailable) {
+                            CloudArchiveBanner(
+                                text = "Bulut arşivi bu APK sürümünde yapılandırılmamış. google-services.json ekli güncel sürümü yükleyerek bulut erişimini etkinleştirebilirsiniz.",
+                                isError = true
+                            )
+                        } else {
+                            Text(
+                                text = "Bulutta senkronize edilen belgelerinizi görüntülemek, etiketlerini düzenlemek ve cihazınıza indirmek için Google hesabınızla giriş yapın.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
                         Button(
                             onClick = onSignInFirestore,
-                            enabled = !firestoreSyncState.isSigningIn && !firestoreSyncState.isSyncing,
+                            enabled = firestoreSyncState.isCloudAvailable &&
+                                !firestoreSyncState.isSigningIn &&
+                                !firestoreSyncState.isSyncing,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -484,7 +781,13 @@ fun CloudArchiveScreen(
                             } else {
                                 Icon(Icons.Rounded.AccountCircle, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Google ile Giriş Yap")
+                                Text(
+                                    if (firestoreSyncState.isCloudAvailable) {
+                                        "Google ile Giriş Yap"
+                                    } else {
+                                        "Bulut Yapılandırması Bekleniyor"
+                                    }
+                                )
                             }
                         }
                     }
@@ -556,6 +859,39 @@ fun CloudArchiveScreen(
                                     }
                                 }
 
+                                val unsyncedLocalCount = remember(localDocuments, localSyncMap) {
+                                    localDocuments.count {
+                                        it.document.deletedAt == null && !localSyncMap.containsKey(it.document.id)
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (unsyncedLocalCount > 0) {
+                                        androidx.compose.ui.graphics.Color(0xFFD97706).copy(alpha = 0.14f)
+                                    } else {
+                                        androidx.compose.ui.graphics.Color(0xFF15803D).copy(alpha = 0.12f)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cloud_archive_local_sync_delta_pill")
+                                ) {
+                                    Text(
+                                        text = if (unsyncedLocalCount > 0) {
+                                            "Cihazda buluta henüz gönderilmemiş $unsyncedLocalCount belge bekliyor."
+                                        } else {
+                                            "Cihazdaki tüm aktif belgeler bulut arşiviyle eşit."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (unsyncedLocalCount > 0) {
+                                            androidx.compose.ui.graphics.Color(0xFFB45309)
+                                        } else {
+                                            androidx.compose.ui.graphics.Color(0xFF15803D)
+                                        },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -605,6 +941,69 @@ fun CloudArchiveScreen(
                             }
                         }
                     }
+
+                    if (conflictsByCloudId.isNotEmpty()) {
+                        item {
+                            val amber = androidx.compose.ui.graphics.Color(0xFFD97706)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = amber.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cloud_archive_conflict_banner")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WarningAmber,
+                                            contentDescription = null,
+                                            tint = amber,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "${conflictsByCloudId.size} belgede yerel/bulut farkı bulundu",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = onlyConflicts,
+                                            onClick = { onlyConflicts = !onlyConflicts },
+                                            label = { Text("Sadece Farklılar") },
+                                            modifier = Modifier.testTag("cloud_archive_only_conflicts_chip")
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Button(
+                                            onClick = {
+                                                activeConflict = conflictsByCloudId.values.firstOrNull()
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("cloud_archive_review_conflict_button")
+                                        ) {
+                                            Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Karşılaştır")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else if (firestoreSyncState.isSyncing) {
                     item {
                         Row(
@@ -622,116 +1021,208 @@ fun CloudArchiveScreen(
                 }
 
                 item {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Bulut belgelerinde başlık, OCR veya etiket ara…") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                        ),
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("cloud_archive_search_input")
-                    )
-                }
-
-                if (activeCloudDocs.isNotEmpty()) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Etikete Göre Filtrele",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (selectedTagFilter != CloudTagFilter.All || searchQuery.isNotBlank()) {
-                                    TextButton(
-                                        onClick = {
-                                            selectedTagFilter = CloudTagFilter.All
-                                            searchQuery = ""
-                                        },
-                                        modifier = Modifier.testTag("cloud_archive_reset_filters_button")
-                                    ) {
-                                        Text("Filtreyi Sıfırla")
+                            .testTag("cloud_archive_filter_bar")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = {
+                                    Text(
+                                        text = "Başlık, #etiket, tarih veya OCR ara…",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.testTag("cloud_archive_clear_search_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                        }
                                     }
-                                }
-                            }
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("cloud_archive_tag_filter_row")
-                            ) {
-                                item(key = "tag_all") {
-                                    FilterChip(
-                                        selected = selectedTagFilter == CloudTagFilter.All,
-                                        onClick = { selectedTagFilter = CloudTagFilter.All },
-                                        label = { Text("Tümü (${activeCloudDocs.size})") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                                        ),
-                                        modifier = Modifier.testTag("cloud_archive_tag_all")
-                                    )
-                                }
-                                items(tagFacets, key = { it.keyLower }) { facet ->
-                                    val isSelected = (selectedTagFilter as? CloudTagFilter.Tag)?.keyLower == facet.keyLower
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = {
-                                            selectedTagFilter = if (isSelected) {
-                                                CloudTagFilter.All
-                                            } else {
-                                                CloudTagFilter.Tag(facet.keyLower, facet.label)
+                                    .testTag("cloud_archive_search_input")
+                            )
+
+                            if (activeCloudDocs.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Tarih & Etiket Filtreleri",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (activeFilterCount > 0) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "$activeFilterCount",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
                                             }
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Label,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = { Text("#${facet.label} (${facet.count})") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                                        ),
-                                        modifier = Modifier.testTag("cloud_archive_tag_${facet.keyLower}")
-                                    )
+                                        }
+                                    }
+                                    if (activeFilterCount > 0) {
+                                        TextButton(
+                                            onClick = {
+                                                selectedTagFilter = CloudTagFilter.All
+                                                selectedDatePreset = CloudDateFilterPreset.ALL
+                                                customDateRange = null
+                                                searchQuery = ""
+                                                onlyConflicts = false
+                                            },
+                                            modifier = Modifier.testTag("cloud_archive_reset_filters_button")
+                                        ) {
+                                            Text("Filtreyi Sıfırla")
+                                        }
+                                    }
                                 }
-                                if (untaggedCount > 0) {
-                                    item(key = "tag_untagged") {
-                                        val isSelected = selectedTagFilter == CloudTagFilter.Untagged
+
+                                // Quick date filter chips + custom range picker
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cloud_archive_date_filter_row")
+                                ) {
+                                    items(CloudDateFilterPreset.entries, key = { it.name }) { preset ->
+                                        val isSelected = selectedDatePreset == preset
+                                        val count = datePresetCounts[preset] ?: 0
+                                        val labelText = when (preset) {
+                                            CloudDateFilterPreset.CUSTOM ->
+                                                if (isSelected && customDateRange != null) "$customDateRangeLabel ($count)"
+                                                else preset.label
+                                            else -> "${preset.label} ($count)"
+                                        }
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                if (preset == CloudDateFilterPreset.CUSTOM) {
+                                                    showDateRangePicker = true
+                                                } else {
+                                                    selectedDatePreset = if (isSelected) {
+                                                        CloudDateFilterPreset.ALL
+                                                    } else {
+                                                        preset
+                                                    }
+                                                }
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (preset == CloudDateFilterPreset.CUSTOM) {
+                                                        Icons.Rounded.DateRange
+                                                    } else {
+                                                        Icons.Rounded.CalendarMonth
+                                                    },
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = { Text(labelText, maxLines = 1) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("cloud_archive_date_${preset.name.lowercase(Locale.US)}")
+                                        )
+                                    }
+                                }
+
+                                // Quick tag filter chips
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cloud_archive_tag_filter_row")
+                                ) {
+                                    item(key = "tag_all") {
+                                        FilterChip(
+                                            selected = selectedTagFilter == CloudTagFilter.All,
+                                            onClick = { selectedTagFilter = CloudTagFilter.All },
+                                            label = { Text("Tümü (${activeCloudDocs.size})") },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("cloud_archive_tag_all")
+                                        )
+                                    }
+                                    items(tagFacets, key = { it.keyLower }) { facet ->
+                                        val isSelected = (selectedTagFilter as? CloudTagFilter.Tag)?.keyLower == facet.keyLower
                                         FilterChip(
                                             selected = isSelected,
                                             onClick = {
                                                 selectedTagFilter = if (isSelected) {
                                                     CloudTagFilter.All
                                                 } else {
-                                                    CloudTagFilter.Untagged
+                                                    CloudTagFilter.Tag(facet.keyLower, facet.label)
                                                 }
                                             },
-                                            label = { Text("Etiketsiz ($untaggedCount)") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Label,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = { Text("#${facet.label} (${facet.count})") },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
                                             ),
-                                            modifier = Modifier.testTag("cloud_archive_tag_untagged")
+                                            modifier = Modifier.testTag("cloud_archive_tag_${facet.keyLower}")
                                         )
+                                    }
+                                    if (untaggedCount > 0) {
+                                        item(key = "tag_untagged") {
+                                            val isSelected = selectedTagFilter == CloudTagFilter.Untagged
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    selectedTagFilter = if (isSelected) {
+                                                        CloudTagFilter.All
+                                                    } else {
+                                                        CloudTagFilter.Untagged
+                                                    }
+                                                },
+                                                label = { Text("Etiketsiz ($untaggedCount)") },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                                                ),
+                                                modifier = Modifier.testTag("cloud_archive_tag_untagged")
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -815,7 +1306,10 @@ fun CloudArchiveScreen(
                                 OutlinedButton(
                                     onClick = {
                                         selectedTagFilter = CloudTagFilter.All
+                                        selectedDatePreset = CloudDateFilterPreset.ALL
+                                        customDateRange = null
                                         searchQuery = ""
+                                        onlyConflicts = false
                                     },
                                     modifier = Modifier.testTag("cloud_archive_clear_filters_button")
                                 ) {
@@ -835,11 +1329,13 @@ fun CloudArchiveScreen(
                     }
                     items(filteredDocs, key = { it.id }) { cloudDoc ->
                         val isSelected = cloudDoc.id in selectedDocIds
+                        val conflict = conflictsByCloudId[cloudDoc.id]
                         CloudArchiveDocCard(
                             doc = cloudDoc,
                             folderName = cloudDoc.folderSyncId?.let { folderNameBySyncId[it] },
                             dateFormatter = dateFormatter,
                             activeTagKeyLower = (selectedTagFilter as? CloudTagFilter.Tag)?.keyLower,
+                            conflict = conflict,
                             isBusy = firestoreSyncState.isSyncing,
                             isSelectionMode = isSelectionMode,
                             isSelected = isSelected,
@@ -870,6 +1366,7 @@ fun CloudArchiveScreen(
                             },
                             onEditTags = { editingTagsDoc = cloudDoc },
                             onPreviewOcr = { previewDoc = cloudDoc },
+                            onCompareConflict = conflict?.let { c -> { activeConflict = c } },
                             onDownloadToDevice = { onRestoreSingleDocument(cloudDoc.id) },
                             onRequestDelete = { pendingDeleteDoc = cloudDoc }
                         )
@@ -877,6 +1374,26 @@ fun CloudArchiveScreen(
                 }
             }
         }
+    }
+
+    activeConflict?.let { conflict ->
+        val localDoc = localById[conflict.localSnapshot.localId]
+        CloudConflictCompareDialog(
+            conflict = conflict,
+            dateFormatter = dateFormatter,
+            isBusy = firestoreSyncState.isSyncing,
+            onDismiss = { activeConflict = null },
+            onPushLocalToCloud = {
+                if (localDoc != null) {
+                    onPushLocalToCloud(localDoc)
+                }
+                activeConflict = null
+            },
+            onRestoreCloudToLocal = {
+                onRestoreSingleDocument(conflict.cloudDoc.id)
+                activeConflict = null
+            }
+        )
     }
 
     previewDoc?.let { doc ->
@@ -1035,6 +1552,70 @@ fun CloudArchiveScreen(
                 }
             }
         )
+    }
+
+    if (showDateRangePicker) {
+        val pickerState = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = customDateRange?.startUtcMs,
+            initialSelectedEndDateMillis = customDateRange?.endUtcMs
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDateRangePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val start = pickerState.selectedStartDateMillis
+                        val end = pickerState.selectedEndDateMillis
+                        if (start != null) {
+                            customDateRange = CloudDateRange(start, end ?: start)
+                            selectedDatePreset = CloudDateFilterPreset.CUSTOM
+                        }
+                        showDateRangePicker = false
+                    },
+                    enabled = pickerState.selectedStartDateMillis != null,
+                    modifier = Modifier.testTag("cloud_archive_date_range_apply_button")
+                ) {
+                    Text("Uygula")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (customDateRange != null) {
+                        TextButton(
+                            onClick = {
+                                customDateRange = null
+                                if (selectedDatePreset == CloudDateFilterPreset.CUSTOM) {
+                                    selectedDatePreset = CloudDateFilterPreset.ALL
+                                }
+                                showDateRangePicker = false
+                            },
+                            modifier = Modifier.testTag("cloud_archive_date_range_clear_button")
+                        ) {
+                            Text("Temizle")
+                        }
+                    }
+                    TextButton(onClick = { showDateRangePicker = false }) {
+                        Text("İptal")
+                    }
+                }
+            }
+        ) {
+            DateRangePicker(
+                state = pickerState,
+                title = {
+                    Text(
+                        text = "Tarih Aralığı Seçin",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp)
+                    )
+                },
+                showModeToggle = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(420.dp)
+            )
+        }
     }
 }
 
@@ -1224,6 +1805,7 @@ private fun CloudArchiveDocCard(
     folderName: String?,
     dateFormatter: SimpleDateFormat,
     activeTagKeyLower: String?,
+    conflict: CloudSyncConflict?,
     isBusy: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -1233,6 +1815,7 @@ private fun CloudArchiveDocCard(
     onTagClick: (String) -> Unit,
     onEditTags: () -> Unit,
     onPreviewOcr: () -> Unit,
+    onCompareConflict: (() -> Unit)?,
     onDownloadToDevice: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
@@ -1301,6 +1884,22 @@ private fun CloudArchiveDocCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (conflict != null) {
+                    val amber = androidx.compose.ui.graphics.Color(0xFFD97706)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = amber.copy(alpha = 0.14f),
+                        modifier = Modifier.testTag("cloud_archive_conflict_badge_${doc.id}")
+                    ) {
+                        Text(
+                            text = "Farklı",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = amber,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
                 if (doc.pinned) {
                     Icon(
@@ -1492,17 +2091,38 @@ private fun CloudArchiveDocCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    OutlinedButton(
-                        onClick = onDownloadToDevice,
-                        enabled = !isBusy && !doc.locked,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("cloud_archive_download_doc_${doc.id}")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (doc.locked) "Kasa Gizli" else "Cihaza İndir")
+                        if (onCompareConflict != null) {
+                            Button(
+                                onClick = onCompareConflict,
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("cloud_archive_compare_${doc.id}")
+                            ) {
+                                Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Karşılaştır")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onDownloadToDevice,
+                                enabled = !isBusy && !doc.locked,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("cloud_archive_download_doc_${doc.id}")
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (doc.locked) "Kasa Gizli" else "Cihaza İndir")
+                            }
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(

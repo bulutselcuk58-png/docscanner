@@ -465,8 +465,8 @@ fun WarrantyGuideScreen(
                                 onClick = {
                                     val txt = onBuildExportText()
                                     if (txt.isNotBlank()) {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("Garanti Rehberi", txt))
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("Garanti Rehberi", txt))
                                         Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
                                     }
                                 },

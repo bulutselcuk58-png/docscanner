@@ -97,7 +97,94 @@ data class FirestoreSyncUiState(
     val errorMessage: String? = null,
     val cloudDocuments: List<CloudDocument> = emptyList(),
     val cloudFolders: List<CloudFolder> = emptyList(),
-    val isCloudLoading: Boolean = false
+    val isCloudLoading: Boolean = false,
+    val isCloudAvailable: Boolean = true
 ) {
     val isAuthenticated: Boolean get() = !userId.isNullOrBlank()
 }
+
+data class LocalSyncSnapshot(
+    val localId: Long,
+    val title: String,
+    val pageCount: Int,
+    val tags: List<String>,
+    val extractedText: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val isLocked: Boolean
+)
+
+data class CloudSyncConflict(
+    val cloudDoc: CloudDocument,
+    val localSnapshot: LocalSyncSnapshot,
+    val reasons: List<String>
+)
+
+private const val CONFLICT_TIMESTAMP_TOLERANCE_MS = 2_000L
+
+/**
+ * Matches cloud documents against local snapshots using syncMap (localId -> cloudId)
+ * with a fallback match on createdAt + title, and reports meaningful divergences.
+ */
+fun detectCloudSyncConflicts(
+    cloudDocs: List<CloudDocument>,
+    localSnapshots: List<LocalSyncSnapshot>,
+    localToCloudIdMap: Map<Long, String>
+): Map<String, CloudSyncConflict> {
+    if (cloudDocs.isEmpty() || localSnapshots.isEmpty()) return emptyMap()
+    val localByCloudId = mutableMapOf<String, LocalSyncSnapshot>()
+    for (local in localSnapshots) {
+        val mappedCloudId = localToCloudIdMap[local.localId]
+        if (!mappedCloudId.isNullOrBlank()) {
+            localByCloudId[mappedCloudId] = local
+        }
+    }
+
+    val conflicts = linkedMapOf<String, CloudSyncConflict>()
+    for (cloud in cloudDocs) {
+        if (cloud.deletedAt != null) continue
+        val local = localByCloudId[cloud.id]
+            ?: localSnapshots.firstOrNull {
+                it.createdAt > 0L && it.createdAt == cloud.clientCreatedAt && it.title == cloud.title
+            }
+            ?: continue
+
+        val reasons = mutableListOf<String>()
+        val cleanLocalTitle = local.title.trim()
+        val cleanCloudTitle = cloud.title.trim()
+        if (cleanLocalTitle != cleanCloudTitle) {
+            reasons += "Başlık farklı"
+        }
+        if (local.pageCount.toLong() != cloud.pageCount) {
+            reasons += "Sayfa sayısı farklı (${local.pageCount} ↔ ${cloud.pageCount})"
+        }
+        val localTagSet = local.tags.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val cloudTagSet = cloud.tags.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        if (localTagSet != cloudTagSet) {
+            reasons += "Etiketler farklı"
+        }
+        val localOcr = local.extractedText.trim()
+        val cloudOcr = cloud.extractedText.trim()
+        if (localOcr != cloudOcr) {
+            reasons += "OCR metni farklı"
+        }
+        val cloudUpdatedMs = cloud.clientUpdatedAt.takeIf { it > 0L }
+            ?: cloud.updatedAt?.toDate()?.time
+            ?: 0L
+        if (reasons.isEmpty() && local.updatedAt > 0L && cloudUpdatedMs > 0L &&
+            kotlin.math.abs(local.updatedAt - cloudUpdatedMs) > CONFLICT_TIMESTAMP_TOLERANCE_MS
+        ) {
+            reasons += "Güncelleme zamanı farklı"
+        }
+
+        if (reasons.isNotEmpty()) {
+            conflicts[cloud.id] = CloudSyncConflict(
+                cloudDoc = cloud,
+                localSnapshot = local,
+                reasons = reasons
+            )
+        }
+    }
+    return conflicts
+}
+

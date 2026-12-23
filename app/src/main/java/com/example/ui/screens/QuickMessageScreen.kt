@@ -115,8 +115,8 @@ fun QuickMessageScreen(
     val hasSource = !state.sourcePreviewPath.isNullOrBlank() || state.extraOcrText.isNotBlank()
 
     fun copyToClipboard(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
     }
 

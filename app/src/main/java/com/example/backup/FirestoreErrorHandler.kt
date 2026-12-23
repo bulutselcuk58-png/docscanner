@@ -1,7 +1,7 @@
 package com.example.backup
 
 import android.util.Log
-import com.google.firebase.auth.FirebaseAuth
+import com.example.core.FirebaseRuntimeHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -26,8 +26,8 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
+    val auth = FirebaseRuntimeHelper.safeFirebaseAuthOrNull()
+    val currentUser = auth?.currentUser
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
@@ -61,6 +61,11 @@ fun friendlyFirestoreErrorMessage(exception: Throwable): String {
     val fsEx = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
     val raw = fsEx?.message ?: exception.localizedMessage ?: exception.toString()
     return when {
+        FirebaseRuntimeHelper.isFirebaseNotInitializedError(exception) ||
+            FirebaseRuntimeHelper.isFirebaseNotInitializedText(raw) ->
+            FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE
+        raw.contains("app check", ignoreCase = true) || raw.contains("appcheck", ignoreCase = true) ->
+            "Güvenlik doğrulaması (App Check) tamamlanamadı. Uygulamanın güncel sürümünü kullanıp tekrar deneyin."
         raw.contains("Quota exceeded", ignoreCase = true) ->
             "Günlük Firestore kullanım kotası doldu. Kota yarın sıfırlanacaktır."
         fsEx?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
@@ -69,6 +74,8 @@ fun friendlyFirestoreErrorMessage(exception: Throwable): String {
             "Bulut sunucusuna şu anda ulaşılamıyor. İnternet bağlantınızı kontrol edin."
         fsEx?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
             "Bulut senkronizasyonu için Google oturumu gerekli."
-        else -> fsEx?.localizedMessage ?: exception.localizedMessage ?: "Bulut senkronizasyon hatası."
+        raw.contains("network", ignoreCase = true) || raw.contains("unable to resolve host", ignoreCase = true) ->
+            "İnternet bağlantısı kurulamadı. Bağlantınızı kontrol edip tekrar deneyin."
+        else -> "Bulut senkronizasyonu tamamlanamadı. Lütfen daha sonra tekrar deneyin."
     }
 }

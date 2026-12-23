@@ -245,6 +245,44 @@ class DocumentRepository(private val dao: ScanDao) {
         }
     }
 
+    /**
+     * Moves or copies [page] into [targetDocumentId].
+     * Returns true if [move] was true and the source document became empty and was removed.
+     */
+    suspend fun transferPageToDocument(
+        page: PageEntity,
+        targetDocumentId: Long,
+        move: Boolean,
+        copiedOriginalPath: String? = null,
+        copiedProcessedPath: String? = null
+    ): Boolean {
+        if (page.documentId == targetDocumentId) return false
+        val targetDoc = dao.getDocumentByIdOnce(targetDocumentId) ?: return false
+        val startIndex = (dao.getMaxPageIndex(targetDocumentId) ?: -1) + 1
+        dao.insertPage(
+            page.copy(
+                id = 0L,
+                documentId = targetDoc.document.id,
+                pageIndex = startIndex,
+                originalPath = copiedOriginalPath ?: page.originalPath,
+                processedPath = copiedProcessedPath ?: page.processedPath
+            )
+        )
+        dao.touchDocument(targetDoc.document.id)
+
+        if (move) {
+            dao.deletePageById(page.id)
+            val remaining = dao.getDocumentByIdOnce(page.documentId)
+            if (remaining == null || remaining.pages.isEmpty()) {
+                dao.deleteDocumentById(page.documentId)
+                return true
+            } else {
+                reorderPages(page.documentId, remaining.sortedPages)
+            }
+        }
+        return false
+    }
+
     suspend fun moveToTrash(documentId: Long) {
         dao.softDeleteDocument(documentId, System.currentTimeMillis())
     }

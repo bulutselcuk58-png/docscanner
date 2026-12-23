@@ -89,7 +89,8 @@ object MeetingRecordsStore {
                                 speakerTranscript = speakers,
                                 durationHint = resObj.optString("durationHint", "")
                             ),
-                            completedActionIndices = doneSet
+                            completedActionIndices = doneSet,
+                            linkedDocumentId = o.optLong("linkedDocumentId", -1L).takeIf { it > 0L }
                         )
                     )
                 }
@@ -138,6 +139,7 @@ object MeetingRecordsStore {
                     put("audioFilePath", rec.audioFilePath ?: "")
                     put("audioDisplayName", rec.audioDisplayName)
                     put("completedActionIndices", JSONArray(rec.completedActionIndices.sorted()))
+                    rec.linkedDocumentId?.let { put("linkedDocumentId", it) }
                     put("result", resObj)
                 })
             }

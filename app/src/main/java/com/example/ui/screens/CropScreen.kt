@@ -83,6 +83,7 @@ import com.example.R
 import com.example.scanner.DocumentQuad
 import com.example.scanner.NormPoint
 import com.example.scanner.PendingScanPage
+import com.example.ui.components.PendingPagesQuickStrip
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
 import com.example.ui.theme.ScannerLaserGlow
@@ -100,6 +101,9 @@ fun CropScreen(
     pendingPages: List<PendingScanPage> = emptyList(),
     activePageIndex: Int = 0,
     onSelectPage: (Int) -> Unit = {},
+    onMovePage: (Int, Int) -> Unit = { _, _ -> },
+    onDeletePage: (Int) -> Unit = {},
+    onAddPage: (() -> Unit)? = null,
     onQuadChange: (DocumentQuad) -> Unit,
     onRunAiDetect: () -> Unit,
     onSnapOnDevice: () -> Unit,
@@ -193,64 +197,21 @@ fun CropScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            if (pendingPages.size > 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("crop_batch_strip")
-                ) {
-                    itemsIndexed(pendingPages, key = { _, p -> p.id }) { idx, page ->
-                        val isActive = idx == activePageIndex
-                        Box(
-                            modifier = Modifier
-                                .size(width = 50.dp, height = 62.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(
-                                    width = if (isActive) 2.5.dp else 1.dp,
-                                    color = if (isActive) ScannerLaserCyan else Color.White.copy(alpha = 0.28f),
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .clickable(enabled = !state.isWarping) { onSelectPage(idx) }
-                                .testTag("crop_page_thumb_${idx + 1}")
-                        ) {
-                            AsyncImage(
-                                model = File(page.originalPath),
-                                contentDescription = "Sayfa ${idx + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                color = if (isActive) ScannerLaserCyan else Color.Black.copy(alpha = 0.72f),
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(2.dp)
-                            ) {
-                                Text(
-                                    text = "${idx + 1}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isActive) Color(0xFF042F2E) else Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                )
-                            }
-                            if (page.aiDetected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "YZ algılandı",
-                                    tint = ScannerLaserCyan,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(2.dp)
-                                        .size(12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
+            if (pendingPages.isNotEmpty()) {
+                PendingPagesQuickStrip(
+                    pendingPages = pendingPages,
+                    activePageIndex = activePageIndex,
+                    enabled = !state.isWarping && !state.isLoadingImage,
+                    showFilterBadge = false,
+                    showAiBadge = true,
+                    testTagPrefix = "crop",
+                    onSelectPage = onSelectPage,
+                    onMovePage = onMovePage,
+                    onRotateActivePage = onRotate90,
+                    onDeletePage = onDeletePage,
+                    onAddPage = onAddPage
+                )
+                Spacer(modifier = Modifier.height(6.dp))
             }
 
             Row(

@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -95,12 +97,24 @@ import java.io.File
 enum class ReaderVisualComfortMode(val key: String, val label: String) {
     ORIGINAL("ORIGINAL", "Orijinal"),
     WARM_PAPER("WARM_PAPER", "Sıcak Kağıt"),
+    MINT_PAPER("MINT_PAPER", "Mat Yeşil"),
+    NIGHT_PAPER("NIGHT_PAPER", "Gece Kağıdı"),
     CRISP_CONTRAST("CRISP_CONTRAST", "Yüksek Kontrast");
 
     fun next(): ReaderVisualComfortMode = when (this) {
         ORIGINAL -> WARM_PAPER
-        WARM_PAPER -> CRISP_CONTRAST
+        WARM_PAPER -> MINT_PAPER
+        MINT_PAPER -> NIGHT_PAPER
+        NIGHT_PAPER -> CRISP_CONTRAST
         CRISP_CONTRAST -> ORIGINAL
+    }
+
+    fun pageSurfaceColor(): Color = when (this) {
+        ORIGINAL -> Color.White
+        WARM_PAPER -> Color(0xFFFBF6EA)
+        MINT_PAPER -> Color(0xFFEDF6F0)
+        NIGHT_PAPER -> Color(0xFF1A1D24)
+        CRISP_CONTRAST -> Color.White
     }
 
     fun toColorFilter(): ColorFilter? = when (this) {
@@ -115,6 +129,26 @@ enum class ReaderVisualComfortMode(val key: String, val label: String) {
                 )
             )
         )
+        MINT_PAPER -> ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    0.92f, 0f, 0f, 0f, 0f,
+                    0f, 0.98f, 0f, 0f, 4f,
+                    0f, 0f, 0.93f, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        NIGHT_PAPER -> ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    -0.84f, 0f, 0f, 0f, 238f,
+                    0f, -0.84f, 0f, 0f, 236f,
+                    0f, 0f, -0.82f, 0f, 232f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
         CRISP_CONTRAST -> ColorFilter.colorMatrix(
             ColorMatrix(
                 floatArrayOf(
@@ -125,6 +159,11 @@ enum class ReaderVisualComfortMode(val key: String, val label: String) {
                 )
             )
         )
+    }
+
+    companion object {
+        fun fromKey(key: String?): ReaderVisualComfortMode =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: ORIGINAL
     }
 }
 
@@ -143,20 +182,11 @@ fun DocumentOcrSearchPanel(
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
     val matchRanges = remember(extractedText, query) {
-        val cleanQ = query.trim()
-        if (cleanQ.isEmpty() || extractedText.isEmpty()) {
-            emptyList<IntRange>()
-        } else {
-            val lowerSrc = extractedText.lowercase()
-            val lowerQ = cleanQ.lowercase()
-            val list = mutableListOf<IntRange>()
-            var idx = lowerSrc.indexOf(lowerQ)
-            while (idx >= 0 && list.size < 250) {
-                list.add(idx until (idx + lowerQ.length))
-                idx = lowerSrc.indexOf(lowerQ, idx + lowerQ.length.coerceAtLeast(1))
-            }
-            list
-        }
+        findTurkishMatchRanges(
+            sourceText = extractedText,
+            query = query,
+            maxMatches = 250
+        )
     }
 
     var activeMatchIdx by remember(query, extractedText) { mutableIntStateOf(0) }
@@ -319,8 +349,8 @@ fun DocumentOcrSearchPanel(
                 ) {
                     val countText = when {
                         query.isBlank() -> "OCR Metni (${extractedText.length} karakter)"
-                        matchRanges.isEmpty() -> "\"${query.trim()}\" için eşleşme bulunamadı"
-                        else -> "${activeMatchIdx + 1} / ${matchRanges.size} eşleşme vurgulandı"
+                        matchRanges.isEmpty() -> "\"${query.trim()}\" için eşleşme yok"
+                        else -> "${activeMatchIdx + 1} / ${matchRanges.size} eşleşme (Türkçe uyumlu)"
                     }
                     Text(
                         text = countText,
@@ -333,7 +363,9 @@ fun DocumentOcrSearchPanel(
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("detail_ocr_match_counter")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton(
@@ -389,6 +421,9 @@ fun ReaderQuickToolbar(
     onToggleSearch: () -> Unit,
     onCycleComfortMode: () -> Unit,
     onOpenFullscreenReader: () -> Unit,
+    onCopyOcrText: (() -> Unit)? = null,
+    onOpenPageOcr: (() -> Unit)? = null,
+    onOpenAnnotatePage: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -402,33 +437,103 @@ fun ReaderQuickToolbar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(
-                selected = isSearchOpen,
-                onClick = onToggleSearch,
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = {
-                    Text(
-                        text = if (hasOcrText) "Metinde Ara" else "OCR & Ara",
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = isSearchOpen,
+                    onClick = onToggleSearch,
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = {
+                        Text(
+                            text = if (hasOcrText) "Metinde Ara" else "OCR & Ara",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.testTag("detail_quick_search_chip")
+                )
+                if (hasOcrText && onCopyOcrText != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onCopyOcrText,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "OCR Kopyala",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.testTag("detail_quick_copy_ocr_chip")
                     )
-                },
-                modifier = Modifier.testTag("detail_quick_search_chip")
-            )
-            FilterChip(
-                selected = comfortMode != ReaderVisualComfortMode.ORIGINAL,
-                onClick = onCycleComfortMode,
-                leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = {
-                    Text(
-                        text = comfortMode.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1
+                }
+                if (onOpenPageOcr != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenPageOcr,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.TextFields,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Sayfa OCR",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.testTag("detail_quick_page_ocr_chip")
                     )
-                },
-                modifier = Modifier.testTag("detail_reading_comfort_chip")
-            )
-            Spacer(modifier = Modifier.weight(1f))
+                }
+                if (onOpenAnnotatePage != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenAnnotatePage,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Draw,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Çizim",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.testTag("detail_quick_annotate_chip")
+                    )
+                }
+                FilterChip(
+                    selected = comfortMode != ReaderVisualComfortMode.ORIGINAL,
+                    onClick = onCycleComfortMode,
+                    leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = {
+                        Text(
+                            text = comfortMode.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.testTag("detail_reading_comfort_chip")
+                )
+            }
             Surface(
                 onClick = onOpenFullscreenReader,
                 shape = RoundedCornerShape(10.dp),
@@ -483,10 +588,16 @@ fun FullscreenSwipeReaderDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val readerBg = when (initialComfortMode) {
+            ReaderVisualComfortMode.WARM_PAPER -> Color(0xFF1F1B14)
+            ReaderVisualComfortMode.MINT_PAPER -> Color(0xFF111D18)
+            ReaderVisualComfortMode.NIGHT_PAPER -> Color(0xFF0A0C10)
+            else -> Color(0xFF0B0F17)
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0B0F17))
+                .background(readerBg)
         ) {
             HorizontalPager(
                 state = pagerState,

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Flare
@@ -88,6 +89,7 @@ import com.example.R
 import com.example.scanner.DocumentCategory
 import com.example.scanner.PendingScanPage
 import com.example.scanner.ScanFilter
+import com.example.ui.components.PendingPagesQuickStrip
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
 import com.example.viewmodel.EnhanceEditorState
@@ -101,6 +103,10 @@ fun EnhanceScreen(
     pendingPages: List<PendingScanPage> = emptyList(),
     activePageIndex: Int = 0,
     onSelectPage: (Int) -> Unit = {},
+    onMovePage: (Int, Int) -> Unit = { _, _ -> },
+    onDeletePage: (Int) -> Unit = {},
+    onAddPage: (() -> Unit)? = null,
+    onApplySettingsToAll: () -> Unit = {},
     onSelectFilter: (ScanFilter) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onContrastChange: (Float) -> Unit,
@@ -431,55 +437,22 @@ fun EnhanceScreen(
                 }
             }
 
-            // Per-Page Batch Selector Strip
-            if (pendingPages.size > 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("enhance_batch_strip")
-                ) {
-                    itemsIndexed(pendingPages, key = { _, p -> p.id }) { idx, page ->
-                        val isActive = idx == activePageIndex
-                        val thumbPath = page.croppedPath ?: page.originalPath
-                        Box(
-                            modifier = Modifier
-                                .size(width = 50.dp, height = 62.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(
-                                    width = if (isActive) 2.5.dp else 1.dp,
-                                    color = if (isActive) ScannerLaserCyan else Color.White.copy(alpha = 0.28f),
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .clickable { onSelectPage(idx) }
-                                .testTag("enhance_page_thumb_${idx + 1}")
-                        ) {
-                            AsyncImage(
-                                model = File(thumbPath),
-                                contentDescription = "Sayfa ${idx + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                color = if (isActive) ScannerLaserCyan else Color.Black.copy(alpha = 0.72f),
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(2.dp)
-                            ) {
-                                Text(
-                                    text = "${idx + 1}·${page.filter.shortLabel.take(3)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isActive) Color(0xFF042F2E) else Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
+            // Quick Page Management Strip (reorder, rotate 90°, delete & thumbnail jump)
+            if (pendingPages.isNotEmpty()) {
+                PendingPagesQuickStrip(
+                    pendingPages = pendingPages,
+                    activePageIndex = activePageIndex,
+                    enabled = !state.isProcessing && !state.isCleaningWithAi && !state.isSaving,
+                    showFilterBadge = true,
+                    showAiBadge = false,
+                    testTagPrefix = "enhance",
+                    onSelectPage = onSelectPage,
+                    onMovePage = onMovePage,
+                    onRotateActivePage = onRotate90,
+                    onDeletePage = onDeletePage,
+                    onAddPage = onAddPage,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
                 Spacer(modifier = Modifier.height(4.dp))
             }
 
@@ -702,41 +675,85 @@ fun EnhanceScreen(
                 }
             }
 
-            // Filter Selector Strip
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Filter Selector Strip + One-Tap Apply-to-All for multi-page scans
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(ScanFilter.entries) { filter ->
-                    val selected = filter == state.filter
+                LazyRow(
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = if (pendingPages.size > 1) 8.dp else 16.dp,
+                        top = 6.dp,
+                        bottom = 6.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(ScanFilter.entries) { filter ->
+                        val selected = filter == state.filter
+                        Surface(
+                            onClick = { onSelectFilter(filter) },
+                            color = if (selected) ScannerLaserCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.16f)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (filter == ScanFilter.AUTO) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = filter.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) ScannerLaserCyan else Color.White,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+                if (pendingPages.size > 1) {
                     Surface(
-                        onClick = { onSelectFilter(filter) },
-                        color = if (selected) ScannerLaserCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.16f)
-                        ),
+                        onClick = onApplySettingsToAll,
+                        enabled = !state.isProcessing && !state.isCleaningWithAi && !state.isSaving,
+                        color = ScannerLaserCyan.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                        modifier = Modifier
+                            .padding(end = 16.dp)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("enhance_apply_all_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (filter == ScanFilter.AUTO) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.DoneAll,
+                                contentDescription = "Seçili filtre ve ayarları tüm sayfalara uygula",
+                                tint = ScannerLaserCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = filter.shortLabel,
+                                text = "Tümü (${pendingPages.size})",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) ScannerLaserCyan else Color.White,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                color = ScannerLaserCyan,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
                     }

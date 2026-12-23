@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -32,11 +34,13 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -80,6 +84,7 @@ import com.example.scanner.ScanFilter
 import com.example.scanner.ScanQuality
 import com.example.scanner.ThemeMode
 import com.example.ui.components.CategoryFolderRulesDialog
+import com.example.ui.components.ReaderVisualComfortMode
 import com.example.viewmodel.StorageStats
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -123,8 +128,13 @@ fun SettingsScreen(
     onSetCategoryFolderRule: (DocumentCategory, Long?) -> Unit = { _, _ -> },
     onApplyCategoryFolderRulesNow: () -> Unit = {},
     onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit = {},
+    onSelectBackupReminderDays: (Int) -> Unit = {},
+    onToggleGridView: (Boolean) -> Unit = {},
+    onSelectTrashRetentionDays: (Int) -> Unit = {},
     usageProfile: String = "BUSINESS",
     onChangeUsageProfile: (String) -> Unit = {},
+    onToggleAutoOcrOnSave: (Boolean) -> Unit = {},
+    onSelectReaderPaperMode: (String) -> Unit = {},
     showBackButton: Boolean = true,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -300,6 +310,120 @@ fun SettingsScreen(
                     }
                 }
 
+                // Prioritized Quick Preferences Card (Default View + Auto-OCR/AI)
+                SettingsSectionCard(
+                    title = "Görünüm & Otomatik Tarama",
+                    icon = Icons.Rounded.Tune
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_default_view_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Varsayılan Belge Görünümü",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Ana sayfa ve klasörlerde başlangıç düzenini belirler",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilterChip(
+                                selected = settings.isGridView,
+                                onClick = { if (!settings.isGridView) onToggleGridView(true) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GridView,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text("Izgara") },
+                                modifier = Modifier.testTag("settings_view_grid_chip")
+                            )
+                            FilterChip(
+                                selected = !settings.isGridView,
+                                onClick = { if (settings.isGridView) onToggleGridView(false) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ViewList,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text("Liste") },
+                                modifier = Modifier.testTag("settings_view_list_chip")
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "Otomatik YZ & OCR İyileştirme",
+                        subtitle = "Çekim sonrası Gemini ile köşe düzeltme, otomatik adlandırma ve OCR hazırlığı",
+                        checked = settings.autoAiRefine,
+                        onCheckedChange = onToggleAutoAi,
+                        testTag = "settings_quick_auto_ai_ocr_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "Tarama Sonrası Otomatik OCR",
+                        subtitle = "Kaydedilen yeni belgelerde arka planda metin çıkarıp akıllı kategori ve etiket öner",
+                        checked = settings.autoOcrOnSave,
+                        onCheckedChange = onToggleAutoOcrOnSave,
+                        testTag = "settings_auto_ocr_on_save_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "Otomatik İyileştirme",
+                        subtitle = "Kırpma sonrası varsayılan filtreyi otomatik uygula",
+                        checked = settings.autoEnhanceOnCrop,
+                        onCheckedChange = onToggleAutoEnhance,
+                        testTag = "settings_quick_auto_enhance_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_reader_paper_mode_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Varsayılan Okuma Kağıt Rengi",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Belge okuyucu açıldığında kullanılacak göz dostu kağıt filtresi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ReaderVisualComfortMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.readerPaperModeKey == mode.key,
+                                    onClick = { onSelectReaderPaperMode(mode.key) },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("settings_reader_mode_${mode.key.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 SettingsSectionCard(
                     title = stringResource(R.string.settings_scan_section),
                     icon = Icons.Rounded.DocumentScanner
@@ -316,20 +440,6 @@ fun SettingsScreen(
                         subtitle = "Belge sabitlendiğinde deklanşöre dokunmadan çek",
                         checked = settings.autoCapture,
                         onCheckedChange = onToggleAutoCapture
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsSwitchRow(
-                        title = "Yapay Zeka Sınır Düzeltme",
-                        subtitle = "Çekim sonrası Gemini ile hassas köşe tespiti ve adlandırma",
-                        checked = settings.autoAiRefine,
-                        onCheckedChange = onToggleAutoAi
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsSwitchRow(
-                        title = "Otomatik İyileştirme",
-                        subtitle = "Kırpma sonrası varsayılan filtreyi otomatik uygula",
-                        checked = settings.autoEnhanceOnCrop,
-                        onCheckedChange = onToggleAutoEnhance
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsSelectRow(
@@ -602,6 +712,46 @@ fun SettingsScreen(
                         testTag = "settings_auto_drive_backup_switch"
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_backup_reminder_interval_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Yedekleme Hatırlatma Aralığı",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (settings.backupReminderDays <= 0) {
+                                    "Ana ekranda yedekleme hatırlatması gösterilmez"
+                                } else {
+                                    "Son yedekleme ${settings.backupReminderDays} günü geçince ana ekranda nazikçe hatırlatır"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(3, 7, 14, 30, 0).forEach { days ->
+                                val label = com.example.ui.components.formatBackupReminderIntervalLabel(days)
+                                FilterChip(
+                                    selected = settings.backupReminderDays == days,
+                                    onClick = { onSelectBackupReminderDays(days) },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("settings_backup_reminder_days_$days")
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -725,7 +875,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Çöp Kutusu", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "${storageStats.trashedCount} belge • 30 gün saklanır",
+                                text = "${storageStats.trashedCount} belge • ${settings.trashRetentionDays} gün saklanır",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -735,6 +885,41 @@ fun SettingsScreen(
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_trash_retention_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Çöp Kutusu Otomatik Temizleme",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Silinen belgeler ${settings.trashRetentionDays} gün sonra kalıcı temizlenir",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(7, 14, 30, 60).forEach { days ->
+                                FilterChip(
+                                    selected = settings.trashRetentionDays == days,
+                                    onClick = { onSelectTrashRetentionDays(days) },
+                                    label = { Text("$days gün") },
+                                    modifier = Modifier.testTag("settings_trash_retention_days_$days")
+                                )
+                            }
+                        }
                     }
                 }
 

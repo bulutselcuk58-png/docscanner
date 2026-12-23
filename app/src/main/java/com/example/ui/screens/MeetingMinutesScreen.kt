@@ -31,23 +31,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlaylistAddCheck
@@ -56,6 +63,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -71,6 +79,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -94,9 +103,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.data.DocumentWithPages
+import com.example.scanner.AiMeetingMinutesResult
 import com.example.scanner.CalendarEventHelper
+import com.example.scanner.MeetingActionItem
+import com.example.ui.components.EditMeetingActionItemDialog
+import com.example.ui.components.EditMeetingDecisionDialog
+import com.example.ui.components.EditMeetingHeaderDialog
 import com.example.ui.components.MeetingAudioPlayerCard
+import com.example.ui.components.RenameMeetingSpeakerDialog
+import com.example.ui.components.addMeetingDecision
+import com.example.ui.components.normalizeTurkishSearch
 import com.example.ui.components.parseTimestampToMillis
+import com.example.ui.components.remapCompletedIndicesAfterRemoval
+import com.example.ui.components.removeMeetingDecision
+import com.example.ui.components.renameMeetingSpeaker
+import com.example.ui.components.updateMeetingDecision
 import com.example.viewmodel.MeetingMinutesUiState
 import kotlinx.coroutines.delay
 import java.io.File
@@ -129,7 +151,14 @@ fun MeetingMinutesScreen(
     onSavePdfToUri: (Uri) -> Unit = {},
     onAddMeetingItemToCalendar: (String, String, String) -> Unit = { _, _, _ -> },
     onExportAllToCalendarIcs: () -> Unit = {},
-    onToggleActionCompleted: (Int) -> Unit = {}
+    onToggleActionCompleted: (Int) -> Unit = {},
+    onClearAudio: () -> Unit = {},
+    onClearImage: () -> Unit = {},
+    onUpdateResult: (AiMeetingMinutesResult, Set<Int>?) -> Unit = { _, _ -> },
+    allDocuments: List<DocumentWithPages> = emptyList(),
+    onLinkDocument: (Long?) -> Unit = {},
+    onOpenLinkedDocument: (Long) -> Unit = {},
+    onCreateReminder: (() -> Unit)? = null
 ) {
     BackHandler { onBack() }
 
@@ -137,6 +166,11 @@ fun MeetingMinutesScreen(
     var seekRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var actionFilter by remember { mutableIntStateOf(0) } // 0: Tümü, 1: Bekleyen, 2: Tamamlanan
     var elapsedSeconds by remember { mutableIntStateOf(0) }
+    var showEditHeaderDialog by remember { mutableStateOf(false) }
+    var editingDecisionIndex by remember { mutableStateOf<Int?>(null) } // -1 = new
+    var editingActionIndex by remember { mutableStateOf<Int?>(null) } // -1 = new
+    var renamingSpeakerName by remember { mutableStateOf<String?>(null) }
+    var showLinkDocDialog by remember { mutableStateOf(false) }
     LaunchedEffect(state.isRecordingAudio, state.recordingStartedAtMs) {
         if (!state.isRecordingAudio || state.recordingStartedAtMs <= 0L) {
             elapsedSeconds = 0
@@ -181,6 +215,9 @@ fun MeetingMinutesScreen(
     val hasSource = !state.sourcePreviewPath.isNullOrBlank() ||
         state.extraText.isNotBlank() ||
         !state.audioFilePath.isNullOrBlank()
+    val formattedAudioLabel = remember(state.audioDisplayName) {
+        formatMeetingAudioDisplayName(state.audioDisplayName)
+    }
     val accent = Color(0xFF7C3AED)
 
     Scaffold(
@@ -209,6 +246,16 @@ fun MeetingMinutesScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("meeting_minutes_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
+                    }
+                },
+                actions = {
+                    if (state.result != null) {
+                        IconButton(
+                            onClick = { showEditHeaderDialog = true },
+                            modifier = Modifier.testTag("meeting_minutes_edit_header_button")
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Toplantı bilgilerini düzenle")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -292,7 +339,7 @@ fun MeetingMinutesScreen(
                                                 elapsedSeconds / 60,
                                                 elapsedSeconds % 60
                                             )
-                                            !state.audioFilePath.isNullOrBlank() -> state.audioDisplayName.ifBlank { "Sesli Toplantı Kaydı" }
+                                            !state.audioFilePath.isNullOrBlank() -> formattedAudioLabel
                                             !state.sourcePreviewPath.isNullOrBlank() -> state.documentTitle.ifBlank { "Seçilen Toplantı Notu" }
                                             else -> "Ses kaydedin, dosya veya görsel seçin"
                                         },
@@ -308,15 +355,28 @@ fun MeetingMinutesScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                if (!state.sourcePreviewPath.isNullOrBlank() && state.audioFilePath.isNullOrBlank() && !state.isRecordingAudio) {
+                                    IconButton(
+                                        onClick = onClearImage,
+                                        modifier = Modifier.testTag("meeting_minutes_clear_image_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Görseli kaldır",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
 
                             if (!state.audioFilePath.isNullOrBlank() && !state.isRecordingAudio) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = accent.copy(alpha = 0.1f)
+                                    color = accent.copy(alpha = 0.1f),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(start = 10.dp, end = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
@@ -327,35 +387,48 @@ fun MeetingMinutesScreen(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = "Ses kaynağı hazır: ${state.audioDisplayName.ifBlank { "Toplantı Kaydı" }}",
+                                            text = "Ses kaynağı hazır",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = accent,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        IconButton(
+                                            onClick = onClearAudio,
+                                            modifier = Modifier.testTag("meeting_minutes_clear_audio_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Ses kaydını kaldır",
+                                                tint = accent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (state.isRecordingAudio) {
-                                    Button(
-                                        onClick = onStopRecordingAndAnalyze,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("meeting_minutes_stop_record_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Kaydı Durdur & Özetle", fontWeight = FontWeight.SemiBold)
-                                    }
-                                } else {
+                            if (state.isRecordingAudio) {
+                                Button(
+                                    onClick = onStopRecordingAndAnalyze,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("meeting_minutes_stop_record_button")
+                                ) {
+                                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Kaydı Durdur & Özetle", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Button(
                                         onClick = {
                                             val granted = ContextCompat.checkSelfPermission(
@@ -367,42 +440,113 @@ fun MeetingMinutesScreen(
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                                         shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
                                         modifier = Modifier
+                                            .weight(1f)
                                             .height(48.dp)
                                             .testTag("meeting_minutes_record_button")
                                     ) {
-                                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Ses Kaydet")
+                                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Kaydet",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("meeting_minutes_pick_audio_button")
+                                    ) {
+                                        Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Ses Seç",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            galleryPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("meeting_minutes_pick_gallery_button")
+                                    ) {
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (!state.sourcePreviewPath.isNullOrBlank()) "Değiştir" else "Görsel",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
                                     }
                                 }
+                            }
 
-                                OutlinedButton(
-                                    onClick = { audioPicker.launch(arrayOf("audio/*")) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("meeting_minutes_pick_audio_button")
-                                ) {
-                                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Ses Seç")
+                            val linkedDoc = remember(state.linkedDocumentId, state.documentId, allDocuments) {
+                                val targetId = state.linkedDocumentId ?: state.documentId
+                                targetId?.let { id ->
+                                    allDocuments.firstOrNull { it.document.id == id && it.document.deletedAt == null }
                                 }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("meeting_minutes_pick_gallery_button")
+                            }
+                            if (allDocuments.isNotEmpty() || linkedDoc != null) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (!state.sourcePreviewPath.isNullOrBlank()) "Görsel Değiştir" else "Görsel")
+                                    if (linkedDoc != null) {
+                                        FilterChip(
+                                            selected = true,
+                                            onClick = { onOpenLinkedDocument(linkedDoc.document.id) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Description,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "Bağlı: ${linkedDoc.document.title}",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("meeting_minutes_open_linked_doc")
+                                        )
+                                    }
+                                    if (allDocuments.isNotEmpty() && !state.activeRecordId.isNullOrBlank()) {
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { showLinkDocDialog = true },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Link,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = { Text(if (linkedDoc != null) "Belgeyi Değiştir" else "Belge Bağla") },
+                                            modifier = Modifier.testTag("meeting_minutes_link_doc_chip")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -472,7 +616,12 @@ fun MeetingMinutesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
@@ -613,21 +762,26 @@ fun MeetingMinutesScreen(
                     }
 
                     // Decisions card
-                    if (result.decisions.isNotEmpty()) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(Icons.Rounded.Handshake, contentDescription = null, tint = Color(0xFF0F766E))
                                         Text(
@@ -636,14 +790,32 @@ fun MeetingMinutesScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    result.decisions.forEach { decision ->
+                                    IconButton(
+                                        onClick = { editingDecisionIndex = -1 },
+                                        modifier = Modifier.testTag("meeting_decision_add_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Karar ekle",
+                                            tint = Color(0xFF0F766E)
+                                        )
+                                    }
+                                }
+                                if (result.decisions.isEmpty()) {
+                                    Text(
+                                        text = "PDF öncesi karar eklemek için + simgesine dokunun.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    result.decisions.forEachIndexed { decIdx, decision ->
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.Top
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .padding(top = 6.dp)
                                                     .size(7.dp)
                                                     .clip(CircleShape)
                                                     .background(Color(0xFF0F766E))
@@ -653,6 +825,17 @@ fun MeetingMinutesScreen(
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 modifier = Modifier.weight(1f)
                                             )
+                                            IconButton(
+                                                onClick = { editingDecisionIndex = decIdx },
+                                                modifier = Modifier.testTag("meeting_decision_edit_$decIdx")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = "Kararı düzenle",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -660,47 +843,47 @@ fun MeetingMinutesScreen(
                         }
                     }
 
-                    // Action items card with completion tracking & status filter
-                    if (result.actionItems.isNotEmpty()) {
-                        item {
-                            val totalActions = result.actionItems.size
-                            val doneCount = result.actionItems.indices.count { it in state.completedActionIndices }
-                            val progress = if (totalActions > 0) doneCount.toFloat() / totalActions.toFloat() else 0f
-                            val visibleIndices = result.actionItems.indices.filter { idx ->
-                                when (actionFilter) {
-                                    1 -> idx !in state.completedActionIndices
-                                    2 -> idx in state.completedActionIndices
-                                    else -> true
-                                }
+                    // Action items card with completion tracking, editing & status filter
+                    item {
+                        val totalActions = result.actionItems.size
+                        val doneCount = result.actionItems.indices.count { it in state.completedActionIndices }
+                        val progress = if (totalActions > 0) doneCount.toFloat() / totalActions.toFloat() else 0f
+                        val visibleIndices = result.actionItems.indices.filter { idx ->
+                            when (actionFilter) {
+                                1 -> idx !in state.completedActionIndices
+                                2 -> idx in state.completedActionIndices
+                                else -> true
                             }
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Checklist, contentDescription = null, tint = Color(0xFFD97706))
-                                        Text(
-                                            text = "Yapılacak Görevler",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                    Icon(Icons.Rounded.Checklist, contentDescription = null, tint = Color(0xFFD97706))
+                                    Text(
+                                        text = "Yapılacak Görevler",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (totalActions > 0) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
                                             color = if (doneCount == totalActions) Color(0xFF15803D).copy(alpha = 0.14f)
                                             else Color(0xFFD97706).copy(alpha = 0.14f)
                                         ) {
                                             Text(
-                                                text = "$doneCount/$totalActions tamamlandı",
+                                                text = "$doneCount/$totalActions",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (doneCount == totalActions) Color(0xFF15803D) else Color(0xFFB45309),
@@ -708,6 +891,24 @@ fun MeetingMinutesScreen(
                                             )
                                         }
                                     }
+                                    IconButton(
+                                        onClick = { editingActionIndex = -1 },
+                                        modifier = Modifier.testTag("meeting_action_add_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Görev ekle",
+                                            tint = Color(0xFFD97706)
+                                        )
+                                    }
+                                }
+                                if (totalActions == 0) {
+                                    Text(
+                                        text = "PDF öncesi görev eklemek için + simgesine dokunun.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
 
                                     LinearProgressIndicator(
                                         progress = { progress },
@@ -791,6 +992,17 @@ fun MeetingMinutesScreen(
                                                     }
                                                 }
                                                 IconButton(
+                                                    onClick = { editingActionIndex = actIdx },
+                                                    modifier = Modifier.testTag("meeting_action_edit_$actIdx")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Edit,
+                                                        contentDescription = "Görevi düzenle",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
                                                     onClick = {
                                                         val notes = buildList {
                                                             if (item.owner.isNotBlank()) add("Sorumlu: ${item.owner}")
@@ -812,18 +1024,39 @@ fun MeetingMinutesScreen(
                                     val calendarEventsCount = remember(result) {
                                         CalendarEventHelper.buildMeetingCalendarEvents(result).size
                                     }
-                                    if (calendarEventsCount > 0) {
-                                        OutlinedButton(
-                                            onClick = onExportAllToCalendarIcs,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("meeting_export_all_calendar_ics_button")
+                                    if (calendarEventsCount > 0 || onCreateReminder != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(Icons.Rounded.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Tüm Karar & Görevleri Takvime Bağla ($calendarEventsCount)")
+                                            if (calendarEventsCount > 0) {
+                                                OutlinedButton(
+                                                    onClick = onExportAllToCalendarIcs,
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("meeting_export_all_calendar_ics_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Takvim ($calendarEventsCount)", maxLines = 1)
+                                                }
+                                            }
+                                            if (onCreateReminder != null) {
+                                                OutlinedButton(
+                                                    onClick = onCreateReminder,
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("meeting_minutes_create_reminder_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Hatırlatıcı Kur", maxLines = 1)
+                                                }
+                                            }
                                         }
                                     }
                                     if (state.documentId != null) {
@@ -899,12 +1132,33 @@ fun MeetingMinutesScreen(
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(
-                                                        text = seg.speaker,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = segColor
-                                                    )
+                                                    Surface(
+                                                        onClick = { renamingSpeakerName = seg.speaker },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = segColor.copy(alpha = 0.12f),
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("meeting_speaker_rename_chip_${seg.speaker}")
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = seg.speaker,
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = segColor
+                                                            )
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Edit,
+                                                                contentDescription = "Konuşmacı adını değiştir",
+                                                                tint = segColor,
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                        }
+                                                    }
                                                     if (seg.timestamp.isNotBlank()) {
                                                         val targetMs = remember(seg.timestamp) {
                                                             parseTimestampToMillis(seg.timestamp)
@@ -993,8 +1247,8 @@ fun MeetingMinutesScreen(
                                     onClick = {
                                         val txt = onBuildExportText()
                                         if (txt.isNotBlank()) {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Toplantı Özeti", txt))
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Toplantı Özeti", txt))
                                             Toast.makeText(context, "Özet kopyalandı", Toast.LENGTH_SHORT).show()
                                         }
                                     },
@@ -1026,5 +1280,203 @@ fun MeetingMinutesScreen(
                 }
             }
         }
+    }
+
+    val activeResult = state.result
+    if (activeResult != null && showEditHeaderDialog) {
+        EditMeetingHeaderDialog(
+            result = activeResult,
+            onDismiss = { showEditHeaderDialog = false },
+            onSave = { title, summary, nextDate ->
+                onUpdateResult(
+                    activeResult.copy(title = title, summary = summary, nextMeetingDate = nextDate),
+                    null
+                )
+                showEditHeaderDialog = false
+            }
+        )
+    }
+
+    val decIdx = editingDecisionIndex
+    if (activeResult != null && decIdx != null) {
+        val isNew = decIdx < 0
+        EditMeetingDecisionDialog(
+            initialText = if (isNew) "" else activeResult.decisions.getOrNull(decIdx).orEmpty(),
+            isNew = isNew,
+            onDismiss = { editingDecisionIndex = null },
+            onSave = { newText ->
+                val updated = if (isNew) {
+                    addMeetingDecision(activeResult, newText)
+                } else {
+                    updateMeetingDecision(activeResult, decIdx, newText)
+                }
+                onUpdateResult(updated, null)
+                editingDecisionIndex = null
+            },
+            onDelete = if (!isNew) {
+                {
+                    onUpdateResult(removeMeetingDecision(activeResult, decIdx), null)
+                    editingDecisionIndex = null
+                }
+            } else null
+        )
+    }
+
+    val actEditIdx = editingActionIndex
+    if (activeResult != null && actEditIdx != null) {
+        val isNew = actEditIdx < 0
+        EditMeetingActionItemDialog(
+            initialItem = if (isNew) MeetingActionItem("", "", "") else activeResult.actionItems.getOrNull(actEditIdx) ?: MeetingActionItem("", "", ""),
+            isNew = isNew,
+            onDismiss = { editingActionIndex = null },
+            onSave = { savedItem ->
+                val updatedActions = if (isNew) {
+                    activeResult.actionItems + savedItem
+                } else {
+                    activeResult.actionItems.toMutableList().apply {
+                        if (actEditIdx in indices) this[actEditIdx] = savedItem
+                    }
+                }
+                onUpdateResult(activeResult.copy(actionItems = updatedActions), null)
+                editingActionIndex = null
+            },
+            onDelete = if (!isNew) {
+                {
+                    val updatedActions = activeResult.actionItems.filterIndexed { i, _ -> i != actEditIdx }
+                    val remapped = remapCompletedIndicesAfterRemoval(state.completedActionIndices, actEditIdx)
+                    onUpdateResult(activeResult.copy(actionItems = updatedActions), remapped)
+                    editingActionIndex = null
+                }
+            } else null
+        )
+    }
+
+    val speakerToRename = renamingSpeakerName
+    if (activeResult != null && speakerToRename != null) {
+        val segCount = activeResult.speakerTranscript.count { it.speaker.trim() == speakerToRename.trim() }
+        RenameMeetingSpeakerDialog(
+            currentName = speakerToRename,
+            segmentCount = segCount,
+            onDismiss = { renamingSpeakerName = null },
+            onSave = { newName ->
+                onUpdateResult(renameMeetingSpeaker(activeResult, speakerToRename, newName), null)
+                renamingSpeakerName = null
+            }
+        )
+    }
+
+    if (showLinkDocDialog) {
+        val activeDocs = remember(allDocuments) {
+            allDocuments.filter { it.document.deletedAt == null }
+        }
+        var docQuery by remember { mutableStateOf("") }
+        val filteredDocs = remember(activeDocs, docQuery) {
+            val q = normalizeTurkishSearch(docQuery)
+            if (q.isEmpty()) activeDocs
+            else activeDocs.filter { normalizeTurkishSearch(it.document.title).contains(q) }
+        }
+        AlertDialog(
+            onDismissRequest = { showLinkDocDialog = false },
+            title = { Text("Tutanağa Belge Bağla") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = docQuery,
+                        onValueChange = { docQuery = it },
+                        placeholder = { Text("Belge ara…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (state.linkedDocumentId != null) {
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        onLinkDocument(null)
+                                        showLinkDocDialog = false
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                ) {
+                                    Text("Bağlantıyı Kaldır")
+                                }
+                            }
+                        }
+                        items(filteredDocs, key = { it.document.id }) { docWithPages ->
+                            val selected = docWithPages.document.id == state.linkedDocumentId
+                            Surface(
+                                onClick = {
+                                    onLinkDocument(docWithPages.document.id)
+                                    showLinkDocDialog = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = docWithPages.document.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${docWithPages.pages.size} sayfa",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLinkDocDialog = false }) {
+                    Text("Kapat")
+                }
+            }
+        )
+    }
+}
+
+private val RECORDED_MEETING_FILE_REGEX = Regex(
+    "^Toplanti_Kaydi_(\\d{4})(\\d{2})(\\d{2})_(\\d{2})(\\d{2})(\\d{2})?.*$"
+)
+
+internal fun formatMeetingAudioDisplayName(rawName: String): String {
+    val clean = rawName.trim()
+    if (clean.isBlank()) return "Sesli Toplantı Kaydı"
+    val match = RECORDED_MEETING_FILE_REGEX.matchEntire(clean)
+    return if (match != null) {
+        val (y, m, d, hh, mm) = match.destructured
+        "Ses Kaydı • $d.$m.$y $hh:$mm"
+    } else {
+        clean.substringBeforeLast('.').ifBlank { clean }
     }
 }

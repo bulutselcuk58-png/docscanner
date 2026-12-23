@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -53,8 +54,12 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.ContactPhone
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -69,6 +74,8 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -82,16 +89,21 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -99,6 +111,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -106,11 +119,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -136,6 +151,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.backup.FirestoreSyncUiState
 import com.example.data.AppSettings
 import com.example.data.DocumentWithPages
 import com.example.data.FolderEntity
@@ -144,12 +160,19 @@ import com.example.scanner.DateFilter
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentChecklistItem
 import com.example.scanner.DocumentWorkflowStatus
+import com.example.scanner.DuplicateDocumentGroup
+import com.example.scanner.MonthlyBudgetAlert
 import com.example.scanner.SavedMeetingRecord
 import com.example.scanner.ScanFilter
 import com.example.scanner.ScanWorkflowPreset
 import com.example.scanner.SortOrder
+import com.example.scanner.StorageHygieneHelper
+import com.example.scanner.computeMonthlyBudgetAlert
 import com.example.scanner.parseFlexibleAmount
 import com.example.ui.components.AdvancedFilterSheet
+import com.example.ui.components.HomeBatchOcrBanner
+import com.example.ui.components.HomeStaleBackupBanner
+import com.example.ui.components.shouldShowStaleBackupReminder
 import com.example.ui.theme.FavoriteGold
 import com.example.viewmodel.OcrIndexUiState
 import java.io.File
@@ -196,6 +219,9 @@ fun HomeScreen(
     missingOcrCount: Int = 0,
     ocrIndexState: OcrIndexUiState = OcrIndexUiState(),
     onIndexMissingOcr: () -> Unit = {},
+    onCancelIndexMissingOcr: () -> Unit = {},
+    onOpenBackup: () -> Unit = {},
+    onDismissStaleBackupReminder: () -> Unit = {},
     allDocuments: List<DocumentWithPages> = emptyList(),
     allChecklists: Map<Long, List<DocumentChecklistItem>> = emptyMap(),
     allStatuses: Map<Long, DocumentWorkflowStatus> = emptyMap(),
@@ -227,21 +253,39 @@ fun HomeScreen(
     onOpenArchiveStats: () -> Unit = {},
     onOpenQuizStudio: () -> Unit = {},
     onOpenCatalogPdf: () -> Unit = {},
+    onMoveDocumentToFolder: (Long, Long?) -> Unit = { _, _ -> },
+    onUpdateDocumentTags: (Long, List<String>) -> Unit = { _, _ -> },
+    onCreateFolder: (String) -> Unit = {},
+    recentToolIds: List<String> = emptyList(),
+    onOpenToolById: (String) -> Unit = {},
+    onClearRecentTools: () -> Unit = {},
+    lockedDocCount: Int = 0,
+    firestoreSyncState: FirestoreSyncUiState = FirestoreSyncUiState(),
+    onOpenVault: () -> Unit = {},
+    onOpenCloudArchive: () -> Unit = {},
+    onTriggerCloudSync: () -> Unit = {},
+    onTrashDuplicateDocuments: (List<DocumentWithPages>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var isSearchVisible by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var pendingDeleteDoc by remember { mutableStateOf<DocumentWithPages?>(null) }
+    var quickFolderDoc by remember { mutableStateOf<DocumentWithPages?>(null) }
+    var quickTagsDoc by remember { mutableStateOf<DocumentWithPages?>(null) }
     var showPendingTasksSheet by remember { mutableStateOf(false) }
     var showPendingDocsSheet by remember { mutableStateOf(false) }
     var showWorkflowManagerDialog by remember { mutableStateOf(false) }
     var editingWorkflowPreset by remember { mutableStateOf<ScanWorkflowPreset?>(null) }
     var showCreateWorkflowDialog by remember { mutableStateOf(false) }
     var showWorkspaceDetails by remember { mutableStateOf(false) }
+    var showDuplicatesDialog by remember { mutableStateOf(false) }
 
     val sourceDocsForSummary = remember(allDocuments, documents) {
         if (allDocuments.isNotEmpty()) allDocuments else documents
+    }
+    val duplicateGroups = remember(sourceDocsForSummary) {
+        StorageHygieneHelper.findDuplicateDocumentGroupsInMemory(sourceDocsForSummary)
     }
     val docsById = remember(sourceDocsForSummary) {
         sourceDocsForSummary.associateBy { it.document.id }
@@ -483,7 +527,7 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = ocrIndexState.isIndexing,
                                     onClick = {
-                                        if (!ocrIndexState.isIndexing) onIndexMissingOcr()
+                                        if (ocrIndexState.isIndexing) onCancelIndexMissingOcr() else onIndexMissingOcr()
                                     },
                                     leadingIcon = {
                                         if (ocrIndexState.isIndexing) {
@@ -502,9 +546,9 @@ fun HomeScreen(
                                     label = {
                                         Text(
                                             text = if (ocrIndexState.isIndexing) {
-                                                "İndeksleniyor (${ocrIndexState.currentDoc}/${ocrIndexState.totalDocs})"
+                                                "Durdur (${ocrIndexState.currentDoc}/${ocrIndexState.totalDocs})"
                                             } else {
-                                                "Eksik OCR İndeksle ($missingOcrCount)"
+                                                "Eksik OCR Tara ($missingOcrCount)"
                                             },
                                             style = MaterialTheme.typography.labelSmall
                                         )
@@ -552,6 +596,24 @@ fun HomeScreen(
         val folderNamesById = remember(folders) {
             folders.associate { it.id to it.name }
         }
+        val lastAnyBackupAtMs = maxOf(settings.lastBackupAt, settings.lastFirestoreSyncAt)
+        val reminderNowMs = remember(
+            settings.lastBackupAt,
+            settings.lastFirestoreSyncAt,
+            settings.staleBackupReminderDismissedAt,
+            sourceDocsForSummary.size
+        ) { System.currentTimeMillis() }
+        val showStaleBackupBanner = shouldShowStaleBackupReminder(
+            docCount = sourceDocsForSummary.size,
+            lastBackupAtMs = lastAnyBackupAtMs,
+            dismissedAtMs = settings.staleBackupReminderDismissedAt,
+            nowMs = reminderNowMs,
+            staleThresholdDays = settings.backupReminderDays
+        )
+        val showBatchOcrBanner = ocrIndexState.isIndexing || missingOcrCount > 0
+        val monthlyBudgetAlert = remember(monthlySpendTotal, settings.monthlyReceiptBudgetLimit) {
+            computeMonthlyBudgetAlert(monthlySpendTotal, settings.monthlyReceiptBudgetLimit)
+        }
 
         Box(
             modifier = Modifier
@@ -578,6 +640,9 @@ fun HomeScreen(
                         HomeFastAccessDock(
                             usageProfile = usageProfile,
                             presets = workflowPresets,
+                            recentToolIds = recentToolIds,
+                            onOpenToolById = onOpenToolById,
+                            onClearRecentTools = onClearRecentTools,
                             onScanSingle = { onStartScan(CaptureMode.SINGLE) },
                             onScanBatch = { onStartScan(CaptureMode.BATCH) },
                             onImportGallery = {
@@ -595,6 +660,46 @@ fun HomeScreen(
                             onAddPreset = { showCreateWorkflowDialog = true },
                             onManagePresets = { showWorkflowManagerDialog = true }
                         )
+                    }
+
+                    if (showBatchOcrBanner) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            HomeBatchOcrBanner(
+                                missingOcrCount = missingOcrCount,
+                                ocrIndexState = ocrIndexState,
+                                onStartBatchOcr = onIndexMissingOcr,
+                                onCancelBatchOcr = onCancelIndexMissingOcr
+                            )
+                        }
+                    }
+
+                    if (showStaleBackupBanner) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            HomeStaleBackupBanner(
+                                lastBackupAtMs = lastAnyBackupAtMs,
+                                nowMs = reminderNowMs,
+                                onOpenBackup = onOpenBackup,
+                                onDismiss = onDismissStaleBackupReminder
+                            )
+                        }
+                    }
+
+                    if (monthlyBudgetAlert != null) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            HomeBudgetAlertBanner(
+                                alert = monthlyBudgetAlert,
+                                onOpenReceiptReport = onOpenReceiptReport
+                            )
+                        }
+                    }
+
+                    if (duplicateGroups.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            HomeDuplicateDocsBanner(
+                                groups = duplicateGroups,
+                                onReview = { showDuplicatesDialog = true }
+                            )
+                        }
                     }
 
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -632,11 +737,25 @@ fun HomeScreen(
                         )
                     }
 
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        HomeSecurityCloudSummaryCard(
+                            lockedDocCount = lockedDocCount,
+                            settings = settings,
+                            firestoreSyncState = firestoreSyncState,
+                            lastAnyBackupAtMs = lastAnyBackupAtMs,
+                            onOpenVault = onOpenVault,
+                            onOpenCloudArchive = onOpenCloudArchive,
+                            onTriggerCloudSync = onTriggerCloudSync,
+                            onOpenBackup = onOpenBackup
+                        )
+                    }
+
                     if (recentDocs.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             HomeRecentDocsStrip(
                                 recentDocs = recentDocs,
                                 onOpenDocument = onOpenDocument,
+                                onSharePdf = onSharePdf,
                                 onClearRecent = onClearRecentDocs
                             )
                         }
@@ -695,6 +814,8 @@ fun HomeScreen(
                                 onClick = { onOpenDocument(doc.document.id) },
                                 onTogglePin = { onTogglePin(doc) },
                                 onToggleFavorite = { onToggleFavorite(doc) },
+                                onMoveToFolder = { quickFolderDoc = doc },
+                                onEditTags = { quickTagsDoc = doc },
                                 onSharePdf = { onSharePdf(doc) },
                                 onDelete = { pendingDeleteDoc = doc }
                             )
@@ -718,6 +839,9 @@ fun HomeScreen(
                         HomeFastAccessDock(
                             usageProfile = usageProfile,
                             presets = workflowPresets,
+                            recentToolIds = recentToolIds,
+                            onOpenToolById = onOpenToolById,
+                            onClearRecentTools = onClearRecentTools,
                             onScanSingle = { onStartScan(CaptureMode.SINGLE) },
                             onScanBatch = { onStartScan(CaptureMode.BATCH) },
                             onImportGallery = {
@@ -735,6 +859,46 @@ fun HomeScreen(
                             onAddPreset = { showCreateWorkflowDialog = true },
                             onManagePresets = { showWorkflowManagerDialog = true }
                         )
+                    }
+
+                    if (showBatchOcrBanner) {
+                        item {
+                            HomeBatchOcrBanner(
+                                missingOcrCount = missingOcrCount,
+                                ocrIndexState = ocrIndexState,
+                                onStartBatchOcr = onIndexMissingOcr,
+                                onCancelBatchOcr = onCancelIndexMissingOcr
+                            )
+                        }
+                    }
+
+                    if (showStaleBackupBanner) {
+                        item {
+                            HomeStaleBackupBanner(
+                                lastBackupAtMs = lastAnyBackupAtMs,
+                                nowMs = reminderNowMs,
+                                onOpenBackup = onOpenBackup,
+                                onDismiss = onDismissStaleBackupReminder
+                            )
+                        }
+                    }
+
+                    if (monthlyBudgetAlert != null) {
+                        item {
+                            HomeBudgetAlertBanner(
+                                alert = monthlyBudgetAlert,
+                                onOpenReceiptReport = onOpenReceiptReport
+                            )
+                        }
+                    }
+
+                    if (duplicateGroups.isNotEmpty()) {
+                        item {
+                            HomeDuplicateDocsBanner(
+                                groups = duplicateGroups,
+                                onReview = { showDuplicatesDialog = true }
+                            )
+                        }
                     }
 
                     item {
@@ -772,11 +936,25 @@ fun HomeScreen(
                         )
                     }
 
+                    item {
+                        HomeSecurityCloudSummaryCard(
+                            lockedDocCount = lockedDocCount,
+                            settings = settings,
+                            firestoreSyncState = firestoreSyncState,
+                            lastAnyBackupAtMs = lastAnyBackupAtMs,
+                            onOpenVault = onOpenVault,
+                            onOpenCloudArchive = onOpenCloudArchive,
+                            onTriggerCloudSync = onTriggerCloudSync,
+                            onOpenBackup = onOpenBackup
+                        )
+                    }
+
                     if (recentDocs.isNotEmpty()) {
                         item {
                             HomeRecentDocsStrip(
                                 recentDocs = recentDocs,
                                 onOpenDocument = onOpenDocument,
+                                onSharePdf = onSharePdf,
                                 onClearRecent = onClearRecentDocs
                             )
                         }
@@ -835,6 +1013,8 @@ fun HomeScreen(
                                 onClick = { onOpenDocument(doc.document.id) },
                                 onTogglePin = { onTogglePin(doc) },
                                 onToggleFavorite = { onToggleFavorite(doc) },
+                                onMoveToFolder = { quickFolderDoc = doc },
+                                onEditTags = { quickTagsDoc = doc },
                                 onSharePdf = { onSharePdf(doc) },
                                 onDelete = { pendingDeleteDoc = doc }
                             )
@@ -866,6 +1046,111 @@ fun HomeScreen(
             dismissButton = {
                 TextButton(onClick = { pendingDeleteDoc = null }) {
                     Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    quickFolderDoc?.let { target ->
+        HomeQuickFolderPickerDialog(
+            docTitle = target.document.title,
+            currentFolderId = target.document.folderId,
+            folders = folders,
+            onCreateFolder = onCreateFolder,
+            onSelectFolder = { folderId ->
+                onMoveDocumentToFolder(target.document.id, folderId)
+                quickFolderDoc = null
+            },
+            onDismiss = { quickFolderDoc = null }
+        )
+    }
+
+    quickTagsDoc?.let { target ->
+        HomeQuickTagsEditorDialog(
+            docTitle = target.document.title,
+            initialTags = target.document.tagList,
+            availableTags = availableTags,
+            onSave = { updatedTags ->
+                onUpdateDocumentTags(target.document.id, updatedTags)
+                quickTagsDoc = null
+            },
+            onDismiss = { quickTagsDoc = null }
+        )
+    }
+
+    if (showDuplicatesDialog && duplicateGroups.isNotEmpty()) {
+        val docsToTrash = remember(duplicateGroups) {
+            duplicateGroups.flatMap { group ->
+                val sorted = group.documents.map { it.docWithPages }.sortedByDescending { it.document.createdAt }
+                sorted.drop(1)
+            }.distinctBy { it.document.id }
+        }
+        AlertDialog(
+            onDismissRequest = { showDuplicatesDialog = false },
+            title = { Text("Yinelenen Belgeler (${docsToTrash.size} Kopya)") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Her grupta en yeni tarama korunur; eski kopyalar çöp kutusuna taşınır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    duplicateGroups.take(6).forEach { group ->
+                        val newest = group.documents.map { it.docWithPages }.maxByOrNull { it.document.createdAt }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = newest?.document?.title ?: "Benzer Belge Grubu",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${group.documents.size} kopya • ${group.reason}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (duplicateGroups.size > 6) {
+                        Text(
+                            text = "+${duplicateGroups.size - 6} grup daha",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onTrashDuplicateDocuments(docsToTrash)
+                        showDuplicatesDialog = false
+                    },
+                    enabled = docsToTrash.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("home_duplicates_trash_confirm")
+                ) {
+                    Text("En Yeniyi Tut, ${docsToTrash.size} Kopyayı Çöpe At")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDuplicatesDialog = false }) {
+                    Text("Vazgeç")
                 }
             }
         )
@@ -1214,6 +1499,9 @@ fun HomeScreen(
 private fun HomeFastAccessDock(
     usageProfile: String,
     presets: List<ScanWorkflowPreset>,
+    recentToolIds: List<String> = emptyList(),
+    onOpenToolById: (String) -> Unit = {},
+    onClearRecentTools: () -> Unit = {},
     onScanSingle: () -> Unit,
     onScanBatch: () -> Unit,
     onImportGallery: () -> Unit,
@@ -1432,6 +1720,57 @@ private fun HomeFastAccessDock(
                     },
                     modifier = Modifier.testTag("quick_all_tools_button")
                 )
+            }
+        }
+
+        if (recentToolIds.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("home_recent_tools_row")
+            ) {
+                item(key = "recent_tools_label") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(end = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Son Araçlar:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                items(recentToolIds.take(5), key = { "recent_tool_$it" }) { toolId ->
+                    val (label, icon) = resolveHomeRecentToolMeta(toolId)
+                    AssistChip(
+                        onClick = { onOpenToolById(toolId) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        leadingIcon = {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                        },
+                        modifier = Modifier.testTag("home_recent_tool_$toolId")
+                    )
+                }
+                item(key = "recent_tools_clear") {
+                    TextButton(
+                        onClick = onClearRecentTools,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_clear_recent_tools")
+                    ) {
+                        Text("Temizle", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
         }
     }
@@ -1984,13 +2323,18 @@ private fun HomeUpcomingDeadlinesStrip(
 private fun HomeRecentDocsStrip(
     recentDocs: List<DocumentWithPages>,
     onOpenDocument: (Long) -> Unit,
+    onSharePdf: (DocumentWithPages) -> Unit,
     onClearRecent: () -> Unit
 ) {
+    if (recentDocs.isEmpty()) return
+    val topRecent = recentDocs.first()
+    val otherRecents = recentDocs.drop(1)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 2.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2008,7 +2352,7 @@ private fun HomeRecentDocsStrip(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = "Son Açılanlar • Devam Et",
+                    text = "Hızlı Devam Et",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -2023,71 +2367,166 @@ private fun HomeRecentDocsStrip(
             }
         }
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.testTag("home_recent_docs_strip")
+        // Featured Fast-Resume Card for latest opened document
+        val topCategory = DocumentCategory.fromKey(topRecent.document.categoryKey).label
+        Surface(
+            onClick = { onOpenDocument(topRecent.document.id) },
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_recent_highlight_card_${topRecent.document.id}")
         ) {
-            items(recentDocs, key = { "rec_${it.document.id}" }) { doc ->
-                val catLabel = DocumentCategory.fromKey(doc.document.categoryKey).label
-                Surface(
-                    onClick = { onOpenDocument(doc.document.id) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .width(196.dp)
-                        .testTag("home_recent_doc_card_${doc.document.id}")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val cover = topRecent.coverPath
+                if (cover != null && File(cover).exists()) {
+                    AsyncImage(
+                        model = File(cover),
+                        contentDescription = topRecent.document.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 44.dp, height = 56.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 44.dp, height = 56.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val cover = doc.coverPath
-                        if (cover != null && File(cover).exists()) {
-                            AsyncImage(
-                                model = File(cover),
-                                contentDescription = doc.document.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(width = 36.dp, height = 46.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 36.dp, height = 46.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = doc.document.title,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "$catLabel • ${doc.pages.size} syf",
+                                text = "Devam Et",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
+                        }
+                        Text(
+                            text = "$topCategory • ${topRecent.pages.size} syf",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        text = topRecent.document.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { onSharePdf(topRecent) },
+                    modifier = Modifier.testTag("home_recent_highlight_share")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureAsPdf,
+                        contentDescription = "PDF Paylaş",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        if (otherRecents.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.testTag("home_recent_docs_strip")
+            ) {
+                items(otherRecents, key = { "rec_${it.document.id}" }) { doc ->
+                    val catLabel = DocumentCategory.fromKey(doc.document.categoryKey).label
+                    Surface(
+                        onClick = { onOpenDocument(doc.document.id) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .width(196.dp)
+                            .testTag("home_recent_doc_card_${doc.document.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val cover = doc.coverPath
+                            if (cover != null && File(cover).exists()) {
+                                AsyncImage(
+                                    model = File(cover),
+                                    contentDescription = doc.document.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 36.dp, height = 46.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 36.dp, height = 46.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = doc.document.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$catLabel • ${doc.pages.size} syf",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -2199,6 +2638,8 @@ private fun DocumentGridCard(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onEditTags: () -> Unit,
     onSharePdf: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -2394,6 +2835,14 @@ private fun DocumentGridCard(
                             menuExpanded = false
                             onToggleFavorite()
                         },
+                        onMoveToFolder = {
+                            menuExpanded = false
+                            onMoveToFolder()
+                        },
+                        onEditTags = {
+                            menuExpanded = false
+                            onEditTags()
+                        },
                         onSharePdf = {
                             menuExpanded = false
                             onSharePdf()
@@ -2441,6 +2890,8 @@ private fun DocumentListCard(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onEditTags: () -> Unit,
     onSharePdf: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -2627,6 +3078,14 @@ private fun DocumentListCard(
                         menuExpanded = false
                         onToggleFavorite()
                     },
+                    onMoveToFolder = {
+                        menuExpanded = false
+                        onMoveToFolder()
+                    },
+                    onEditTags = {
+                        menuExpanded = false
+                        onEditTags()
+                    },
                     onSharePdf = {
                         menuExpanded = false
                         onSharePdf()
@@ -2649,6 +3108,8 @@ private fun DocumentActionMenu(
     onDismiss: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onEditTags: () -> Unit,
     onSharePdf: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -2675,6 +3136,16 @@ private fun DocumentActionMenu(
             onClick = onToggleFavorite
         )
         DropdownMenuItem(
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
+            text = { Text("Klasöre Taşı") },
+            onClick = onMoveToFolder
+        )
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Rounded.Tag, contentDescription = null) },
+            text = { Text("Etiketleri Düzenle") },
+            onClick = onEditTags
+        )
+        DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
             text = { Text("PDF Olarak Paylaş") },
             onClick = onSharePdf
@@ -2691,6 +3162,196 @@ private fun DocumentActionMenu(
             onClick = onDelete
         )
     }
+}
+
+@Composable
+private fun HomeQuickFolderPickerDialog(
+    docTitle: String,
+    currentFolderId: Long?,
+    folders: List<FolderEntity>,
+    onCreateFolder: (String) -> Unit,
+    onSelectFolder: (Long?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newFolderName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Klasöre Taşı") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = docTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it },
+                        placeholder = { Text("Yeni klasör…") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_folder_input")
+                    )
+                    IconButton(
+                        onClick = {
+                            val clean = newFolderName.trim()
+                            if (clean.isNotEmpty()) {
+                                onCreateFolder(clean)
+                                newFolderName = ""
+                            }
+                        },
+                        enabled = newFolderName.isNotBlank(),
+                        modifier = Modifier.testTag("home_quick_folder_create_btn")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Yeni klasör ekle", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                HorizontalDivider()
+                Surface(
+                    onClick = { onSelectFolder(null) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (currentFolderId == null) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Ana Klasör (Klasörsüz)")
+                    }
+                }
+                folders.forEach { folder ->
+                    Surface(
+                        onClick = { onSelectFolder(folder.id) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (currentFolderId == folder.id) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(folder.name)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Kapat") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeQuickTagsEditorDialog(
+    docTitle: String,
+    initialTags: List<String>,
+    availableTags: List<String>,
+    onSave: (List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val presetTags = remember { listOf("Acil", "Ödendi", "Muhasebe", "Resmi", "Arşiv") }
+    var selectedTags by remember(initialTags) { mutableStateOf(initialTags.toSet()) }
+    var customInput by remember { mutableStateOf("") }
+    val allOptions = remember(selectedTags, availableTags) {
+        (presetTags + availableTags + selectedTags).distinct()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Etiketleri Düzenle") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = docTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customInput,
+                        onValueChange = { customInput = it },
+                        placeholder = { Text("Yeni etiket…") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_tags_input")
+                    )
+                    TextButton(
+                        onClick = {
+                            val clean = customInput.trim().replace(",", "")
+                            if (clean.isNotEmpty()) {
+                                selectedTags = selectedTags + clean
+                                customInput = ""
+                            }
+                        },
+                        enabled = customInput.isNotBlank()
+                    ) { Text("Ekle") }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    allOptions.forEach { tag ->
+                        val isSel = selectedTags.any { it.equals(tag, ignoreCase = true) }
+                        FilterChip(
+                            selected = isSel,
+                            onClick = {
+                                selectedTags = if (isSel) {
+                                    selectedTags.filterNot { it.equals(tag, ignoreCase = true) }.toSet()
+                                } else {
+                                    selectedTags + tag
+                                }
+                            },
+                            label = { Text("#$tag") }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val pending = customInput.trim().replace(",", "")
+                    val finalList = if (pending.isNotEmpty()) (selectedTags + pending).toList() else selectedTags.toList()
+                    onSave(finalList)
+                },
+                modifier = Modifier.testTag("home_quick_tags_save_button")
+            ) { Text("Kaydet") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("İptal") }
+        }
+    )
 }
 
 @Composable
@@ -2784,37 +3445,12 @@ internal fun buildOcrSearchSnippet(
     query: String,
     highlightColor: Color,
     highlightBg: Color
-): AnnotatedString? {
-    val q = query.trim()
-    if (q.isBlank() || extractedText.isBlank()) return null
-    val flat = extractedText.replace(Regex("\\s+"), " ").trim()
-    val matchIdx = flat.indexOf(q, ignoreCase = true)
-    if (matchIdx < 0) return null
-
-    val start = (matchIdx - 28).coerceAtLeast(0)
-    val end = (matchIdx + q.length + 46).coerceAtMost(flat.length)
-    val prefix = if (start > 0) "…" else ""
-    val suffix = if (end < flat.length) "…" else ""
-    val body = flat.substring(start, end)
-    val snippet = "$prefix$body$suffix"
-    val hlStart = prefix.length + (matchIdx - start)
-    val hlEnd = (hlStart + q.length).coerceAtMost(snippet.length)
-
-    return buildAnnotatedString {
-        append(snippet)
-        if (hlStart in 0 until hlEnd) {
-            addStyle(
-                style = SpanStyle(
-                    fontWeight = FontWeight.Bold,
-                    color = highlightColor,
-                    background = highlightBg
-                ),
-                start = hlStart,
-                end = hlEnd
-            )
-        }
-    }
-}
+): AnnotatedString? = com.example.ui.components.buildTurkishOcrSearchSnippet(
+    extractedText = extractedText,
+    query = query,
+    highlightColor = highlightColor,
+    highlightBg = highlightBg
+)
 
 @Composable
 private fun HomeDailyControlCard(
@@ -3218,4 +3854,335 @@ private fun HomeUsageProfileStrip(
         }
     }
 }
+
+private fun resolveHomeRecentToolMeta(toolId: String): Pair<String, ImageVector> = when (toolId) {
+    "archive_assistant" -> "Arşiv Asistanı" to Icons.Rounded.AutoAwesome
+    "receipts" -> "Harcama Raporu" to Icons.Rounded.ReceiptLong
+    "cloud_archive" -> "Bulut Arşivi" to Icons.Rounded.CloudDone
+    "backup" -> "Yedekle" to Icons.Rounded.CloudSync
+    "vault" -> "Gizli Kasa" to Icons.Rounded.Lock
+    "hygiene" -> "Depo Temizliği" to Icons.Rounded.ContentCopy
+    "reminders" -> "Hatırlatıcılar" to Icons.Rounded.NotificationsActive
+    "expiry" -> "Son Kullanma" to Icons.Rounded.EventAvailable
+    "control_center" -> "Kontrol Merkezi" to Icons.Rounded.Checklist
+    "archive_stats" -> "İstatistikler" to Icons.Rounded.BarChart
+    "inventory" -> "Envanter" to Icons.Rounded.Inventory2
+    "contacts_directory" -> "Kartvizit Rehberi" to Icons.Rounded.ContactPhone
+    "template_library" -> "Dilekçeler" to Icons.Rounded.Description
+    "signatures" -> "İmzalar" to Icons.Rounded.Draw
+    "smart_redact" -> "Sansürleme" to Icons.Rounded.PrivacyTip
+    "contract" -> "Sözleşme Risk" to Icons.Rounded.Gavel
+    "study" -> "Çalışma Kartları" to Icons.Rounded.School
+    "meeting" -> "Toplantı Özeti" to Icons.Rounded.History
+    "multi_doc_briefing" -> "Yönetici Brifingi" to Icons.Rounded.Description
+    "pdf_merge" -> "PDF Birleştir" to Icons.Rounded.PictureAsPdf
+    "pdf_split" -> "PDF Böl" to Icons.Rounded.PictureAsPdf
+    "pdf_org" -> "PDF Düzenle" to Icons.Rounded.PictureAsPdf
+    "zip_export" -> "ZIP Paketi" to Icons.Rounded.Folder
+    else -> "Araç Aç" to Icons.Rounded.Apps
+}
+
+@Composable
+private fun HomeBudgetAlertBanner(
+    alert: MonthlyBudgetAlert,
+    onOpenReceiptReport: () -> Unit
+) {
+    val numFmt = remember {
+        NumberFormat.getNumberInstance(Locale("tr", "TR")).apply {
+            minimumFractionDigits = 0
+            maximumFractionDigits = 0
+        }
+    }
+    val tint = if (alert.isExceeded) MaterialTheme.colorScheme.error else Color(0xFFD97706)
+    Surface(
+        onClick = onOpenReceiptReport,
+        shape = RoundedCornerShape(14.dp),
+        color = tint.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.36f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_budget_alert_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (alert.isExceeded) {
+                        "Aylık Fiş Bütçesi Aşıldı (%${alert.percentUsed})"
+                    } else {
+                        "Aylık Bütçe Limitinin %${alert.percentUsed}'ine Ulaşıldı"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = tint
+                )
+                Text(
+                    text = "${numFmt.format(alert.monthlySpend)} / ${numFmt.format(alert.budgetLimit)} TL • Raporu aç",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = "Harcama raporuna git",
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeDuplicateDocsBanner(
+    groups: List<DuplicateDocumentGroup>,
+    onReview: () -> Unit
+) {
+    val extraCount = remember(groups) { groups.sumOf { (it.documents.size - 1).coerceAtLeast(0) } }
+    val tint = Color(0xFF0369A1)
+    Surface(
+        onClick = onReview,
+        shape = RoundedCornerShape(14.dp),
+        color = tint.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.30f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_duplicate_docs_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ContentCopy,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${groups.size} Grupta Yinelenen Belge ($extraCount Kopya)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = tint
+                )
+                Text(
+                    text = "En yeniyi tutup kopyaları çöpe taşımak için inceleyin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = "İncele",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = tint
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeSecurityCloudSummaryCard(
+    lockedDocCount: Int,
+    settings: AppSettings,
+    firestoreSyncState: FirestoreSyncUiState,
+    lastAnyBackupAtMs: Long,
+    onOpenVault: () -> Unit,
+    onOpenCloudArchive: () -> Unit,
+    onTriggerCloudSync: () -> Unit,
+    onOpenBackup: () -> Unit
+) {
+    val dateFmt = remember { SimpleDateFormat("d MMM HH:mm", Locale("tr", "TR")) }
+    val securityColor = if (settings.appLockEnabled && settings.hasPinSet) Color(0xFF15803D) else Color(0xFF475569)
+    val cloudColor = if (firestoreSyncState.isAuthenticated) Color(0xFF0284C7) else Color(0xFF64748B)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_security_cloud_summary_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = securityColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Güvenli Kasa & Bulut Özeti",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = if (lastAnyBackupAtMs > 0L) "Son: ${dateFmt.format(Date(lastAnyBackupAtMs))}" else "Yedek yok",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = onOpenVault,
+                    shape = RoundedCornerShape(12.dp),
+                    color = securityColor.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, securityColor.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_summary_vault_tile")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (settings.appLockEnabled && settings.hasPinSet) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = null,
+                            tint = securityColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Gizli Kasa: $lockedDocCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = securityColor,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = when {
+                                    settings.appLockEnabled && settings.biometricUnlockEnabled -> "PIN + Biyometrik"
+                                    settings.appLockEnabled && settings.hasPinSet -> "PIN Korumalı"
+                                    else -> "Kilit Açık"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        if (firestoreSyncState.isAuthenticated && !firestoreSyncState.isSyncing) {
+                            onOpenCloudArchive()
+                        } else {
+                            onOpenCloudArchive()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = cloudColor.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, cloudColor.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_summary_cloud_tile")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (firestoreSyncState.isAuthenticated) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                            contentDescription = null,
+                            tint = cloudColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (firestoreSyncState.isSyncing) {
+                                    "Eşitleniyor…"
+                                } else if (firestoreSyncState.isAuthenticated) {
+                                    "Bulut: ${firestoreSyncState.cloudDocuments.size}"
+                                } else {
+                                    "Bulut Bağlı Değil"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = cloudColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (firestoreSyncState.isAuthenticated) "Senkronize arşiv" else "Giriş için aç",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenBackup,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("home_summary_backup_button")
+                ) {
+                    Text("Yedekleme", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+                FilledTonalButton(
+                    onClick = {
+                        if (firestoreSyncState.isAuthenticated) onTriggerCloudSync()
+                        else onOpenCloudArchive()
+                    },
+                    enabled = !firestoreSyncState.isSyncing,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("home_summary_sync_button")
+                ) {
+                    Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (firestoreSyncState.isAuthenticated) "Buluta Eşitle" else "Buluta Bağlan",
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
 

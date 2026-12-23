@@ -1829,6 +1829,11 @@ private fun AiBudgetVatInsightsCard(
                     }
                 }
             }
+            Text(
+                text = "Bütçe limiti otomatik kaydedilir; %80 ve %100 aşımında ana ekranda uyarı gösterilir.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             if (budgetTargetAmount > 0.0) {
                 val ratio = (currentMonthSpend / budgetTargetAmount).toFloat().coerceIn(0f, 1.5f)

@@ -10,15 +10,14 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.core.FirebaseRuntimeHelper
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -52,7 +51,11 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit = {},
     scope: CoroutineScope
 ) {
-    val existing = Firebase.auth.currentUser
+    val firebaseAuth = FirebaseRuntimeHelper.safeFirebaseAuthOrNull(context) ?: run {
+        onUnauthenticated()
+        return
+    }
+    val existing = firebaseAuth.currentUser
     if (existing != null) {
         onAuthSuccess(existing)
         return
@@ -81,10 +84,10 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val authResult = Firebase.auth
+                val authResult = firebaseAuth
                     .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                     .await()
-                onAuthSuccess(authResult.user ?: Firebase.auth.currentUser)
+                onAuthSuccess(authResult.user ?: firebaseAuth.currentUser)
             } else {
                 onUnauthenticated()
             }
@@ -104,6 +107,10 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    val firebaseAuth = FirebaseRuntimeHelper.safeFirebaseAuthOrNull(context) ?: run {
+        onAuthError(FirebaseRuntimeHelper.FIREBASE_NOT_CONFIGURED_CLOUD_MESSAGE)
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Google oturumu başlatılamadı (Activity bağlamı bulunamadı).")
         return
@@ -111,7 +118,7 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In yapılandırması eksik: default_web_client_id bulunamadı.")
+        onAuthError("Google Sign-In yapılandırması eksik: güncel APK sürümünü kontrol edin.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -124,10 +131,10 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val authResult = Firebase.auth
+                val authResult = firebaseAuth
                     .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                     .await()
-                onAuthSuccess(authResult.user ?: Firebase.auth.currentUser)
+                onAuthSuccess(authResult.user ?: firebaseAuth.currentUser)
             } else {
                 onAuthError("Beklenmeyen kimlik doğrulama türü döndü.")
             }
@@ -138,7 +145,12 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Google ile giriş başarısız oldu.")
+            onAuthError(
+                FirebaseRuntimeHelper.friendlyAuthErrorMessage(
+                    e,
+                    "Google ile giriş başarısız oldu. Lütfen tekrar deneyin."
+                )
+            )
         }
     }
 }
@@ -158,7 +170,7 @@ fun signOutFromFirebase(
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { FirebaseRuntimeHelper.safeFirebaseAuthOrNull(context)?.signOut() }
                 onSignOutComplete()
             }
         }

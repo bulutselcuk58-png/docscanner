@@ -264,14 +264,43 @@ fun BackupSyncScreen(
                     }
 
                     if (!firestoreSyncState.isAuthenticated) {
-                        Text(
-                            text = "Belgeler, klasörler ve OCR metinleri yalnızca Google hesabınıza özel şifreli bulut alanında saklanır.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                        )
+                        if (!firestoreSyncState.isCloudAvailable) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Bulut senkronizasyonu bu APK sürümünde yapılandırılmamış. google-services.json ekli güncel sürümü yükleyin.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Belgeler, klasörler ve OCR metinleri yalnızca Google hesabınıza özel şifreli bulut alanında saklanır.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
                         Button(
                             onClick = onSignInFirestore,
-                            enabled = !firestoreSyncState.isSigningIn && !firestoreSyncState.isSyncing,
+                            enabled = firestoreSyncState.isCloudAvailable &&
+                                !firestoreSyncState.isSigningIn &&
+                                !firestoreSyncState.isSyncing,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -289,7 +318,13 @@ fun BackupSyncScreen(
                             } else {
                                 Icon(Icons.Rounded.AccountCircle, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Google ile Giriş Yap ve Bulutu Aç")
+                                Text(
+                                    if (firestoreSyncState.isCloudAvailable) {
+                                        "Google ile Giriş Yap ve Bulutu Aç"
+                                    } else {
+                                        "Bulut Yapılandırması Bekleniyor"
+                                    }
+                                )
                             }
                         }
                     } else {

@@ -393,8 +393,8 @@ fun PresentationScreen(
                                     OutlinedButton(
                                         onClick = {
                                             val text = onBuildExportText()
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Sunum Notları", text))
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Sunum Notları", text))
                                             Toast.makeText(context, "Sunum metni kopyalandı", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier

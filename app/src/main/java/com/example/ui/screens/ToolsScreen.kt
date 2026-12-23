@@ -413,13 +413,40 @@ fun ToolsScreen(
 
         val isFiltering = toolSearchQuery.isNotBlank() || selectedToolCategory != ToolCatalogCategory.ALL
         if (isFiltering) {
-            val q = toolSearchQuery.trim().lowercase()
-            val filtered = catalog.filter { entry ->
-                (selectedToolCategory == ToolCatalogCategory.ALL || entry.category == selectedToolCategory) &&
-                    (q.isEmpty() ||
-                        entry.title.lowercase().contains(q) ||
-                        entry.subtitle.lowercase().contains(q) ||
-                        entry.keywords.contains(q))
+            val q = com.example.ui.components.normalizeTurkishSearch(toolSearchQuery.trim())
+            val filtered = catalog
+                .filter { entry ->
+                    (selectedToolCategory == ToolCatalogCategory.ALL || entry.category == selectedToolCategory) &&
+                        (q.isEmpty() ||
+                            com.example.ui.components.normalizeTurkishSearch(entry.title).contains(q) ||
+                            com.example.ui.components.normalizeTurkishSearch(entry.subtitle).contains(q) ||
+                            com.example.ui.components.normalizeTurkishSearch(entry.keywords).contains(q))
+                }
+                .sortedByDescending { it.id in pinnedToolIds }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tools_search_results_header"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (filtered.isEmpty()) "Sonuç yok" else "${filtered.size} araç bulundu",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(
+                        onClick = {
+                            toolSearchQuery = ""
+                            selectedToolCategory = ToolCatalogCategory.ALL
+                        },
+                        modifier = Modifier.testTag("tools_clear_filters_button")
+                    ) {
+                        Text("Filtreyi Temizle")
+                    }
+                }
             }
             if (filtered.isEmpty()) {
                 item {
@@ -449,7 +476,10 @@ fun ToolsScreen(
                         onClick = { launchEntry(entry) },
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(
+                            width = if (isPinned) 1.5.dp else 1.dp,
+                            color = if (isPinned) Color(0xFFD97706).copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("tool_search_item_${entry.id}")

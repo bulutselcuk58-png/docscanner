@@ -335,8 +335,8 @@ fun MultiDocBriefingScreen(
                                 ) {
                                     OutlinedButton(
                                         onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Yönetici Brifingi", onBuildExportText()))
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Yönetici Brifingi", onBuildExportText()))
                                             Toast.makeText(context, "Brifing kopyalandı", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier

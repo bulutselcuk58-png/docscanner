@@ -338,6 +338,59 @@ enum class QuickSharePreset(
     )
 }
 
+enum class PdfFilenameTemplate(val key: String, val label: String, val previewSuffix: String) {
+    TITLE_ONLY("TITLE_ONLY", "Belge Adı", "Belge.pdf"),
+    TITLE_DATE("TITLE_DATE", "Ad + Tarih", "Belge_2026-12-23.pdf"),
+    CATEGORY_TITLE("CATEGORY_TITLE", "Kategori + Ad", "Fatura_Belge.pdf"),
+    DATE_SCAN("DATE_SCAN", "Tarih + Ad", "2026-12-23_Belge.pdf")
+}
+
+fun sanitizePdfFilenameSegment(raw: String, fallback: String = "Belge"): String {
+    val cleaned = raw
+        .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
+        .trim()
+        .replace(Regex("\\s+"), "_")
+    return cleaned.ifBlank { fallback }.take(48)
+}
+
+fun formatPdfExportFilename(
+    title: String,
+    category: DocumentCategory,
+    template: PdfFilenameTemplate,
+    timestampMs: Long = System.currentTimeMillis()
+): String {
+    val safeTitle = sanitizePdfFilenameSegment(title, "docscanner_Dokuman")
+    val dateStamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        .format(java.util.Date(timestampMs))
+    val catLabel = sanitizePdfFilenameSegment(category.label, "Belge")
+    return when (template) {
+        PdfFilenameTemplate.TITLE_ONLY -> safeTitle
+        PdfFilenameTemplate.TITLE_DATE -> "${safeTitle}_$dateStamp"
+        PdfFilenameTemplate.CATEGORY_TITLE -> "${catLabel}_$safeTitle"
+        PdfFilenameTemplate.DATE_SCAN -> "${dateStamp}_$safeTitle"
+    }.take(64)
+}
+
+data class MonthlyBudgetAlert(
+    val monthlySpend: Double,
+    val budgetLimit: Double,
+    val percentUsed: Int,
+    val isExceeded: Boolean
+)
+
+fun computeMonthlyBudgetAlert(monthlySpend: Double, budgetLimit: Double): MonthlyBudgetAlert? {
+    if (budgetLimit <= 0.0 || monthlySpend <= 0.0) return null
+    val ratio = monthlySpend / budgetLimit
+    if (ratio < 0.80) return null
+    val pct = kotlin.math.round(ratio * 100.0).toInt().coerceAtLeast(80)
+    return MonthlyBudgetAlert(
+        monthlySpend = monthlySpend,
+        budgetLimit = budgetLimit,
+        percentUsed = pct,
+        isExceeded = monthlySpend >= budgetLimit
+    )
+}
+
 data class PdfExportOptions(
     val pageSize: PdfPageSize = PdfPageSize.A4,
     val compression: PdfCompressionPreset = PdfCompressionPreset.BALANCED,
@@ -367,7 +420,8 @@ data class PdfExportOptions(
     val batesEnabled: Boolean = false,
     val batesPrefix: String = "BELGE-",
     val batesStartNumber: Int = 1,
-    val batesDigits: Int = 4
+    val batesDigits: Int = 4,
+    val filenameTemplate: PdfFilenameTemplate = PdfFilenameTemplate.TITLE_ONLY
 ) {
     fun formatBatesNumber(sheetZeroIndex: Int): String {
         val number = (batesStartNumber + sheetZeroIndex).coerceAtLeast(1)
@@ -1020,7 +1074,8 @@ data class SavedMeetingRecord(
     val audioFilePath: String? = null,
     val audioDisplayName: String = "",
     val result: AiMeetingMinutesResult,
-    val completedActionIndices: Set<Int> = emptySet()
+    val completedActionIndices: Set<Int> = emptySet(),
+    val linkedDocumentId: Long? = null
 )
 
 enum class PdfSplitMode(val key: String, val label: String) {
@@ -1554,6 +1609,199 @@ data class ArchiveFormWarning(
     val summaryNote: String = "",
     val isAiVerified: Boolean = false
 )
+
+enum class ExternalShareMode(
+    val key: String,
+    val label: String,
+    val description: String
+) {
+    ASK(
+        key = "ASK",
+        label = "Her Zaman Sor",
+        description = "Paylaşılan dosya açıldığında kırp, doğrudan kaydet veya OCR seçeneklerini göster"
+    ),
+    CROP(
+        key = "CROP",
+        label = "Kırp & Düzenle",
+        description = "Paylaşılan görseli kırpma ekranına, PDF'i doğrudan arşive aç"
+    ),
+    DIRECT_SAVE(
+        key = "DIRECT_SAVE",
+        label = "Doğrudan Kaydet",
+        description = "Paylaşılan görsel veya PDF'i sessizce kaydedip belge detayını aç"
+    )
+}
+
+enum class FilesSmartCollection(val key: String, val label: String) {
+    ALL("ALL", "Tümü"),
+    THIS_WEEK("THIS_WEEK", "Bu Hafta"),
+    MISSING_OCR("MISSING_OCR", "OCR Bekleyen"),
+    PENDING_REVIEW("PENDING_REVIEW", "Onay Bekleyen"),
+    UPCOMING_DEADLINES("UPCOMING_DEADLINES", "Yaklaşan Tarih"),
+    UNFILED("UNFILED", "Klasörsüz")
+}
+
+val FOLDER_COLOR_PALETTE: List<Pair<String, Long>> = listOf(
+    "Zümrüt" to 0xFF0F766E,
+    "Okyanus" to 0xFF0284C7,
+    "İndigo" to 0xFF4F46E5,
+    "Yakut" to 0xFFBE123C,
+    "Kehribar" to 0xFFD97706,
+    "Erguvan" to 0xFF7C3AED
+)
+
+data class SavedPdfExportProfile(
+    val id: String,
+    val name: String,
+    val pageSize: PdfPageSize = PdfPageSize.A4,
+    val compression: PdfCompressionPreset = PdfCompressionPreset.BALANCED,
+    val customQualityPercent: Int = PdfCompressionPreset.BALANCED.jpegQuality,
+    val grayscaleOptimization: Boolean = false,
+    val targetSizeEnabled: Boolean = false,
+    val targetMaxSizeMb: Float = 2.0f,
+    val layoutMode: PdfPageLayoutMode = PdfPageLayoutMode.SINGLE,
+    val includePageNumbers: Boolean = true,
+    val pageNumberPosition: PageNumberPosition = PageNumberPosition.BOTTOM_CENTER,
+    val pageNumberFormat: PageNumberFormat = PageNumberFormat.SLASH,
+    val watermarkEnabled: Boolean = false,
+    val watermarkText: String = "",
+    val watermarkOpacity: Float = 0.22f,
+    val watermarkStyle: WatermarkStyle = WatermarkStyle.DIAGONAL_TILED,
+    val includeSearchableTextLayer: Boolean = false,
+    val includeCoverPage: Boolean = false,
+    val includeTableOfContents: Boolean = false,
+    val batesEnabled: Boolean = false,
+    val batesPrefix: String = "BELGE-",
+    val filenameTemplate: PdfFilenameTemplate = PdfFilenameTemplate.TITLE_ONLY
+) {
+    fun toPdfExportOptions(base: PdfExportOptions = PdfExportOptions()): PdfExportOptions = base.copy(
+        pageSize = pageSize,
+        compression = compression,
+        customQualityPercent = customQualityPercent,
+        grayscaleOptimization = grayscaleOptimization,
+        targetSizeEnabled = targetSizeEnabled,
+        targetMaxSizeMb = targetMaxSizeMb,
+        layoutMode = layoutMode,
+        includePageNumbers = includePageNumbers,
+        pageNumberPosition = pageNumberPosition,
+        pageNumberFormat = pageNumberFormat,
+        watermarkEnabled = watermarkEnabled,
+        watermarkText = watermarkText,
+        watermarkOpacity = watermarkOpacity,
+        watermarkStyle = watermarkStyle,
+        includeSearchableTextLayer = includeSearchableTextLayer,
+        includeCoverPage = includeCoverPage,
+        includeTableOfContents = includeTableOfContents,
+        batesEnabled = batesEnabled,
+        batesPrefix = batesPrefix,
+        filenameTemplate = filenameTemplate
+    )
+
+    companion object {
+        fun fromOptions(
+            id: String,
+            name: String,
+            options: PdfExportOptions
+        ): SavedPdfExportProfile = SavedPdfExportProfile(
+            id = id,
+            name = name.trim().ifBlank { "Özel Profil" }.take(36),
+            pageSize = options.pageSize,
+            compression = options.compression,
+            customQualityPercent = options.customQualityPercent,
+            grayscaleOptimization = options.grayscaleOptimization,
+            targetSizeEnabled = options.targetSizeEnabled,
+            targetMaxSizeMb = options.targetMaxSizeMb,
+            layoutMode = options.layoutMode,
+            includePageNumbers = options.includePageNumbers,
+            pageNumberPosition = options.pageNumberPosition,
+            pageNumberFormat = options.pageNumberFormat,
+            watermarkEnabled = options.watermarkEnabled,
+            watermarkText = options.watermarkText,
+            watermarkOpacity = options.watermarkOpacity,
+            watermarkStyle = options.watermarkStyle,
+            includeSearchableTextLayer = options.includeSearchableTextLayer,
+            includeCoverPage = options.includeCoverPage,
+            includeTableOfContents = options.includeTableOfContents,
+            batesEnabled = options.batesEnabled,
+            batesPrefix = options.batesPrefix,
+            filenameTemplate = options.filenameTemplate
+        )
+    }
+}
+
+private fun urlEncodeField(raw: String): String =
+    java.net.URLEncoder.encode(raw, "UTF-8")
+
+private fun urlDecodeField(encoded: String): String =
+    runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
+
+fun encodeSavedPdfProfiles(profiles: List<SavedPdfExportProfile>): String {
+    return profiles.joinToString("\n") { p ->
+        listOf(
+            urlEncodeField(p.id),
+            urlEncodeField(p.name),
+            p.pageSize.name,
+            p.compression.name,
+            p.customQualityPercent.toString(),
+            p.grayscaleOptimization.toString(),
+            p.targetSizeEnabled.toString(),
+            p.targetMaxSizeMb.toString(),
+            p.layoutMode.name,
+            p.includePageNumbers.toString(),
+            p.pageNumberPosition.name,
+            p.pageNumberFormat.name,
+            p.watermarkEnabled.toString(),
+            urlEncodeField(p.watermarkText),
+            p.watermarkOpacity.toString(),
+            p.watermarkStyle.name,
+            p.includeSearchableTextLayer.toString(),
+            p.includeCoverPage.toString(),
+            p.includeTableOfContents.toString(),
+            p.batesEnabled.toString(),
+            urlEncodeField(p.batesPrefix),
+            p.filenameTemplate.name
+        ).joinToString("|")
+    }
+}
+
+fun decodeSavedPdfProfiles(raw: String?): List<SavedPdfExportProfile> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size < 22) return@mapNotNull null
+            val id = urlDecodeField(parts[0]).ifBlank { return@mapNotNull null }
+            val name = urlDecodeField(parts[1]).ifBlank { return@mapNotNull null }
+            SavedPdfExportProfile(
+                id = id,
+                name = name,
+                pageSize = runCatching { PdfPageSize.valueOf(parts[2]) }.getOrDefault(PdfPageSize.A4),
+                compression = runCatching { PdfCompressionPreset.valueOf(parts[3]) }.getOrDefault(PdfCompressionPreset.BALANCED),
+                customQualityPercent = parts[4].toIntOrNull()?.coerceIn(30, 100) ?: 82,
+                grayscaleOptimization = parts[5].toBooleanStrictOrNull() ?: false,
+                targetSizeEnabled = parts[6].toBooleanStrictOrNull() ?: false,
+                targetMaxSizeMb = parts[7].toFloatOrNull()?.coerceIn(0.3f, 25f) ?: 2.0f,
+                layoutMode = runCatching { PdfPageLayoutMode.valueOf(parts[8]) }.getOrDefault(PdfPageLayoutMode.SINGLE),
+                includePageNumbers = parts[9].toBooleanStrictOrNull() ?: true,
+                pageNumberPosition = runCatching { PageNumberPosition.valueOf(parts[10]) }.getOrDefault(PageNumberPosition.BOTTOM_CENTER),
+                pageNumberFormat = runCatching { PageNumberFormat.valueOf(parts[11]) }.getOrDefault(PageNumberFormat.SLASH),
+                watermarkEnabled = parts[12].toBooleanStrictOrNull() ?: false,
+                watermarkText = urlDecodeField(parts[13]),
+                watermarkOpacity = parts[14].toFloatOrNull()?.coerceIn(0.05f, 0.8f) ?: 0.22f,
+                watermarkStyle = runCatching { WatermarkStyle.valueOf(parts[15]) }.getOrDefault(WatermarkStyle.DIAGONAL_TILED),
+                includeSearchableTextLayer = parts[16].toBooleanStrictOrNull() ?: false,
+                includeCoverPage = parts[17].toBooleanStrictOrNull() ?: false,
+                includeTableOfContents = parts[18].toBooleanStrictOrNull() ?: false,
+                batesEnabled = parts[19].toBooleanStrictOrNull() ?: false,
+                batesPrefix = urlDecodeField(parts[20]).ifBlank { "BELGE-" },
+                filenameTemplate = runCatching { PdfFilenameTemplate.valueOf(parts[21]) }.getOrDefault(PdfFilenameTemplate.TITLE_ONLY)
+            )
+        }
+        .toList()
+}
+
 
 
 

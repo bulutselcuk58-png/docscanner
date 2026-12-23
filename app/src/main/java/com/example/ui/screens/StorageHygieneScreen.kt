@@ -69,6 +69,7 @@ import com.example.scanner.DocumentSizeEntry
 import com.example.scanner.DuplicateDocumentGroup
 import com.example.scanner.StorageHygieneHelper
 import com.example.scanner.StorageHygieneReport
+import com.example.scanner.TempCleanupSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -84,7 +85,9 @@ fun StorageHygieneScreen(
     onBack: () -> Unit,
     onOpenDocument: (Long) -> Unit,
     onDeleteDocument: (DocumentWithPages) -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onLoadTempSummary: (suspend () -> TempCleanupSummary)? = null,
+    onCleanAllTempFiles: ((TempCleanupSummary) -> Unit) -> Unit = { onClearCache() }
 ) {
     BackHandler { onBack() }
 
@@ -93,6 +96,20 @@ fun StorageHygieneScreen(
             StorageHygieneHelper.analyze(allDocuments)
         }
     }
+
+    var tempRefreshKey by remember { mutableIntStateOf(0) }
+    val tempSummary by produceState(
+        initialValue = TempCleanupSummary(exportBytes = cacheBytes),
+        key1 = cacheBytes,
+        key2 = tempRefreshKey
+    ) {
+        value = if (onLoadTempSummary != null) {
+            onLoadTempSummary()
+        } else {
+            TempCleanupSummary(exportBytes = cacheBytes)
+        }
+    }
+    var lastCleanedSummary by remember { mutableStateOf<TempCleanupSummary?>(null) }
 
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Duplicates, 1 = Largest
     var pendingDeleteDoc by remember { mutableStateOf<DocumentWithPages?>(null) }
@@ -198,30 +215,139 @@ fun StorageHygieneScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Önbellek Dosyaları", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = "Geçici PDF ve görsel çıktılar (${DocumentImageProcessor.formatBytes(cacheBytes)})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = onClearCache,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("hygiene_clear_cache_button")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Temizle")
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Geçici Dosya Özeti",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val totalTempText = if (tempSummary.totalFileCount > 0) {
+                                        "${tempSummary.totalFileCount} dosya • ${DocumentImageProcessor.formatBytes(tempSummary.totalBytes)}"
+                                    } else {
+                                        DocumentImageProcessor.formatBytes(tempSummary.totalBytes)
+                                    }
+                                    Text(
+                                        text = totalTempText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        onCleanAllTempFiles { summary ->
+                                            lastCleanedSummary = summary
+                                            tempRefreshKey++
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("hygiene_clear_cache_button")
+                                ) {
+                                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Temizle")
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = "PDF / Çıktı",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = DocumentImageProcessor.formatBytes(tempSummary.exportBytes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = "Geçici Tarama",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = DocumentImageProcessor.formatBytes(tempSummary.tempBytes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = "Artık Dosya",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = DocumentImageProcessor.formatBytes(tempSummary.orphanBytes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+
+                            lastCleanedSummary?.let { cleaned ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF059669).copy(alpha = 0.12f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("hygiene_cleanup_summary_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Color(0xFF047857),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (cleaned.totalFileCount > 0) {
+                                                "${cleaned.totalFileCount} geçici dosya temizlendi • ${DocumentImageProcessor.formatBytes(cleaned.totalBytes)} yer açıldı"
+                                            } else {
+                                                "Tüm geçici alanlar zaten temiz."
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color(0xFF047857),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
