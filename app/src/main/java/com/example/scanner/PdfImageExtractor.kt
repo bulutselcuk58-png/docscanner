@@ -13,6 +13,8 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
+import com.example.core.CrashGuard
+import com.example.core.safeStartActivity
 import androidx.core.content.FileProvider
 import com.example.data.DocumentWithPages
 import com.example.security.VaultSecurityManager
@@ -51,10 +53,10 @@ object PdfImageExtractor {
     }
 
     fun extractEmbeddedImagesFromUri(context: Context, uri: Uri): List<ExtractedPdfImage> {
-        PDFBoxResourceLoader.init(context.applicationContext)
         val outDir = extractDir(context)
         val results = mutableListOf<ExtractedPdfImage>()
         try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val stream = context.contentResolver.openInputStream(uri) ?: return emptyList()
             stream.use { input ->
                 PDDocument.load(input).use { doc ->
@@ -87,14 +89,18 @@ object PdfImageExtractor {
                                     )
                                 )
                             } finally {
-                                bmp.recycle()
+                                if (!bmp.isRecycled) bmp.recycle()
                             }
                         }
                     }
                 }
             }
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "extractEmbeddedImagesFromUri OOM", e)
+            CrashGuard.recordException(context, "PDF Gömülü Görsel Bellek Sınırı", e)
         } catch (e: Exception) {
             Log.e(TAG, "extractEmbeddedImagesFromUri failed", e)
+            CrashGuard.recordException(context, "PDF Gömülü Görsel Çıkarma", e)
         }
         return results
     }
@@ -134,13 +140,13 @@ object PdfImageExtractor {
                             val w = (page.width * scale).toInt().coerceAtLeast(1)
                             val h = (page.height * scale).toInt().coerceAtLeast(1)
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(Color.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            val outFile = File(
-                                outDir,
-                                "pdf_page_${i + 1}_${UUID.randomUUID().toString().take(5)}.jpg"
-                            )
                             try {
+                                bmp.eraseColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val outFile = File(
+                                    outDir,
+                                    "pdf_page_${i + 1}_${UUID.randomUUID().toString().take(5)}.jpg"
+                                )
                                 FileOutputStream(outFile).use { fos ->
                                     bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)
                                 }
@@ -156,14 +162,18 @@ object PdfImageExtractor {
                                     )
                                 )
                             } finally {
-                                bmp.recycle()
+                                if (!bmp.isRecycled) bmp.recycle()
                             }
                         }
                     }
                 }
             }
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "renderPdfPagesFromUri OOM", e)
+            CrashGuard.recordException(context, "PDF Sayfa Görsel Bellek Sınırı", e)
         } catch (e: Exception) {
             Log.e(TAG, "renderPdfPagesFromUri failed", e)
+            CrashGuard.recordException(context, "PDF Sayfa Görsel Oluşturma", e)
         } finally {
             tempPdf.delete()
         }
@@ -222,6 +232,7 @@ object PdfImageExtractor {
                 savedCount++
             } catch (e: Exception) {
                 Log.e(TAG, "Failed saving extracted image to gallery", e)
+                CrashGuard.recordException(context, "Çıkarılan Görsel Galeri Kaydı", e)
                 resolver.delete(uri, null, null)
             }
         }
@@ -234,7 +245,9 @@ object PdfImageExtractor {
             images.mapNotNull { img ->
                 val f = File(img.filePath)
                 if (!f.exists()) null
-                else FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                else runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                }.getOrNull()
             }
         )
         if (uris.isEmpty()) return
@@ -251,10 +264,14 @@ object PdfImageExtractor {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
-        context.startActivity(
-            Intent.createChooser(intent, "Görselleri Paylaş").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+        val chooser = Intent.createChooser(intent, "Görselleri Paylaş").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        safeStartActivity(
+            context = context,
+            intent = chooser,
+            source = "PDF Görsel Paylaşım",
+            fallbackMessage = "Görselleri paylaşabilecek uygulama bulunamadı."
         )
     }
 
@@ -278,14 +295,15 @@ object PdfImageExtractor {
             true
         } catch (e: Exception) {
             Log.e(TAG, "shareImagesAsZip failed", e)
+            CrashGuard.recordException(context, "PDF Görsel ZIP Paylaşım", e)
             false
         }
     }
 
     fun extractTextPerPageFromUri(context: Context, uri: Uri, maxPages: Int = 80): List<ExtractedPdfPageText> {
-        PDFBoxResourceLoader.init(context.applicationContext)
         val results = mutableListOf<ExtractedPdfPageText>()
         try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val stream = context.contentResolver.openInputStream(uri) ?: return emptyList()
             stream.use { input ->
                 PDDocument.load(input).use { doc ->
@@ -305,8 +323,12 @@ object PdfImageExtractor {
                     }
                 }
             }
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "extractTextPerPageFromUri OOM", e)
+            CrashGuard.recordException(context, "PDF Metin Çıkarma Bellek Sınırı", e)
         } catch (e: Exception) {
             Log.e(TAG, "extractTextPerPageFromUri failed", e)
+            CrashGuard.recordException(context, "PDF Sayfa Metin Çıkarma", e)
         }
         return results
     }
@@ -349,6 +371,7 @@ object PdfImageExtractor {
             true
         } catch (e: Exception) {
             Log.e(TAG, "shareExtractedTextFile failed", e)
+            CrashGuard.recordException(context, "PDF Metin Paylaşım", e)
             false
         }
     }
@@ -362,6 +385,7 @@ object PdfImageExtractor {
             true
         } catch (e: Exception) {
             Log.e(TAG, "saveExtractedTextToUri failed", e)
+            CrashGuard.recordException(context, "PDF Metin Kaydetme", e)
             false
         }
     }

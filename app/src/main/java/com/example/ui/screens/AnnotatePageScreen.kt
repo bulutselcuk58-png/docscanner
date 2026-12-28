@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -41,8 +42,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,8 +94,25 @@ import com.example.scanner.NormPoint
 import com.example.scanner.NormalizedRectBox
 import com.example.scanner.NormalizedStroke
 import com.example.scanner.NormalizedTextStamp
+import com.example.ui.components.HIGHLIGHTER_BRUSH_PRESETS
+import com.example.ui.components.PEN_BRUSH_PRESETS
+import com.example.ui.components.ZoomableDocumentContainer
+import com.example.ui.components.computeSmoothQuadraticSegments
+import com.example.ui.theme.ErrorContainerDark
+import com.example.ui.theme.HighlightCyanSwatch
+import com.example.ui.theme.HighlightGreenSwatch
+import com.example.ui.theme.HighlightPinkSwatch
+import com.example.ui.theme.HighlightYellowSwatch
+import com.example.ui.theme.InkBlackSwatch
+import com.example.ui.theme.InkBlueSwatch
+import com.example.ui.theme.InkRedSwatch
+import com.example.ui.theme.InkTealSwatch
+import com.example.ui.theme.OnOpticalTealDark
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
+import com.example.ui.theme.ScannerWarningAmber
+import com.example.ui.theme.StudioBackgroundDark
+import com.example.ui.theme.StudioSurfaceDark
 import com.example.viewmodel.AnnotationPageState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -110,7 +128,7 @@ private enum class AnnotationTool(val label: String, val icon: ImageVector) {
     HIGHLIGHT("Fosforlu", Icons.Rounded.BorderColor),
     PEN("Kalem", Icons.Rounded.Edit),
     REDACT("Sansür", Icons.Rounded.Block),
-    NOTE("Not / Tarih", Icons.Rounded.NoteAdd)
+    NOTE("Not / Tarih", Icons.AutoMirrored.Rounded.NoteAdd)
 }
 
 private sealed interface AnnotationAction {
@@ -134,7 +152,7 @@ fun AnnotatePageScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A0F1A)),
+                .background(StudioBackgroundDark),
             contentAlignment = Alignment.Center
         ) {
             CircularProgressIndicator(color = ScannerLaserCyan)
@@ -148,13 +166,15 @@ fun AnnotatePageScreen(
     }
     var showNoteDialog by remember { mutableStateOf(false) }
 
-    val penColors = listOf(Color(0xFFDC2626), Color(0xFF1D4ED8), Color(0xFF0F172A), Color(0xFF0F766E))
-    val highlightColors = listOf(Color(0xFFFACC15), Color(0xFF4ADE80), Color(0xFF22D3EE), Color(0xFFF472B6))
+    val penColors = listOf(InkRedSwatch, InkBlueSwatch, InkBlackSwatch, InkTealSwatch)
+    val highlightColors = listOf(HighlightYellowSwatch, HighlightGreenSwatch, HighlightCyanSwatch, HighlightPinkSwatch)
 
     var selectedPenColor by remember { mutableStateOf(penColors.first()) }
     var selectedHighlightColor by remember { mutableStateOf(highlightColors.first()) }
-    var penWidthFraction by remember { mutableFloatStateOf(0.008f) }
-    var highlightWidthFraction by remember { mutableFloatStateOf(0.042f) }
+    var penWidthFraction by remember { mutableFloatStateOf(0.0085f) }
+    var highlightWidthFraction by remember { mutableFloatStateOf(0.044f) }
+    var highlightOpacity by remember { mutableFloatStateOf(0.37f) }
+    var isZoomInspectMode by remember { mutableStateOf(false) }
 
     val strokes = remember(state.page.id) { mutableStateListOf<NormalizedStroke>() }
     val redactions = remember(state.page.id) { mutableStateListOf<NormalizedRectBox>() }
@@ -207,7 +227,7 @@ fun AnnotatePageScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0F1A))
+            .background(StudioBackgroundDark)
     ) {
         // Top Header
         Row(
@@ -223,15 +243,29 @@ fun AnnotatePageScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("İşaretle ve Düzenle", style = MaterialTheme.typography.titleMedium, color = Color.White)
                 Text(
-                    text = when (activeTool) {
-                        AnnotationTool.HIGHLIGHT -> "Fosforlu vurgu çizmek için sürükleyin"
-                        AnnotationTool.PEN -> "Sayfa üzerine kalemle not çizin"
-                        AnnotationTool.REDACT -> "Hassas bilgiyi kapatmak için kutu çizin"
-                        AnnotationTool.NOTE -> "Metin veya tarih damgası ekleyip sürükleyin"
+                    text = if (isZoomInspectMode) {
+                        "Yakınlaştırmak için çimdikleyin • çizmek için kapatın"
+                    } else {
+                        when (activeTool) {
+                            AnnotationTool.HIGHLIGHT -> "Fosforlu vurgu çizmek için sürükleyin"
+                            AnnotationTool.PEN -> "Sayfa üzerine kalemle not çizin"
+                            AnnotationTool.REDACT -> "Hassas bilgiyi kapatmak için kutu çizin"
+                            AnnotationTool.NOTE -> "Metin veya tarih damgası ekleyip sürükleyin"
+                        }
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = if (isZoomInspectMode) ScannerLaserCyan else Color.White.copy(alpha = 0.68f),
                     maxLines = 1
+                )
+            }
+            IconButton(
+                onClick = { isZoomInspectMode = !isZoomInspectMode },
+                modifier = Modifier.testTag("annotate_zoom_toggle")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ZoomIn,
+                    contentDescription = if (isZoomInspectMode) "Çizim moduna dön" else "Yakınlaştırma / İnceleme modu",
+                    tint = if (isZoomInspectMode) ScannerLaserCyan else Color.White
                 )
             }
             IconButton(
@@ -297,29 +331,37 @@ fun AnnotatePageScreen(
                     val drawH = imgH * fitScale
                     val minDraw = min(drawW, drawH).coerceAtLeast(1f)
 
-                    Box(
-                        modifier = Modifier
-                            .size(
-                                width = with(density) { drawW.toDp() },
-                                height = with(density) { drawH.toDp() }
-                            )
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White)
-                    ) {
-                        Image(
-                            bitmap = pImage,
-                            contentDescription = "Düzenlenecek sayfa",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        // Drawing & Redaction Canvas Layer
-                        Canvas(
+                    val pageStageContent: @Composable () -> Unit = {
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(activeTool, selectedPenColor, selectedHighlightColor, penWidthFraction, highlightWidthFraction) {
-                                    if (activeTool == AnnotationTool.NOTE) return@pointerInput
-                                    detectDragGestures(
+                                .size(
+                                    width = with(density) { drawW.toDp() },
+                                    height = with(density) { drawH.toDp() }
+                                )
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White)
+                        ) {
+                            Image(
+                                bitmap = pImage,
+                                contentDescription = "Düzenlenecek sayfa",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            // Drawing & Redaction Canvas Layer
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(
+                                        activeTool,
+                                        selectedPenColor,
+                                        selectedHighlightColor,
+                                        penWidthFraction,
+                                        highlightWidthFraction,
+                                        isZoomInspectMode
+                                    ) {
+                                        if (isZoomInspectMode || activeTool == AnnotationTool.NOTE) return@pointerInput
+                                        detectDragGestures(
                                         onDragStart = { start ->
                                             val np = NormPoint(
                                                 (start.x / drawW).coerceIn(0f, 1f),
@@ -387,18 +429,19 @@ fun AnnotatePageScreen(
                                     )
                                 }
                         ) {
-                            // Committed highlighters
+                            // Committed highlighters (smooth Bezier curves)
                             strokes.filter { it.isHighlighter }.forEach { s ->
                                 if (s.points.size >= 2) {
+                                    val pts = s.points.map { Offset(it.x * size.width, it.y * size.height) }
                                     val path = Path().apply {
-                                        moveTo(s.points.first().x * size.width, s.points.first().y * size.height)
-                                        for (i in 1 until s.points.size) {
-                                            lineTo(s.points[i].x * size.width, s.points[i].y * size.height)
+                                        moveTo(pts.first().x, pts.first().y)
+                                        computeSmoothQuadraticSegments(pts).forEach { seg ->
+                                            quadraticTo(seg.controlX, seg.controlY, seg.endX, seg.endY)
                                         }
                                     }
                                     drawPath(
                                         path = path,
-                                        color = Color(s.argbColor).copy(alpha = 0.37f),
+                                        color = Color(s.argbColor).copy(alpha = highlightOpacity),
                                         style = Stroke(
                                             width = (s.widthFraction * minDraw).coerceAtLeast(6f),
                                             cap = StrokeCap.Round,
@@ -407,13 +450,14 @@ fun AnnotatePageScreen(
                                     )
                                 }
                             }
-                            // Committed pen strokes
+                            // Committed pen strokes (smooth Bezier curves)
                             strokes.filter { !it.isHighlighter }.forEach { s ->
                                 if (s.points.size >= 2) {
+                                    val pts = s.points.map { Offset(it.x * size.width, it.y * size.height) }
                                     val path = Path().apply {
-                                        moveTo(s.points.first().x * size.width, s.points.first().y * size.height)
-                                        for (i in 1 until s.points.size) {
-                                            lineTo(s.points[i].x * size.width, s.points[i].y * size.height)
+                                        moveTo(pts.first().x, pts.first().y)
+                                        computeSmoothQuadraticSegments(pts).forEach { seg ->
+                                            quadraticTo(seg.controlX, seg.controlY, seg.endX, seg.endY)
                                         }
                                     }
                                     drawPath(
@@ -427,18 +471,19 @@ fun AnnotatePageScreen(
                                     )
                                 }
                             }
-                            // Active stroke live preview
+                            // Active stroke live preview (smooth Bezier curves)
                             if (activeStrokePoints.size >= 2) {
                                 val isHi = activeTool == AnnotationTool.HIGHLIGHT
+                                val pts = activeStrokePoints.map { Offset(it.x * size.width, it.y * size.height) }
                                 val path = Path().apply {
-                                    moveTo(activeStrokePoints.first().x * size.width, activeStrokePoints.first().y * size.height)
-                                    for (i in 1 until activeStrokePoints.size) {
-                                        lineTo(activeStrokePoints[i].x * size.width, activeStrokePoints[i].y * size.height)
+                                    moveTo(pts.first().x, pts.first().y)
+                                    computeSmoothQuadraticSegments(pts).forEach { seg ->
+                                        quadraticTo(seg.controlX, seg.controlY, seg.endX, seg.endY)
                                     }
                                 }
                                 drawPath(
                                     path = path,
-                                    color = if (isHi) selectedHighlightColor.copy(alpha = 0.37f) else selectedPenColor,
+                                    color = if (isHi) selectedHighlightColor.copy(alpha = highlightOpacity) else selectedPenColor,
                                     style = Stroke(
                                         width = ((if (isHi) highlightWidthFraction else penWidthFraction) * minDraw).coerceAtLeast(3f),
                                         cap = StrokeCap.Round,
@@ -477,7 +522,7 @@ fun AnnotatePageScreen(
                                     )
                                 } else {
                                     drawRect(
-                                        color = Color(0xFFF59E0B).copy(alpha = 0.45f),
+                                        color = ScannerWarningAmber.copy(alpha = 0.45f),
                                         topLeft = Offset(bx, by),
                                         size = Size(bw, bh),
                                         style = Stroke(width = 1.4.dp.toPx())
@@ -566,12 +611,29 @@ fun AnnotatePageScreen(
                             }
                         }
                     }
+                    }
+
+                    if (isZoomInspectMode) {
+                        ZoomableDocumentContainer(
+                            resetKey = state.page.id,
+                            maxScale = 5f,
+                            doubleTapScale = 2.6f,
+                            showZoomControlsOverlay = true,
+                            controlsPadding = PaddingValues(10.dp),
+                            testTagPrefix = "annotate_zoom",
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            pageStageContent()
+                        }
+                    } else {
+                        pageStageContent()
+                    }
                 }
             }
 
             if (state.isScanningPii) {
                 Surface(
-                    color = Color(0xFF0F172A).copy(alpha = 0.90f),
+                    color = StudioSurfaceDark.copy(alpha = 0.90f),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.6f)),
                     modifier = Modifier
@@ -610,60 +672,121 @@ fun AnnotatePageScreen(
             // Contextual Color / Size / Quick Note Actions
             when (activeTool) {
                 AnnotationTool.HIGHLIGHT -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        highlightColors.forEach { c ->
-                            val selected = c == selectedHighlightColor
-                            Box(
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            highlightColors.forEach { c ->
+                                val selected = c == selectedHighlightColor
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                        .border(
+                                            width = if (selected) 3.dp else 1.dp,
+                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.3f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { selectedHighlightColor = c }
+                                )
+                            }
+                            HIGHLIGHTER_BRUSH_PRESETS.forEach { preset ->
+                                val isSel = kotlin.math.abs(highlightWidthFraction - preset.widthFraction) < 0.006f
+                                Surface(
+                                    onClick = { highlightWidthFraction = preset.widthFraction },
+                                    color = if (isSel) ScannerLaserCyan.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, if (isSel) ScannerLaserCyan else Color.White.copy(alpha = 0.16f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .weight(1f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSel) ScannerLaserCyan else Color.White.copy(alpha = 0.85f),
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Opaklık %${(highlightOpacity * 100).roundToInt()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                            Slider(
+                                value = highlightOpacity,
+                                onValueChange = { highlightOpacity = it },
+                                valueRange = 0.20f..0.65f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = ScannerLaserCyan,
+                                    activeTrackColor = ScannerLaserCyan
+                                ),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(c)
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.3f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { selectedHighlightColor = c }
+                                    .weight(1f)
+                                    .testTag("annotate_highlight_opacity_slider")
                             )
                         }
-                        Slider(
-                            value = highlightWidthFraction,
-                            onValueChange = { highlightWidthFraction = it },
-                            valueRange = 0.022f..0.075f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = ScannerLaserCyan,
-                                activeTrackColor = ScannerLaserCyan
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
                     }
                 }
                 AnnotationTool.PEN -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        penColors.forEach { c ->
-                            val selected = c == selectedPenColor
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(c)
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.3f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { selectedPenColor = c }
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            penColors.forEach { c ->
+                                val selected = c == selectedPenColor
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                        .border(
+                                            width = if (selected) 3.dp else 1.dp,
+                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.3f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { selectedPenColor = c }
+                                )
+                            }
+                            PEN_BRUSH_PRESETS.forEach { preset ->
+                                val isSel = kotlin.math.abs(penWidthFraction - preset.widthFraction) < 0.002f
+                                Surface(
+                                    onClick = { penWidthFraction = preset.widthFraction },
+                                    color = if (isSel) ScannerLaserCyan.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, if (isSel) ScannerLaserCyan else Color.White.copy(alpha = 0.16f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .weight(1f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSel) ScannerLaserCyan else Color.White.copy(alpha = 0.85f),
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Slider(
                             value = penWidthFraction,
@@ -673,7 +796,7 @@ fun AnnotatePageScreen(
                                 thumbColor = ScannerLaserCyan,
                                 activeTrackColor = ScannerLaserCyan
                             ),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -733,7 +856,7 @@ fun AnnotatePageScreen(
                         if (state.piiError != null) {
                             Surface(
                                 onClick = onDismissPiiError,
-                                color = Color(0xFF7F1D1D).copy(alpha = 0.85f),
+                                color = ErrorContainerDark.copy(alpha = 0.85f),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -820,14 +943,14 @@ fun AnnotatePageScreen(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.NoteAdd, contentDescription = null, tint = ScannerLaserCyan, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = null, tint = ScannerLaserCyan, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Metin / Damga", color = ScannerLaserCyan, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                         Surface(
                             onClick = {
-                                val today = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date())
+                                val today = SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
                                 val stamp = NormalizedTextStamp(
                                     id = UUID.randomUUID().toString(),
                                     text = today,
@@ -915,7 +1038,7 @@ fun AnnotatePageScreen(
                 enabled = !state.isSaving && pageBitmap != null && hasAnyChanges,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ScannerLaserCyan,
-                    contentColor = Color(0xFF042F2E)
+                    contentColor = OnOpticalTealDark
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -925,7 +1048,7 @@ fun AnnotatePageScreen(
             ) {
                 if (state.isSaving) {
                     CircularProgressIndicator(
-                        color = Color(0xFF042F2E),
+                        color = OnOpticalTealDark,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(18.dp)
                     )

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -84,22 +85,29 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.data.DocumentWithPages
 import com.example.scanner.QuizAttemptRecord
 import com.example.scanner.StudyQuizQuestion
+import com.example.ui.components.StudyCardFilterMode
+import com.example.ui.components.computeFlashcardProgressStats
+import com.example.ui.components.filterFlashcardIndices
 import com.example.viewmodel.StudyPackUiState
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -131,7 +139,8 @@ fun StudyFlashcardsScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
 
     var activeTab by remember(state.pack, state.preferQuizTab) {
         mutableIntStateOf(if (state.preferQuizTab) 1 else 0)
@@ -149,6 +158,7 @@ fun StudyFlashcardsScreen(
     var elapsedExamSeconds by remember(state.pack) { mutableIntStateOf(0) }
     var examSavedForPack by remember(state.pack) { mutableStateOf(false) }
     var cardIndex by remember(state.pack) { mutableIntStateOf(0) }
+    var cardFilterMode by remember(state.pack) { mutableStateOf(StudyCardFilterMode.ALL) }
     var isFlipped by remember(state.pack, cardIndex) { mutableStateOf(false) }
     val selectedAnswers = remember(state.pack) { mutableStateMapOf<Int, Int>() }
     val cardMastery = remember(state.pack) { mutableStateMapOf<Int, Boolean>() } // true = Bildim, false = Zorlandım
@@ -230,14 +240,16 @@ fun StudyFlashcardsScreen(
                                 onClick = { onShareQuizPdf(selectedAnswers.toMap()) },
                                 modifier = Modifier.testTag("study_export_quiz_pdf_button")
                             ) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Cevap anahtarlı PDF", tint = Color(0xFF4F46E5))
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Cevap anahtarlı PDF", tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                         IconButton(
                             onClick = {
                                 val text = onBuildExportText()
                                 if (text.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(text))
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Çalışma seti", text, "Çalışma Kartı Kopyalama")
+                                    }
                                     Toast.makeText(context, "Çalışma seti kopyalandı", Toast.LENGTH_SHORT).show()
                                 }
                             },
@@ -280,13 +292,13 @@ fun StudyFlashcardsScreen(
                                 modifier = Modifier
                                     .size(58.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.School,
                                     contentDescription = null,
-                                    tint = Color(0xFF4F46E5),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(30.dp)
                                 )
                             }
@@ -362,8 +374,12 @@ fun StudyFlashcardsScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    galleryPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = galleryPicker,
+                                        input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        source = "Çalışma Kartı Görsel Seçimi",
+                                        fallbackMessage = "Fotoğraf seçici açılamadı."
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -418,22 +434,42 @@ fun StudyFlashcardsScreen(
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                OutlinedButton(
+                                    onClick = onRegenerate,
+                                    enabled = !state.isLoading,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("study_retry_button")
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Tekrar Dene")
+                                }
+                            }
                         }
                     }
                 }
@@ -512,165 +548,243 @@ fun StudyFlashcardsScreen(
                 }
 
                 if (activeTab == 0 && pack.flashcards.isNotEmpty()) {
-                    val safeIdx = cardIndex.coerceIn(0, pack.flashcards.lastIndex)
-                    val card = pack.flashcards[safeIdx]
+                    val masteryStats = computeFlashcardProgressStats(pack.flashcards.size, cardMastery)
+                    val filteredCardIndices = filterFlashcardIndices(pack.flashcards.size, cardMastery, cardFilterMode)
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "Kart ${safeIdx + 1} / ${pack.flashcards.size}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (card.topic.isNotBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = Color(0xFF4F46E5).copy(alpha = 0.14f)
+                                StudyCardFilterMode.entries.forEach { mode ->
+                                    val modeCount = when (mode) {
+                                        StudyCardFilterMode.ALL -> masteryStats.totalCount
+                                        StudyCardFilterMode.UNMASTERED -> masteryStats.unmasteredCount
+                                        StudyCardFilterMode.HARD_ONLY -> masteryStats.hardCount
+                                    }
+                                    FilterChip(
+                                        selected = cardFilterMode == mode,
+                                        onClick = {
+                                            cardFilterMode = mode
+                                            val nextIndices = filterFlashcardIndices(pack.flashcards.size, cardMastery, mode)
+                                            if (nextIndices.isNotEmpty() && cardIndex !in nextIndices) {
+                                                cardIndex = nextIndices.first()
+                                                isFlipped = false
+                                            }
+                                        },
+                                        label = { Text("${mode.label} ($modeCount)") },
+                                        modifier = Modifier.testTag("study_card_filter_${mode.name.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            if (filteredCardIndices.isEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(22.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(
-                                            text = card.topic,
+                                            text = if (cardFilterMode == StudyCardFilterMode.UNMASTERED) {
+                                                "Harika! Tüm kartları bildiniz."
+                                            } else {
+                                                "Zorlanılan kart bulunmuyor."
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        OutlinedButton(
+                                            onClick = { cardFilterMode = StudyCardFilterMode.ALL },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("study_reset_card_filter_button")
+                                        ) {
+                                            Text("Tüm Kartları Göster")
+                                        }
+                                    }
+                                }
+                            } else {
+                                val actualIdx = if (cardIndex in filteredCardIndices) cardIndex else filteredCardIndices.first()
+                                val posInFiltered = filteredCardIndices.indexOf(actualIdx).coerceAtLeast(0)
+                                val card = pack.flashcards[actualIdx]
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (cardFilterMode == StudyCardFilterMode.ALL) {
+                                            "Kart ${actualIdx + 1} / ${pack.flashcards.size}"
+                                        } else {
+                                            "Kart ${posInFiltered + 1} / ${filteredCardIndices.size} (#${actualIdx + 1})"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (card.topic.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = card.topic,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (posInFiltered + 1).toFloat() / filteredCardIndices.size.toFloat() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                )
+
+                                Surface(
+                                    onClick = { isFlipped = !isFlipped },
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = if (isFlipped) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        width = 1.5.dp,
+                                        color = if (isFlipped) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 210.dp)
+                                        .testTag("study_flashcard_surface")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = if (isFlipped) "CEVAP" else "SORU / KAVRAM",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFF4F46E5),
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isFlipped) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Text(
+                                            text = if (isFlipped) card.back else card.front,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = if (isFlipped) FontWeight.Normal else FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(18.dp))
+                                        Text(
+                                            text = if (isFlipped) "Soruya dönmek için dokun" else "Cevabı görmek için dokun",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                            }
-                            LinearProgressIndicator(
-                                progress = { (safeIdx + 1).toFloat() / pack.flashcards.size.toFloat() },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                            )
 
-                            Surface(
-                                onClick = { isFlipped = !isFlipped },
-                                shape = RoundedCornerShape(22.dp),
-                                color = if (isFlipped) Color(0xFF0F766E).copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    width = 1.5.dp,
-                                    color = if (isFlipped) Color(0xFF0F766E) else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 210.dp)
-                                    .testTag("study_flashcard_surface")
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
+                                // Mastery tracking buttons (Zorlandım / Bildim)
+                                val currentMastery = cardMastery[actualIdx]
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = if (isFlipped) "CEVAP" else "SORU / KAVRAM",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isFlipped) Color(0xFF0F766E) else MaterialTheme.colorScheme.primary
+                                    FilterChip(
+                                        selected = currentMastery == false,
+                                        onClick = { cardMastery[actualIdx] = false },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ThumbDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text("Zorlandım") },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("study_mark_hard_button")
                                     )
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    Text(
-                                        text = if (isFlipped) card.back else card.front,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = if (isFlipped) FontWeight.Normal else FontWeight.SemiBold,
-                                        textAlign = TextAlign.Center,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(modifier = Modifier.height(18.dp))
-                                    Text(
-                                        text = if (isFlipped) "Soruya dönmek için dokun" else "Cevabı görmek için dokun",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    FilterChip(
+                                        selected = currentMastery == true,
+                                        onClick = {
+                                            cardMastery[actualIdx] = true
+                                            if (cardFilterMode != StudyCardFilterMode.ALL) {
+                                                val remaining = filterFlashcardIndices(pack.flashcards.size, cardMastery, cardFilterMode)
+                                                if (remaining.isNotEmpty() && actualIdx !in remaining) {
+                                                    cardIndex = remaining.firstOrNull { it > actualIdx } ?: remaining.first()
+                                                    isFlipped = false
+                                                }
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ThumbUp,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text("Bildim") },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("study_mark_known_button")
                                     )
                                 }
-                            }
 
-                            // Mastery tracking buttons (Zorlandım / Bildim)
-                            val currentMastery = cardMastery[safeIdx]
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                FilterChip(
-                                    selected = currentMastery == false,
-                                    onClick = { cardMastery[safeIdx] = false },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ThumbDown,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = { Text("Zorlandım") },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("study_mark_hard_button")
-                                )
-                                FilterChip(
-                                    selected = currentMastery == true,
-                                    onClick = { cardMastery[safeIdx] = true },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ThumbUp,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = { Text("Bildim") },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("study_mark_known_button")
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        if (safeIdx > 0) {
-                                            cardIndex = safeIdx - 1
-                                            isFlipped = false
-                                        }
-                                    },
-                                    enabled = safeIdx > 0,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("study_prev_card_button")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Önceki")
-                                }
-                                Button(
-                                    onClick = {
-                                        if (safeIdx < pack.flashcards.lastIndex) {
-                                            cardIndex = safeIdx + 1
-                                            isFlipped = false
-                                        } else {
-                                            cardIndex = 0
-                                            isFlipped = false
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("study_next_card_button")
-                                ) {
-                                    Text(if (safeIdx < pack.flashcards.lastIndex) "Sonraki" else "Başa Dön")
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (posInFiltered > 0) {
+                                                cardIndex = filteredCardIndices[posInFiltered - 1]
+                                                isFlipped = false
+                                            }
+                                        },
+                                        enabled = posInFiltered > 0,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("study_prev_card_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Önceki")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (posInFiltered < filteredCardIndices.lastIndex) {
+                                                cardIndex = filteredCardIndices[posInFiltered + 1]
+                                                isFlipped = false
+                                            } else {
+                                                cardIndex = filteredCardIndices.first()
+                                                isFlipped = false
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("study_next_card_button")
+                                    ) {
+                                        Text(if (posInFiltered < filteredCardIndices.lastIndex) "Sonraki" else "Başa Dön")
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
+                                    }
                                 }
                             }
                         }
@@ -683,8 +797,8 @@ fun StudyFlashcardsScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isExamModeActive) Color(0xFF4F46E5).copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, if (isExamModeActive) Color(0xFF4F46E5) else MaterialTheme.colorScheme.outlineVariant),
+                            color = if (isExamModeActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, if (isExamModeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -710,14 +824,14 @@ fun StudyFlashcardsScreen(
                                         Icon(
                                             Icons.Rounded.Timer,
                                             contentDescription = null,
-                                            tint = if (isExamModeActive && remainingSeconds <= 30) MaterialTheme.colorScheme.error else Color(0xFF4F46E5),
+                                            tint = if (isExamModeActive && remainingSeconds <= 30) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
                                             text = String.format(Locale.US, "%02d:%02d", mm, ss),
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isExamModeActive && remainingSeconds <= 30) MaterialTheme.colorScheme.error else Color(0xFF4F46E5)
+                                            color = if (isExamModeActive && remainingSeconds <= 30) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -985,7 +1099,7 @@ fun StudyFlashcardsScreen(
                                     Surface(
                                         onClick = { targetedFlipped = !targetedFlipped },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = if (targetedFlipped) Color(0xFF0F766E).copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                        color = if (targetedFlipped) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1189,7 +1303,7 @@ fun StudyFlashcardsScreen(
 
     if (showHistorySheet) {
         val histSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val fmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale("tr", "TR")) }
+        val fmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")) }
         ModalBottomSheet(
             onDismissRequest = { showHistorySheet = false },
             sheetState = histSheetState
@@ -1252,7 +1366,7 @@ fun StudyFlashcardsScreen(
                                 }
                                 LinearProgressIndicator(
                                     progress = { rec.scorePercent / 100f },
-                                    color = if (rec.scorePercent >= 70) Color(0xFF059669) else Color(0xFFD97706),
+                                    color = if (rec.scorePercent >= 70) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(6.dp)
@@ -1300,13 +1414,13 @@ private fun QuizQuestionCard(
                 val isCorrect = optIdx == question.correctIndex
                 val bgColor = when {
                     !answered -> MaterialTheme.colorScheme.surfaceContainer
-                    isCorrect -> Color(0xFF059669).copy(alpha = 0.14f)
+                    isCorrect -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
                     isSelected -> MaterialTheme.colorScheme.errorContainer
                     else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
                 }
                 val borderColor = when {
                     !answered -> Color.Transparent
-                    isCorrect -> Color(0xFF059669)
+                    isCorrect -> MaterialTheme.colorScheme.tertiary
                     isSelected -> MaterialTheme.colorScheme.error
                     else -> Color.Transparent
                 }
@@ -1327,7 +1441,7 @@ private fun QuizQuestionCard(
                             text = "$letter)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (answered && isCorrect) Color(0xFF047857) else MaterialTheme.colorScheme.primary
+                            color = if (answered && isCorrect) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = optText,
@@ -1338,7 +1452,7 @@ private fun QuizQuestionCard(
                             Icon(
                                 Icons.Rounded.CheckCircle,
                                 contentDescription = "Doğru cevap",
-                                tint = Color(0xFF059669),
+                                tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }

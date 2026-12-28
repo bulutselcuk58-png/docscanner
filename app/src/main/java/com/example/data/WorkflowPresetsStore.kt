@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.core.CrashGuard
 import com.example.scanner.CaptureMode
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentWorkflowStatus
@@ -14,7 +15,8 @@ import org.json.JSONObject
 
 class WorkflowPresetsStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _presets = MutableStateFlow(loadPresets())
     val presets: StateFlow<List<ScanWorkflowPreset>> = _presets.asStateFlow()
@@ -52,29 +54,35 @@ class WorkflowPresetsStore(context: Context) {
                 }
             }
             if (parsed.isEmpty()) defaultPresets() else parsed
+        }.onFailure { err ->
+            CrashGuard.recordException(appContext, "İş Akışı Ön Ayarları Okuma", err)
         }.getOrElse { defaultPresets() }
     }
 
     private fun savePresets(list: List<ScanWorkflowPreset>) {
-        val arr = JSONArray()
-        list.forEach { p ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", p.id)
-                    put("name", p.name)
-                    put("subtitle", p.subtitle)
-                    put("captureMode", p.captureMode.name)
-                    put("defaultFilter", p.defaultFilter.name)
-                    put("targetCategory", p.targetCategory.key)
-                    put("targetStatus", p.targetStatus.key)
-                    put("targetFolderId", p.targetFolderId ?: -1L)
-                    put("autoTag", p.autoTag)
-                    put("accentColorArgb", p.accentColorArgb)
-                    put("isBuiltIn", p.isBuiltIn)
-                }
-            )
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { p ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", p.id)
+                        put("name", p.name)
+                        put("subtitle", p.subtitle)
+                        put("captureMode", p.captureMode.name)
+                        put("defaultFilter", p.defaultFilter.name)
+                        put("targetCategory", p.targetCategory.key)
+                        put("targetStatus", p.targetStatus.key)
+                        put("targetFolderId", p.targetFolderId ?: -1L)
+                        put("autoTag", p.autoTag)
+                        put("accentColorArgb", p.accentColorArgb)
+                        put("isBuiltIn", p.isBuiltIn)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_PRESETS, arr.toString()).apply()
+        }.onFailure { err ->
+            CrashGuard.recordException(appContext, "İş Akışı Ön Ayarları Kaydetme", err)
         }
-        prefs.edit().putString(KEY_PRESETS, arr.toString()).apply()
     }
 
     fun savePreset(preset: ScanWorkflowPreset) {

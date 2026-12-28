@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import com.example.security.VaultSecurityManager
 import java.io.File
@@ -27,174 +28,186 @@ object PortfolioPdfHelper {
         config: PortfolioPdfConfig
     ): File {
         val pdf = PdfDocument()
-        val accentColor = runCatching { Color.parseColor(config.accentHex) }.getOrDefault(Color.parseColor("#0F766E"))
-        val darkInk = Color.parseColor("#0F172A")
-        val mutedInk = Color.parseColor("#475569")
-        val borderStroke = Color.parseColor("#E2E8F0")
+        var outFile: File? = null
+        try {
+            val accentColor = runCatching { Color.parseColor(config.accentHex) }.getOrDefault(Color.parseColor("#0F766E"))
+            val darkInk = Color.parseColor("#0F172A")
+            val mutedInk = Color.parseColor("#475569")
+            val borderStroke = Color.parseColor("#E2E8F0")
 
-        val tocEntriesPerPage = 14
-        val tocPageCount = if (config.includeToc) {
-            ((documents.size - 1).coerceAtLeast(0) / tocEntriesPerPage) + 1
-        } else 0
-        val coverCount = if (config.includeCover) 1 else 0
-        val frontMatterCount = coverCount + tocPageCount
-        val dividerPerDoc = if (config.includeSectionDividers) 1 else 0
+            val tocEntriesPerPage = 14
+            val tocPageCount = if (config.includeToc) {
+                ((documents.size - 1).coerceAtLeast(0) / tocEntriesPerPage) + 1
+            } else 0
+            val coverCount = if (config.includeCover) 1 else 0
+            val frontMatterCount = coverCount + tocPageCount
+            val dividerPerDoc = if (config.includeSectionDividers) 1 else 0
 
-        // Pre-calculate starting page number (1-based within final PDF) for each document
-        var runningPage = frontMatterCount + 1
-        val docStartPages = documents.map { doc ->
-            val start = runningPage
-            runningPage += dividerPerDoc + doc.sortedPages.size.coerceAtLeast(1)
-            start
-        }
-        val totalContentPages = documents.sumOf { it.sortedPages.size.coerceAtLeast(1) }
-        val grandTotalPages = frontMatterCount + documents.size * dividerPerDoc + totalContentPages
+            // Pre-calculate starting page number (1-based within final PDF) for each document
+            var runningPage = frontMatterCount + 1
+            val docStartPages = documents.map { doc ->
+                val start = runningPage
+                runningPage += dividerPerDoc + doc.sortedPages.size.coerceAtLeast(1)
+                start
+            }
+            val totalContentPages = documents.sumOf { it.sortedPages.size.coerceAtLeast(1) }
+            val grandTotalPages = frontMatterCount + documents.size * dividerPerDoc + totalContentPages
 
-        var pdfPageNum = 1
+            var pdfPageNum = 1
 
-        // 1. Cover Page
-        if (config.includeCover) {
-            val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum++).create()
-            val page = pdf.startPage(info)
-            drawCoverPage(
-                canvas = page.canvas,
-                config = config,
-                docCount = documents.size,
-                totalContentPages = totalContentPages,
-                accentColor = accentColor,
-                darkInk = darkInk,
-                mutedInk = mutedInk
-            )
-            pdf.finishPage(page)
-        }
-
-        // 2. Table of Contents Pages
-        if (config.includeToc) {
-            val chunks = documents.mapIndexed { idx, doc -> Triple(idx, doc, docStartPages[idx]) }
-                .chunked(tocEntriesPerPage)
-            chunks.forEachIndexed { tocIdx, chunk ->
+            // 1. Cover Page
+            if (config.includeCover) {
                 val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum++).create()
                 val page = pdf.startPage(info)
-                drawTocPage(
+                drawCoverPage(
                     canvas = page.canvas,
-                    entries = chunk,
-                    statuses = statuses,
-                    tocPageIndex = tocIdx + 1,
-                    tocTotalPages = chunks.size,
-                    portfolioTitle = config.title.ifBlank { "Belge Dosyası" },
-                    accentColor = accentColor,
-                    darkInk = darkInk,
-                    mutedInk = mutedInk,
-                    borderStroke = borderStroke
-                )
-                pdf.finishPage(page)
-            }
-        }
-
-        // 3. Document Pages
-        val maxDim = config.compression.maxDimPx
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = mutedInk
-            textSize = 9.5f
-        }
-        val pageNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = mutedInk
-            textSize = 9.5f
-            textAlign = Paint.Align.RIGHT
-        }
-
-        documents.forEachIndexed { docIdx, doc ->
-            if (config.includeSectionDividers) {
-                val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
-                val divPage = pdf.startPage(info)
-                drawSectionDividerPage(
-                    canvas = divPage.canvas,
-                    sectionNumber = docIdx + 1,
-                    totalSections = documents.size,
-                    doc = doc,
-                    status = statuses[doc.document.id] ?: DocumentWorkflowStatus.NONE,
+                    config = config,
+                    docCount = documents.size,
+                    totalContentPages = totalContentPages,
                     accentColor = accentColor,
                     darkInk = darkInk,
                     mutedInk = mutedInk
                 )
-                if (config.includePageNumbers) {
-                    divPage.canvas.drawText("$pdfPageNum / $grandTotalPages", A4_WIDTH - 28f, A4_HEIGHT - 16f, pageNumPaint)
-                }
-                pdf.finishPage(divPage)
-                pdfPageNum++
-            }
-            val pages = doc.sortedPages
-            if (pages.isEmpty()) {
-                val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
-                val page = pdf.startPage(info)
-                page.canvas.drawColor(Color.WHITE)
-                val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = mutedInk
-                    textSize = 14f
-                }
-                page.canvas.drawText("${docIdx + 1}. ${doc.document.title} (Sayfa yok)", 48f, 120f, emptyPaint)
-                if (config.includePageNumbers) {
-                    page.canvas.drawText("Sayfa $pdfPageNum / $grandTotalPages", A4_WIDTH - 28f, A4_HEIGHT - 16f, pageNumPaint)
-                }
                 pdf.finishPage(page)
-                pdfPageNum++
-            } else {
-                pages.forEachIndexed { pIdx, p ->
-                    val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
+            }
+
+            // 2. Table of Contents Pages
+            if (config.includeToc) {
+                val chunks = documents.mapIndexed { idx, doc -> Triple(idx, doc, docStartPages[idx]) }
+                    .chunked(tocEntriesPerPage)
+                chunks.forEachIndexed { tocIdx, chunk ->
+                    val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum++).create()
                     val page = pdf.startPage(info)
-                    val canvas = page.canvas
-                    canvas.drawColor(Color.WHITE)
+                    drawTocPage(
+                        canvas = page.canvas,
+                        entries = chunk,
+                        statuses = statuses,
+                        tocPageIndex = tocIdx + 1,
+                        tocTotalPages = chunks.size,
+                        portfolioTitle = config.title.ifBlank { "Belge Dosyası" },
+                        accentColor = accentColor,
+                        darkInk = darkInk,
+                        mutedInk = mutedInk,
+                        borderStroke = borderStroke
+                    )
+                    pdf.finishPage(page)
+                }
+            }
 
-                    val readablePath = VaultSecurityManager.resolveReadablePath(context, p.processedPath)
-                    val bmp = DocumentImageProcessor.loadBitmapFromFile(readablePath, maxDim)
-                    val marginX = 24f
-                    val topMargin = 28f
-                    val bottomMargin = 30f
-                    val availW = A4_WIDTH - marginX * 2f
-                    val availH = A4_HEIGHT - topMargin - bottomMargin
+            // 3. Document Pages
+            val maxDim = config.compression.maxDimPx
+            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = mutedInk
+                textSize = 9.5f
+            }
+            val pageNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = mutedInk
+                textSize = 9.5f
+                textAlign = Paint.Align.RIGHT
+            }
 
-                    if (bmp != null) {
-                        val scale = minOf(availW / bmp.width.toFloat(), availH / bmp.height.toFloat())
-                        val drawW = bmp.width * scale
-                        val drawH = bmp.height * scale
-                        val left = (A4_WIDTH - drawW) / 2f
-                        val top = topMargin + (availH - drawH) / 2f
-                        canvas.drawBitmap(bmp, null, RectF(left, top, left + drawW, top + drawH), null)
-                        bmp.recycle()
-                    }
-
-                    // Subtle section header & page number footer
-                    canvas.drawText(
-                        ellipsize("${docIdx + 1}. ${doc.document.title} (Sayfa ${pIdx + 1}/${pages.size})", footerPaint, A4_WIDTH - 64f),
-                        marginX,
-                        18f,
-                        footerPaint
+            documents.forEachIndexed { docIdx, doc ->
+                if (config.includeSectionDividers) {
+                    val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
+                    val divPage = pdf.startPage(info)
+                    drawSectionDividerPage(
+                        canvas = divPage.canvas,
+                        sectionNumber = docIdx + 1,
+                        totalSections = documents.size,
+                        doc = doc,
+                        status = statuses[doc.document.id] ?: DocumentWorkflowStatus.NONE,
+                        accentColor = accentColor,
+                        darkInk = darkInk,
+                        mutedInk = mutedInk
                     )
                     if (config.includePageNumbers) {
-                        canvas.drawText("$pdfPageNum / $grandTotalPages", A4_WIDTH - marginX, A4_HEIGHT - 12f, pageNumPaint)
+                        divPage.canvas.drawText("$pdfPageNum / $grandTotalPages", A4_WIDTH - 28f, A4_HEIGHT - 16f, pageNumPaint)
                     }
-
-                    pdf.finishPage(page)
+                    pdf.finishPage(divPage)
                     pdfPageNum++
                 }
-            }
-        }
+                val pages = doc.sortedPages
+                if (pages.isEmpty()) {
+                    val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
+                    val page = pdf.startPage(info)
+                    page.canvas.drawColor(Color.WHITE)
+                    val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = mutedInk
+                        textSize = 14f
+                    }
+                    page.canvas.drawText("${docIdx + 1}. ${doc.document.title} (Sayfa yok)", 48f, 120f, emptyPaint)
+                    if (config.includePageNumbers) {
+                        page.canvas.drawText("Sayfa $pdfPageNum / $grandTotalPages", A4_WIDTH - 28f, A4_HEIGHT - 16f, pageNumPaint)
+                    }
+                    pdf.finishPage(page)
+                    pdfPageNum++
+                } else {
+                    pages.forEachIndexed { pIdx, p ->
+                        val info = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, pdfPageNum).create()
+                        val page = pdf.startPage(info)
+                        val canvas = page.canvas
+                        canvas.drawColor(Color.WHITE)
 
-        val safeTitle = config.title
-            .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .take(30)
-            .ifBlank { "Portfoy" }
-        val outFile = File(
-            DocumentImageProcessor.getExportDir(context),
-            "${safeTitle}_DosyaPaketi_${System.currentTimeMillis()}.pdf"
-        )
-        FileOutputStream(outFile).use { fos ->
-            pdf.writeTo(fos)
+                        val readablePath = VaultSecurityManager.resolveReadablePath(context, p.processedPath)
+                        val bmp = DocumentImageProcessor.loadBitmapFromFile(readablePath, maxDim)
+                        val marginX = 24f
+                        val topMargin = 28f
+                        val bottomMargin = 30f
+                        val availW = A4_WIDTH - marginX * 2f
+                        val availH = A4_HEIGHT - topMargin - bottomMargin
+
+                        if (bmp != null) {
+                            try {
+                                val scale = minOf(availW / bmp.width.toFloat(), availH / bmp.height.toFloat())
+                                val drawW = bmp.width * scale
+                                val drawH = bmp.height * scale
+                                val left = (A4_WIDTH - drawW) / 2f
+                                val top = topMargin + (availH - drawH) / 2f
+                                canvas.drawBitmap(bmp, null, RectF(left, top, left + drawW, top + drawH), null)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+
+                        // Subtle section header & page number footer
+                        canvas.drawText(
+                            ellipsize("${docIdx + 1}. ${doc.document.title} (Sayfa ${pIdx + 1}/${pages.size})", footerPaint, A4_WIDTH - 64f),
+                            marginX,
+                            18f,
+                            footerPaint
+                        )
+                        if (config.includePageNumbers) {
+                            canvas.drawText("$pdfPageNum / $grandTotalPages", A4_WIDTH - marginX, A4_HEIGHT - 12f, pageNumPaint)
+                        }
+
+                        pdf.finishPage(page)
+                        pdfPageNum++
+                    }
+                }
+            }
+
+            val safeTitle = config.title
+                .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ _-]"), "")
+                .trim()
+                .replace(Regex("\\s+"), "_")
+                .take(30)
+                .ifBlank { "Portfoy" }
+            val file = File(
+                DocumentImageProcessor.getExportDir(context),
+                "${safeTitle}_DosyaPaketi_${System.currentTimeMillis()}.pdf"
+            )
+            outFile = file
+            FileOutputStream(file).use { fos ->
+                pdf.writeTo(fos)
+            }
+            return file
+        } catch (e: Throwable) {
+            runCatching { outFile?.delete() }
+            CrashGuard.recordException(context, "Portföy PDF Paketi Dışa Aktarma", e)
+            throw e
+        } finally {
+            runCatching { pdf.close() }
         }
-        pdf.close()
-        return outFile
     }
 
     private fun drawCoverPage(
@@ -210,7 +223,7 @@ object PortfolioPdfHelper {
         val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
         canvas.drawRect(0f, 0f, 28f, A4_HEIGHT.toFloat(), bandPaint)
 
-        val dateStr = SimpleDateFormat("dd MMMM yyyy", Locale("tr", "TR")).format(Date())
+        val dateStr = SimpleDateFormat("dd MMMM yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
         val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(28, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
         }
@@ -230,7 +243,7 @@ object PortfolioPdfHelper {
                 textSize = 11f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            canvas.drawText("PROJE KODU: ${config.projectCode.uppercase(Locale("tr", "TR"))}", 64f, 102f, codePaint)
+            canvas.drawText("PROJE KODU: ${config.projectCode.uppercase(Locale.forLanguageTag("tr-TR"))}", 64f, 102f, codePaint)
         }
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

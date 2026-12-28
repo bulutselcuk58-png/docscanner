@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,8 +20,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,30 +33,52 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.CrashGuard
+import com.example.core.HealthCheckItem
+import com.example.core.SystemHealthChecker
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -58,6 +87,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,19 +102,42 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.safeCopyPlainText
 import com.example.data.AppSettings
 import com.example.data.FolderEntity
+import com.example.data.SettingsBackupPayload
+import com.example.data.formatLastSettingsBackupLabel
 import com.example.scanner.AutoLockTimeout
+import com.example.scanner.CameraGridGuide
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
+import com.example.scanner.ExternalShareMode
 import com.example.scanner.NamingTemplate
+import com.example.scanner.OcrEngineMode
 import com.example.scanner.PdfCompressionPreset
 import com.example.scanner.PdfPageSize
+import com.example.scanner.SavedPdfExportProfile
 import com.example.scanner.ScanFilter
 import com.example.scanner.ScanQuality
 import com.example.scanner.ThemeMode
+import com.example.ui.components.ArchiveStatItem
 import com.example.ui.components.CategoryFolderRulesDialog
 import com.example.ui.components.ReaderVisualComfortMode
+import com.example.ui.components.SettingsBackupPreviewDialog
+import com.example.ui.components.SettingsCategoryFilter
+import com.example.ui.components.SettingsCustomNamingPatternDialog
+import com.example.ui.components.SettingsDiagnosticsDialog
+import com.example.ui.components.SettingsHealthCheckDialog
+import com.example.ui.components.SettingsNamingPrefixDialog
+import com.example.ui.components.SettingsOptionPickerDialog
+import com.example.ui.components.SettingsRenamePdfProfileDialog
+import com.example.ui.components.SettingsResetConfirmDialog
+import com.example.ui.components.SettingsSectionCard
+import com.example.ui.components.SettingsSelectRow
+import com.example.ui.components.SettingsSwitchRow
+import com.example.ui.components.filterPresetDescription
+import com.example.ui.components.shouldShowSettingsSection
+import com.example.core.safeLaunchActivityResult
 import com.example.viewmodel.StorageStats
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -130,11 +183,29 @@ fun SettingsScreen(
     onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit = {},
     onSelectBackupReminderDays: (Int) -> Unit = {},
     onToggleGridView: (Boolean) -> Unit = {},
+    onSelectGridColumns: (Int) -> Unit = {},
     onSelectTrashRetentionDays: (Int) -> Unit = {},
     usageProfile: String = "BUSINESS",
     onChangeUsageProfile: (String) -> Unit = {},
     onToggleAutoOcrOnSave: (Boolean) -> Unit = {},
+    onSelectDefaultOcrEngine: (OcrEngineMode) -> Unit = {},
+    onToggleLowLightSuggestions: (Boolean) -> Unit = {},
+    onToggleAutoClassifyAndRoute: (Boolean) -> Unit = {},
     onSelectReaderPaperMode: (String) -> Unit = {},
+    onSelectExternalShareMode: (ExternalShareMode) -> Unit = {},
+    onSelectCameraGridGuide: (CameraGridGuide) -> Unit = {},
+    onToggleCameraSpiritLevel: (Boolean) -> Unit = {},
+    onDeleteCustomPdfProfile: (String) -> Unit = {},
+    onRenameCustomPdfProfile: (String, String) -> Unit = { _, _ -> },
+    onDuplicateCustomPdfProfile: (String) -> Unit = {},
+    onSetDefaultPdfProfile: (String) -> Unit = {},
+    onResetPreferencesToDefault: () -> Unit = {},
+    onOpenQuickCommand: () -> Unit = {},
+    onExportSettingsBackup: (Uri) -> Unit = {},
+    onImportSettingsBackup: (Uri) -> Unit = {},
+    pendingBackupPreview: SettingsBackupPayload? = null,
+    onConfirmImportSettingsBackup: () -> Unit = {},
+    onDismissSettingsBackupPreview: () -> Unit = {},
     showBackButton: Boolean = true,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -155,6 +226,48 @@ fun SettingsScreen(
     var showCustomPatternDialog by remember { mutableStateOf(false) }
     var showRulesDialog by remember { mutableStateOf(false) }
     var showAutoLockDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
+    var showHealthCheckDialog by remember { mutableStateOf(false) }
+    var showResetPrefsDialog by remember { mutableStateOf(false) }
+    var healthCheckLoading by remember { mutableStateOf(false) }
+    var healthCheckResults by remember { mutableStateOf<List<HealthCheckItem>>(emptyList()) }
+    var renameProfileTarget by remember { mutableStateOf<SavedPdfExportProfile?>(null) }
+    var renameProfileDraft by remember { mutableStateOf("") }
+    var settingsSearchQuery by remember { mutableStateOf("") }
+    var selectedSettingsCategory by remember { mutableStateOf(SettingsCategoryFilter.ALL) }
+    val lastCrashReport by CrashGuard.lastReport.collectAsStateWithLifecycle()
+    val crashHistory by CrashGuard.reportHistory.collectAsStateWithLifecycle()
+    val settingsContext = LocalContext.current
+    val settingsClipboard = LocalClipboard.current
+    val healthScope = rememberCoroutineScope()
+
+    val exportSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            onExportSettingsBackup(uri)
+        }
+    }
+
+    val importSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportSettingsBackup(uri)
+        }
+    }
+
+    val runHealthChecks: () -> Unit = {
+        healthCheckLoading = true
+        healthScope.launch {
+            healthCheckResults = runCatching {
+                SystemHealthChecker.runChecks(settingsContext)
+            }.onFailure { err ->
+                CrashGuard.recordException(settingsContext, "Sistem Sağlık Kontrolü", err)
+            }.getOrDefault(emptyList())
+            healthCheckLoading = false
+        }
+    }
 
     val content: @Composable () -> Unit = {
         Column(
@@ -176,14 +289,140 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (!showBackButton) {
-                    Text(
-                        text = stringResource(R.string.settings_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onOpenQuickCommand,
+                            modifier = Modifier.testTag("settings_quick_command_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "Hızlı komut ve arama",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
 
+                // Instant Settings Search & Category Chips
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = settingsSearchQuery,
+                        onValueChange = { settingsSearchQuery = it },
+                        placeholder = { Text("Ayar ara (örn. PIN, OCR, yedek, PDF, tema)…") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (settingsSearchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { settingsSearchQuery = "" },
+                                    modifier = Modifier.testTag("settings_search_clear_button")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_search_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(SettingsCategoryFilter.entries, key = { it.key }) { cat ->
+                            FilterChip(
+                                selected = selectedSettingsCategory == cat,
+                                onClick = { selectedSettingsCategory = cat },
+                                label = { Text(cat.label) },
+                                modifier = Modifier.testTag("settings_cat_${cat.key.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                val showArchiveSummary = settingsSearchQuery.isBlank() && selectedSettingsCategory == SettingsCategoryFilter.ALL
+                val showSignatures = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.SCAN_APPEARANCE,
+                    settingsSearchQuery,
+                    "kayıtlı imzalarım imza çiz stüdyo"
+                )
+                val showUsageProfile = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.SCAN_APPEARANCE,
+                    settingsSearchQuery,
+                    "kullanım profili iş öğrenci kişisel kısayol şeridi"
+                )
+                val showAppearanceAutoScan = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.SCAN_APPEARANCE,
+                    settingsSearchQuery,
+                    "görünüm otomatik tarama varsayılan belge ızgara liste sütun yz ocr iyileştirme okuma kağıt rengi"
+                )
+                val showScanSection = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.SCAN_APPEARANCE,
+                    settingsSearchQuery,
+                    "tarama kenar algılama otomatik çekim varsayılan filtre dış uygulama paylaşımı"
+                )
+                val showNamingSection = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.NAMING_PDF,
+                    settingsSearchQuery,
+                    "otomatik isimlendirme şablon belge adı formatı özel ön ek desen firma otomatik kilit süresi"
+                )
+                val showPdfSection = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.NAMING_PDF,
+                    settingsSearchQuery,
+                    "pdf sayfa boyutu sıkıştırma sayfa numarası tarama çözünürlük çözünürlüğü dpi kayıtlı profiller"
+                )
+                val showSecuritySection = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.SECURITY,
+                    settingsSearchQuery,
+                    "güvenlik gizli kasa pin kilit parmak izi biyometrik aes"
+                )
+                val showThemeSection = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.SCAN_APPEARANCE,
+                    settingsSearchQuery,
+                    "görünüm uygulama teması karanlık aydınlık sistem"
+                )
+                val showStorageBackupSection = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.BACKUP_ARCHIVE,
+                    settingsSearchQuery,
+                    "depolama yedek bulut senkronizasyon firestore drive hatırlatma akıllı klasör kuralları önbellek yinelenenler çöp kutusu json dışa aktar geri yükle"
+                )
+                val showSystemDiagnosticsSection = shouldShowSettingsSection(
+                    selectedSettingsCategory,
+                    SettingsCategoryFilter.SYSTEM,
+                    settingsSearchQuery,
+                    "sistem sağlık kontrolü hata günlüğü teşhis çökme tercihleri sıfırla"
+                )
+                val hasAnyVisibleSection = showArchiveSummary ||
+                    showSignatures ||
+                    showUsageProfile ||
+                    showAppearanceAutoScan ||
+                    showScanSection ||
+                    showNamingSection ||
+                    showPdfSection ||
+                    showSecuritySection ||
+                    showThemeSection ||
+                    showStorageBackupSection ||
+                    showSystemDiagnosticsSection
+
                 // Archive Summary Card
+                if (showArchiveSummary) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -230,8 +469,10 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
 
                 // Signature Studio Shortcut
+                if (showSignatures) {
                 Surface(
                     onClick = onOpenSignatures,
                     shape = RoundedCornerShape(16.dp),
@@ -266,8 +507,10 @@ fun SettingsScreen(
                         )
                     }
                 }
+                }
 
                 // Usage Profile Selector Card
+                if (showUsageProfile) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -309,8 +552,10 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
 
                 // Prioritized Quick Preferences Card (Default View + Auto-OCR/AI)
+                if (showAppearanceAutoScan) {
                 SettingsSectionCard(
                     title = "Görünüm & Otomatik Tarama",
                     icon = Icons.Rounded.Tune
@@ -362,6 +607,25 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("settings_view_list_chip")
                             )
                         }
+                        if (settings.isGridView) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilterChip(
+                                    selected = settings.gridColumns == 2,
+                                    onClick = { onSelectGridColumns(2) },
+                                    label = { Text("2 Sütun") },
+                                    modifier = Modifier.testTag("settings_grid_2col_chip")
+                                )
+                                FilterChip(
+                                    selected = settings.gridColumns == 3,
+                                    onClick = { onSelectGridColumns(3) },
+                                    label = { Text("3 Sütun") },
+                                    modifier = Modifier.testTag("settings_grid_3col_chip")
+                                )
+                            }
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsSwitchRow(
@@ -378,6 +642,55 @@ fun SettingsScreen(
                         checked = settings.autoOcrOnSave,
                         onCheckedChange = onToggleAutoOcrOnSave,
                         testTag = "settings_auto_ocr_on_save_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_default_ocr_engine_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Varsayılan OCR Motoru",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Yeni taramalarda ve OCR ekranında öncelikli kullanılacak motor",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OcrEngineMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.defaultOcrEngine == mode,
+                                    onClick = { onSelectDefaultOcrEngine(mode) },
+                                    label = { Text(mode.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("settings_ocr_engine_${mode.key.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "Düşük Işık Filtre Önerisi",
+                        subtitle = "Karanlık fotoğraflarda düzenleme ekranında Gece S/B adaptif eşik önerisini göster",
+                        checked = settings.lowLightSuggestionsEnabled,
+                        onCheckedChange = onToggleLowLightSuggestions,
+                        testTag = "settings_low_light_suggestions_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "Çekimde Otomatik Sınıflandır & Klasörle",
+                        subtitle = "Fiş, sözleşme ve kimlikleri yakalama anında etiketleyip ilgili klasöre yerleştir",
+                        checked = settings.autoClassifyAndRouteOnCapture,
+                        onCheckedChange = onToggleAutoClassifyAndRoute,
+                        testTag = "settings_auto_classify_route_switch"
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsSwitchRow(
@@ -423,7 +736,9 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
 
+                if (showScanSection) {
                 SettingsSectionCard(
                     title = stringResource(R.string.settings_scan_section),
                     icon = Icons.Rounded.DocumentScanner
@@ -447,8 +762,88 @@ fun SettingsScreen(
                         value = settings.defaultFilter.label,
                         onClick = { showFilterDialog = true }
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_camera_grid_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Kamera Hizalama Izgarası",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Üstten dik ve düzgün çerçeveleme için vizörde yardımcı ızgara göster",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CameraGridGuide.entries.forEach { guide ->
+                                FilterChip(
+                                    selected = settings.cameraGridGuide == guide,
+                                    onClick = { onSelectCameraGridGuide(guide) },
+                                    label = { Text(guide.label) },
+                                    modifier = Modifier.testTag("settings_camera_grid_${guide.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchRow(
+                        title = "Su Terazisi Kabarcık Göstergesi",
+                        subtitle = "Üstten dik çekimler için kamerada canlı 2 eksenli hizalama terazisini göster",
+                        checked = settings.cameraSpiritLevelEnabled,
+                        onCheckedChange = onToggleCameraSpiritLevel,
+                        testTag = "settings_camera_spirit_level_switch"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_external_share_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "Dış Uygulama Paylaşımı",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = settings.externalShareMode.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ExternalShareMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.externalShareMode == mode,
+                                    onClick = { onSelectExternalShareMode(mode) },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("settings_external_share_${mode.key.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
                 }
 
+                if (showNamingSection) {
                 SettingsSectionCard(
                     title = "Otomatik İsimlendirme Şablonu",
                     icon = Icons.Rounded.EditNote
@@ -515,7 +910,9 @@ fun SettingsScreen(
                         )
                     }
                 }
+                }
 
+                if (showPdfSection) {
                 SettingsSectionCard(
                     title = stringResource(R.string.settings_pdf_section),
                     icon = Icons.Rounded.PictureAsPdf
@@ -544,8 +941,131 @@ fun SettingsScreen(
                         value = settings.scanQuality.label,
                         onClick = { showQualityDialog = true }
                     )
+                    if (settings.savedPdfProfiles.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("settings_pdf_profiles_section"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Kayıtlı PDF Dışa Aktarma Profilleri",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "PDF paylaşım penceresinde kaydettiğiniz özel profilleri buradan yönetebilirsiniz.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            settings.savedPdfProfiles.forEach { profile ->
+                                val isDefault = settings.defaultPdfProfileId == profile.id
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDefault) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = profile.name,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                if (isDefault) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = MaterialTheme.colorScheme.primaryContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "Varsayılan",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = "${profile.pageSize.label} • ${profile.compression.label} • ${profile.layoutMode.shortLabel}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onSetDefaultPdfProfile(profile.id) },
+                                            modifier = Modifier.testTag("settings_default_pdf_profile_${profile.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isDefault) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                contentDescription = if (isDefault) {
+                                                    "${profile.name} varsayılan profilini kaldır"
+                                                } else {
+                                                    "${profile.name} profilini varsayılan yap"
+                                                },
+                                                tint = if (isDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                renameProfileTarget = profile
+                                                renameProfileDraft = profile.name
+                                            },
+                                            modifier = Modifier.testTag("settings_rename_pdf_profile_${profile.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "${profile.name} profilini yeniden adlandır",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDuplicateCustomPdfProfile(profile.id) },
+                                            modifier = Modifier.testTag("settings_duplicate_pdf_profile_${profile.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "${profile.name} profilini kopyala",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteCustomPdfProfile(profile.id) },
+                                            modifier = Modifier.testTag("settings_delete_pdf_profile_${profile.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "${profile.name} profilini sil",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 }
 
+                if (showSecuritySection) {
                 SettingsSectionCard(
                     title = "Güvenlik ve Gizli Kasa",
                     icon = Icons.Rounded.Shield
@@ -636,7 +1156,9 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
 
+                if (showThemeSection) {
                 SettingsSectionCard(
                     title = stringResource(R.string.settings_appearance_section),
                     icon = Icons.Rounded.Palette
@@ -647,7 +1169,9 @@ fun SettingsScreen(
                         onClick = { showThemeDialog = true }
                     )
                 }
+                }
 
+                if (showStorageBackupSection) {
                 SettingsSectionCard(
                     title = stringResource(R.string.settings_storage_section),
                     icon = Icons.Rounded.Storage
@@ -921,6 +1445,245 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_json_backup_section"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Ayarlar ve PDF Profilleri Yedeği",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Tercihler ve özel PDF profillerini JSON olarak yedekleyin veya geri yükleyin. PIN ve hesap bilgileri yedeğe dahil edilmez.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatLastSettingsBackupLabel(settings.lastSettingsBackupAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (settings.lastSettingsBackupAt > 0L) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.testTag("settings_last_backup_label")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val stamp = java.text.SimpleDateFormat(
+                                        "yyyyMMdd",
+                                        java.util.Locale.forLanguageTag("tr-TR")
+                                    ).format(java.util.Date())
+                                    safeLaunchActivityResult(
+                                        context = settingsContext,
+                                        launcher = exportSettingsLauncher,
+                                        input = "docscanner_ayarlar_$stamp.json",
+                                        source = "Ayarları Dışa Aktar"
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_export_backup_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileUpload,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Dışa Aktar", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = settingsContext,
+                                        launcher = importSettingsLauncher,
+                                        input = arrayOf("application/json", "text/plain"),
+                                        source = "Ayarları İçe Aktar"
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_import_backup_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileDownload,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Geri Yükle", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                }
+
+                if (showSystemDiagnosticsSection) {
+                SettingsSectionCard(
+                    title = "Teşhis & Sistem",
+                    icon = Icons.Rounded.HealthAndSafety
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showHealthCheckDialog = true
+                                runHealthChecks()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("settings_health_check_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.HealthAndSafety,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sistem Sağlık Kontrolü", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Veritabanı, depolama, izinler ve güvenlik durumunu test et",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDiagnosticsDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("settings_crash_diagnostics_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            tint = if (crashHistory.isNotEmpty() || lastCrashReport != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Hata Günlüğü & Teşhis", style = MaterialTheme.typography.titleSmall)
+                            val count = crashHistory.size
+                            Text(
+                                text = when {
+                                    count > 0 -> "$count kayıt • Son: ${crashHistory.first().exceptionClass} (${crashHistory.first().source})"
+                                    lastCrashReport != null -> "Son hata: ${lastCrashReport?.exceptionClass} (${lastCrashReport?.source})"
+                                    else -> "Kayıtlı beklenmeyen hata yok"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (count > 0 || lastCrashReport != null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showResetPrefsDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("settings_reset_preferences_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Tercihleri Varsayılana Sıfırla",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "Tema, tarama ve PDF tercihlerini sıfırlar; belgeler, PIN ve bulut hesabı korunur",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                }
+
+                if (!hasAnyVisibleSection) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_empty_search_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = "Eşleşen ayar bulunamadı",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Farklı bir arama kelimesi veya kategori deneyin.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = {
+                                    settingsSearchQuery = ""
+                                    selectedSettingsCategory = SettingsCategoryFilter.ALL
+                                },
+                                modifier = Modifier.testTag("settings_clear_filters_button")
+                            ) {
+                                Text("Filtreyi Temizle")
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -957,7 +1720,19 @@ fun SettingsScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
                         }
                     },
-                    title = { Text(stringResource(R.string.settings_title)) }
+                    title = { Text(stringResource(R.string.settings_title)) },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenQuickCommand,
+                            modifier = Modifier.testTag("settings_quick_command_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "Hızlı komut ve arama",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 )
             }
         ) { innerPadding ->
@@ -970,9 +1745,13 @@ fun SettingsScreen(
     }
 
     if (showFilterDialog) {
-        OptionPickerDialog(
+        val filterDescriptions = remember {
+            ScanFilter.entries.associateWith { filterPresetDescription(it) }
+        }
+        SettingsOptionPickerDialog(
             title = "Varsayılan Filtre",
             options = ScanFilter.entries.map { it to it.label },
+            optionDescriptions = filterDescriptions,
             selected = settings.defaultFilter,
             onSelect = {
                 onSelectDefaultFilter(it)
@@ -982,8 +1761,38 @@ fun SettingsScreen(
         )
     }
 
+    if (showHealthCheckDialog) {
+        SettingsHealthCheckDialog(
+            loading = healthCheckLoading,
+            results = healthCheckResults,
+            onRefresh = runHealthChecks,
+            onDismiss = { showHealthCheckDialog = false }
+        )
+    }
+
+    if (showDiagnosticsDialog) {
+        val reportsToDisplay = if (crashHistory.isNotEmpty()) crashHistory else listOfNotNull(lastCrashReport)
+        SettingsDiagnosticsDialog(
+            reportsToDisplay = reportsToDisplay,
+            onShare = { combined -> CrashGuard.shareReportText(settingsContext, combined) },
+            onCopy = { combined ->
+                healthScope.launch {
+                    safeCopyPlainText(
+                        context = settingsContext,
+                        clipboard = settingsClipboard,
+                        label = "Hata Günlüğü",
+                        text = combined,
+                        source = "Hata Günlüğü Kopyalama"
+                    )
+                }
+            },
+            onClear = { CrashGuard.clearReport(settingsContext) },
+            onDismiss = { showDiagnosticsDialog = false }
+        )
+    }
+
     if (showPdfSizeDialog) {
-        OptionPickerDialog(
+        SettingsOptionPickerDialog(
             title = "PDF Sayfa Boyutu",
             options = PdfPageSize.entries.map { it to it.label },
             selected = settings.pdfPageSize,
@@ -996,7 +1805,7 @@ fun SettingsScreen(
     }
 
     if (showPdfCompressionDialog) {
-        OptionPickerDialog(
+        SettingsOptionPickerDialog(
             title = "PDF Sıkıştırma",
             options = PdfCompressionPreset.entries.map { it to "${it.label} (${it.description})" },
             selected = settings.pdfCompression,
@@ -1009,7 +1818,7 @@ fun SettingsScreen(
     }
 
     if (showQualityDialog) {
-        OptionPickerDialog(
+        SettingsOptionPickerDialog(
             title = "Tarama Çözünürlüğü",
             options = ScanQuality.entries.map { it to it.label },
             selected = settings.scanQuality,
@@ -1022,7 +1831,7 @@ fun SettingsScreen(
     }
 
     if (showAutoLockDialog) {
-        OptionPickerDialog(
+        SettingsOptionPickerDialog(
             title = "Otomatik Kilit Süresi",
             options = AutoLockTimeout.entries.map { it to it.label },
             selected = settings.autoLockTimeout,
@@ -1035,7 +1844,7 @@ fun SettingsScreen(
     }
 
     if (showThemeDialog) {
-        OptionPickerDialog(
+        SettingsOptionPickerDialog(
             title = "Uygulama Teması",
             options = ThemeMode.entries.map { it to it.label },
             selected = settings.themeMode,
@@ -1048,7 +1857,7 @@ fun SettingsScreen(
     }
 
     if (showNamingDialog) {
-        OptionPickerDialog(
+        SettingsOptionPickerDialog(
             title = "Belge İsimlendirme Şablonu",
             options = NamingTemplate.entries.map { it to "${it.label} (${it.patternHint})" },
             selected = settings.namingTemplate,
@@ -1061,102 +1870,25 @@ fun SettingsScreen(
     }
 
     if (showPrefixDialog) {
-        var prefixDraft by remember(settings.namingPrefix) { mutableStateOf(settings.namingPrefix) }
-        AlertDialog(
-            onDismissRequest = { showPrefixDialog = false },
-            title = { Text("Özel Ön Ek") },
-            text = {
-                OutlinedTextField(
-                    value = prefixDraft,
-                    onValueChange = { prefixDraft = it.take(20) },
-                    label = { Text("Örn. İş, Ofis, Evrak") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+        SettingsNamingPrefixDialog(
+            initialPrefix = settings.namingPrefix,
+            onSave = {
+                onUpdateNamingPrefix(it)
+                showPrefixDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateNamingPrefix(prefixDraft.trim().ifBlank { "Belge" })
-                        showPrefixDialog = false
-                    }
-                ) { Text("Kaydet") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPrefixDialog = false }) { Text("İptal") }
-            }
+            onDismiss = { showPrefixDialog = false }
         )
     }
 
     if (showCustomPatternDialog) {
-        var patternDraft by remember(settings.namingCustomPattern) {
-            mutableStateOf(settings.namingCustomPattern)
-        }
-        AlertDialog(
-            onDismissRequest = { showCustomPatternDialog = false },
-            title = { Text("Özel İsimlendirme Şablonu") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = patternDraft,
-                        onValueChange = { patternDraft = it.take(80) },
-                        label = { Text("Desen") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_custom_naming_input")
-                    )
-                    Text(
-                        text = "Yer tutucu eklemek için dokunun:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        NamingTemplate.AVAILABLE_PLACEHOLDERS.forEach { (token, label) ->
-                            SuggestionChip(
-                                onClick = {
-                                    patternDraft = if (patternDraft.isBlank()) {
-                                        token
-                                    } else {
-                                        "${patternDraft.trimEnd('_', ' ')}_$token"
-                                    }
-                                },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Önizleme: ${
-                            NamingTemplate.CUSTOM_TEMPLATE.formatTitle(
-                                category = DocumentCategory.INVOICE,
-                                customPrefix = settings.namingPrefix,
-                                vendor = "Migros",
-                                title = "Market",
-                                customPattern = patternDraft
-                            )
-                        }",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+        SettingsCustomNamingPatternDialog(
+            initialPattern = settings.namingCustomPattern,
+            namingPrefix = settings.namingPrefix,
+            onSave = {
+                onUpdateNamingCustomPattern(it)
+                showCustomPatternDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateNamingCustomPattern(patternDraft.trim().ifBlank { "{DATE}_{CATEGORY}_{VENDOR}" })
-                        showCustomPatternDialog = false
-                    }
-                ) { Text("Kaydet") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomPatternDialog = false }) { Text("İptal") }
-            }
+            onDismiss = { showCustomPatternDialog = false }
         )
     }
 
@@ -1165,150 +1897,41 @@ fun SettingsScreen(
             settings = settings,
             folders = folders,
             onToggleEnabled = onToggleAutoMoveByCategory,
+            onToggleAutoCreateFolders = onToggleAutoClassifyAndRoute,
             onSetRule = onSetCategoryFolderRule,
             onApplyRulesNow = onApplyCategoryFolderRulesNow,
             onDismiss = { showRulesDialog = false }
         )
     }
-}
 
-@Composable
-private fun SettingsSectionCard(
-    title: String,
-    icon: ImageVector,
-    content: @Composable () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String? = null
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
+    if (pendingBackupPreview != null) {
+        SettingsBackupPreviewDialog(
+            pendingBackupPreview = pendingBackupPreview,
+            onConfirm = onConfirmImportSettingsBackup,
+            onDismiss = onDismissSettingsBackupPreview
         )
     }
-}
 
-@Composable
-private fun SettingsSelectRow(
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary
+    val targetProfile = renameProfileTarget
+    if (targetProfile != null) {
+        SettingsRenamePdfProfileDialog(
+            draft = renameProfileDraft,
+            onDraftChange = { renameProfileDraft = it },
+            onConfirm = { trimmed ->
+                onRenameCustomPdfProfile(targetProfile.id, trimmed)
+                renameProfileTarget = null
+            },
+            onDismiss = { renameProfileTarget = null }
         )
     }
-}
 
-@Composable
-private fun <T> OptionPickerDialog(
-    title: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                options.forEach { (value, label) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(value) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = value == selected, onClick = { onSelect(value) })
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(label, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-private fun ArchiveStatItem(value: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+    if (showResetPrefsDialog) {
+        SettingsResetConfirmDialog(
+            onConfirm = {
+                showResetPrefsDialog = false
+                onResetPreferencesToDefault()
+            },
+            onDismiss = { showResetPrefsDialog = false }
         )
     }
 }

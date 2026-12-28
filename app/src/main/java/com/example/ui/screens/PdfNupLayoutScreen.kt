@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.ToolAccentIndigo
+
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PdfNupConfig
 import com.example.scanner.PdfNupGrid
 import com.example.scanner.PdfNupLayoutHelper
@@ -81,7 +84,7 @@ fun PdfNupLayoutScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val accent = Color(0xFF4F46E5)
+    val accent = ToolAccentIndigo
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -131,7 +134,15 @@ fun PdfNupLayoutScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                        onClick = {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = openPdfLauncher,
+                                input = arrayOf("application/pdf"),
+                                source = "N-up PDF Seçimi",
+                                fallbackMessage = "PDF seçici açılamadı."
+                            )
+                        },
                         modifier = Modifier.testTag("pdf_nup_pick_action")
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "PDF Seç")
@@ -224,7 +235,15 @@ fun PdfNupLayoutScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = openPdfLauncher,
+                                    input = arrayOf("application/pdf"),
+                                    source = "N-up PDF Seçimi",
+                                    fallbackMessage = "PDF seçici açılamadı."
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -454,7 +473,13 @@ fun PdfNupLayoutScreen(
                         OutlinedButton(
                             onClick = {
                                 val base = state.sourceName.removeSuffix(".pdf").ifBlank { "Belge" }
-                                savePdfLauncher.launch("${base}_${state.config.grid.pagesPerSheet}li_A4.pdf")
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = savePdfLauncher,
+                                    input = "${base}_${state.config.grid.pagesPerSheet}li_A4.pdf",
+                                    source = "N-up PDF Kaydetme",
+                                    fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                )
                             },
                             enabled = !state.isExporting,
                             shape = RoundedCornerShape(14.dp),

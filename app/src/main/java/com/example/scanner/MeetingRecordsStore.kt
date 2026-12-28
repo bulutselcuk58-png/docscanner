@@ -2,6 +2,7 @@ package com.example.scanner
 
 import android.content.Context
 import android.util.Log
+import com.example.core.CrashGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -97,6 +98,7 @@ object MeetingRecordsStore {
             }.sortedByDescending { it.createdAt }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load meeting records", e)
+            CrashGuard.recordException(context, "Toplantı Kayıtları Okuma", e)
             emptyList()
         }
     }
@@ -146,6 +148,7 @@ object MeetingRecordsStore {
             storeFile(context).writeText(arr.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save meeting records", e)
+            CrashGuard.recordException(context, "Toplantı Kayıtları Kaydetme", e)
         }
     }
 

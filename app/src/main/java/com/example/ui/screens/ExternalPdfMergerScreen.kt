@@ -26,13 +26,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.MergeType
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
@@ -54,12 +54,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.DocumentImageProcessor
+import com.example.scanner.sanitizeMergedPdfOutputName
 import com.example.viewmodel.ExternalPdfMergeUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +78,7 @@ fun ExternalPdfMergerScreen(
     onShareMerged: () -> Unit,
     onSaveMergedToUri: (Uri) -> Unit
 ) {
+    val context = LocalContext.current
     BackHandler { onBack() }
 
     val pdfPicker = rememberLauncherForActivityResult(
@@ -141,7 +144,14 @@ fun ExternalPdfMergerScreen(
                 // Add PDF button card
                 item {
                     OutlinedButton(
-                        onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                        onClick = {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = pdfPicker,
+                                input = arrayOf("application/pdf"),
+                                source = "PDF Birleştirici Dosya Seçici"
+                            )
+                        },
                         enabled = !state.isImporting && !state.isMerging,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -184,13 +194,13 @@ fun ExternalPdfMergerScreen(
                                     modifier = Modifier
                                         .size(56.dp)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.MergeType,
+                                        imageVector = Icons.AutoMirrored.Rounded.MergeType,
                                         contentDescription = null,
-                                        tint = Color(0xFF0284C7),
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(30.dp)
                                     )
                                 }
@@ -227,13 +237,13 @@ fun ExternalPdfMergerScreen(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFFDC2626).copy(alpha = 0.12f)),
+                                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PictureAsPdf,
                                         contentDescription = null,
-                                        tint = Color(0xFFDC2626),
+                                        tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -313,7 +323,7 @@ fun ExternalPdfMergerScreen(
                             onClick = onMerge,
                             enabled = state.items.size >= 2 && !state.isMerging && !state.isImporting,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -321,14 +331,14 @@ fun ExternalPdfMergerScreen(
                         ) {
                             if (state.isMerging) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("Birleştiriliyor…", fontWeight = FontWeight.SemiBold)
                             } else {
-                                Icon(Icons.Rounded.MergeType, contentDescription = null)
+                                Icon(Icons.AutoMirrored.Rounded.MergeType, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (state.items.size < 2) {
@@ -376,8 +386,8 @@ fun ExternalPdfMergerScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0F766E).copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -391,14 +401,14 @@ fun ExternalPdfMergerScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = null,
-                                        tint = Color(0xFF0F766E)
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "PDF Başarıyla Birleştirildi",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0F766E)
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
                                             text = "${state.mergedPageCount} sayfa • ${DocumentImageProcessor.formatBytes(state.mergedSizeBytes)}",
@@ -413,9 +423,14 @@ fun ExternalPdfMergerScreen(
                                 ) {
                                     OutlinedButton(
                                         onClick = {
-                                            val name = state.outputName.ifBlank { "Birlestirilmis_PDF" }
-                                                .let { if (it.endsWith(".pdf", true)) it else "$it.pdf" }
-                                            saveLauncher.launch(name)
+                                            val name = sanitizeMergedPdfOutputName(state.outputName) + ".pdf"
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = saveLauncher,
+                                                input = name,
+                                                source = "Birleştirilmiş PDF Kaydet",
+                                                fallbackMessage = "Dosya kaydetme ekranı açılamadı."
+                                            )
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -427,7 +442,7 @@ fun ExternalPdfMergerScreen(
                                     }
                                     Button(
                                         onClick = onShareMerged,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("pdf_merger_share_button")

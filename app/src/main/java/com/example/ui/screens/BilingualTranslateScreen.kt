@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -74,21 +71,26 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.scanner.TranslateLanguage
 import com.example.viewmodel.BilingualTranslateUiState
+import kotlinx.coroutines.launch
 import java.io.File
+import com.example.core.safeLaunchActivityResult
 import java.util.Locale
 
 private enum class BilingualViewMode(val label: String) {
@@ -101,12 +103,12 @@ private enum class BilingualViewMode(val label: String) {
 private fun localeForLanguageHint(labelOrCode: String): Locale {
     val norm = labelOrCode.lowercase(Locale.ROOT)
     return when {
-        norm.contains("türk") || norm == "tr" -> Locale("tr", "TR")
+        norm.contains("türk") || norm == "tr" -> Locale.forLanguageTag("tr-TR")
         norm.contains("ingil") || norm.contains("engl") || norm == "en" -> Locale.ENGLISH
         norm.contains("alman") || norm.contains("germ") || norm == "de" -> Locale.GERMAN
         norm.contains("frans") || norm.contains("fren") || norm == "fr" -> Locale.FRENCH
-        norm.contains("ispan") || norm.contains("span") || norm == "es" -> Locale("es", "ES")
-        norm.contains("arap") || norm.contains("arab") || norm == "ar" -> Locale("ar")
+        norm.contains("ispan") || norm.contains("span") || norm == "es" -> Locale.forLanguageTag("es-ES")
+        norm.contains("arap") || norm.contains("arab") || norm == "ar" -> Locale.forLanguageTag("ar")
         else -> Locale.getDefault()
     }
 }
@@ -129,7 +131,9 @@ fun BilingualTranslateScreen(
     onSaveToDocumentNotes: () -> Unit
 ) {
     val context = LocalContext.current
-    val accent = Color(0xFF0891B2)
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.primary
     var viewMode by remember { mutableStateOf(BilingualViewMode.SPLIT) }
     var searchQuery by remember { mutableStateOf("") }
     var ttsRef by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -160,8 +164,8 @@ fun BilingualTranslateScreen(
         ttsRef = engine
         onDispose {
             runCatching {
-                engine?.stop()
-                engine?.shutdown()
+                engine.stop()
+                engine.shutdown()
             }
             ttsRef = null
         }
@@ -205,9 +209,18 @@ fun BilingualTranslateScreen(
     }
 
     fun copyText(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "$label kopyalandı.", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            safeCopyPlainText(
+                context = context,
+                clipboard = clipboard,
+                label = label,
+                text = text,
+                source = "İki Dilli Çeviri Kopyalama",
+                onSuccess = {
+                    Toast.makeText(context, "$label kopyalandı.", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
     }
 
     Scaffold(
@@ -259,8 +272,11 @@ fun BilingualTranslateScreen(
                     }
                     IconButton(
                         onClick = {
-                            imagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = imagePicker,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Çift Sütun Çeviri Görsel Seç"
                             )
                         },
                         modifier = Modifier.testTag("bilingual_pick_image_button")
@@ -366,8 +382,11 @@ fun BilingualTranslateScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    imagePicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = imagePicker,
+                                        input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        source = "Çift Sütun Çeviri Görsel Değiştir"
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -609,13 +628,14 @@ fun BilingualTranslateScreen(
                     }
                 }
 
-                val qNorm = searchQuery.trim().lowercase(Locale.ROOT)
                 val filteredSections = res.sections.filter { sec ->
                     val matchesFav = viewMode != BilingualViewMode.FAVORITES || sec.sectionIndex in state.favoriteSectionIndices
-                    val matchesQuery = qNorm.isEmpty() ||
-                        sec.sourceParagraph.lowercase(Locale.ROOT).contains(qNorm) ||
-                        sec.translatedParagraph.lowercase(Locale.ROOT).contains(qNorm) ||
-                        sec.note.lowercase(Locale.ROOT).contains(qNorm)
+                    val matchesQuery = com.example.ui.components.matchesBilingualQueryTurkish(
+                        searchQuery,
+                        sec.sourceParagraph,
+                        sec.translatedParagraph,
+                        sec.note
+                    )
                     matchesFav && matchesQuery
                 }
 
@@ -683,10 +703,12 @@ fun BilingualTranslateScreen(
                             }
                         } else {
                             val filteredTerms = study.glossary.filter { t ->
-                                qNorm.isEmpty() ||
-                                    t.sourceTerm.lowercase(Locale.ROOT).contains(qNorm) ||
-                                    t.translatedTerm.lowercase(Locale.ROOT).contains(qNorm) ||
-                                    t.explanation.lowercase(Locale.ROOT).contains(qNorm)
+                                com.example.ui.components.matchesBilingualQueryTurkish(
+                                    searchQuery,
+                                    t.sourceTerm,
+                                    t.translatedTerm,
+                                    t.explanation
+                                )
                             }
                             if (filteredTerms.isNotEmpty()) {
                                 item {
@@ -818,7 +840,7 @@ fun BilingualTranslateScreen(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                     border = BorderStroke(
                                         width = if (isFav) 1.5.dp else 1.dp,
-                                        color = if (isFav) Color(0xFFD97706) else MaterialTheme.colorScheme.outlineVariant
+                                        color = if (isFav) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outlineVariant
                                     ),
                                     modifier = Modifier.testTag("bilingual_section_${sec.sectionIndex}")
                                 ) {
@@ -845,7 +867,7 @@ fun BilingualTranslateScreen(
                                                     Icon(
                                                         imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                                         contentDescription = if (isFav) "Favoriden çıkar" else "Favorilere ekle",
-                                                        tint = if (isFav) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        tint = if (isFav) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 IconButton(
@@ -980,7 +1002,12 @@ fun BilingualTranslateScreen(
                                     .ifBlank { "Iki_Dilli_Ceviri" }
                                     .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]"), "_")
                                     .take(36)
-                                pdfSaveLauncher.launch("${baseName}_Iki_Sutun.pdf")
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = pdfSaveLauncher,
+                                    input = "${baseName}_Iki_Sutun.pdf",
+                                    source = "Çift Sütun Çeviri PDF Kaydet"
+                                )
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier

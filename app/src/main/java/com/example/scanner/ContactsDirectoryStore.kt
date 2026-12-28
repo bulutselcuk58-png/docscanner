@@ -2,6 +2,7 @@ package com.example.scanner
 
 import android.content.Context
 import android.util.Log
+import com.example.core.CrashGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -52,6 +53,7 @@ object ContactsDirectoryStore {
             }.sortedByDescending { it.createdAt }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load contacts", e)
+            CrashGuard.recordException(context, "Kişi Rehberi Okuma", e)
             emptyList()
         }
     }
@@ -75,6 +77,7 @@ object ContactsDirectoryStore {
             storeFile(context).writeText(arr.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save contacts", e)
+            CrashGuard.recordException(context, "Kişi Rehberi Kaydetme", e)
         }
     }
 }

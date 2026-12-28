@@ -2,6 +2,7 @@ package com.example.scanner
 
 import android.content.Context
 import android.util.Log
+import com.example.core.CrashGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -38,6 +39,7 @@ object PageBookmarkStore {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load page bookmarks", e)
+            CrashGuard.recordException(context, "Sayfa Yer İmleri Okuma", e)
             emptyMap()
         }
     }
@@ -55,6 +57,7 @@ object PageBookmarkStore {
             storeFile(context).writeText(root.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save page bookmarks", e)
+            CrashGuard.recordException(context, "Sayfa Yer İmleri Kaydetme", e)
         }
     }
 }

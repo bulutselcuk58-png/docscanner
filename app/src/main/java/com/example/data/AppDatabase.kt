@@ -1,11 +1,13 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.core.CrashGuard
 
 @Database(
     entities = [DocumentEntity::class, PageEntity::class, FolderEntity::class, SignatureEntity::class],
@@ -16,6 +18,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun scanDao(): ScanDao
 
     companion object {
+        private const val TAG = "AppDatabase"
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -49,17 +53,47 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private fun buildDatabaseCallback(appContext: Context) = object : Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                super.onCreate(db)
+                Log.i(TAG, "Veritabanı oluşturuldu (v${db.version}).")
+            }
+
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                super.onOpen(db)
+                Log.d(TAG, "Veritabanı açıldı (v${db.version}).")
+            }
+
+            override fun onDestructiveMigration(db: SupportSQLiteDatabase) {
+                super.onDestructiveMigration(db)
+                val msg = "Destructive migration triggered on db v${db.version}"
+                Log.w(TAG, msg)
+                runCatching {
+                    CrashGuard.recordException(appContext, "Veritabanı Geçişi", IllegalStateException(msg))
+                }
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
+            val appContext = context.applicationContext
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "belgetara_scans.db"
-                )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
-                    .fallbackToDestructiveMigration(true)
-                    .build()
-                    .also { INSTANCE = it }
+                INSTANCE ?: try {
+                    Room.databaseBuilder(
+                        appContext,
+                        AppDatabase::class.java,
+                        "belgetara_scans.db"
+                    )
+                        .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                        .fallbackToDestructiveMigrationOnDowngrade(true)
+                        .addCallback(buildDatabaseCallback(appContext))
+                        .build()
+                        .also { INSTANCE = it }
+                } catch (e: Throwable) {
+                    runCatching {
+                        CrashGuard.recordException(appContext, "Veritabanı Başlatma", e)
+                    }
+                    throw e
+                }
             }
         }
     }

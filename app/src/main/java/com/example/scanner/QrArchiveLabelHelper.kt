@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.util.Log
+import com.example.core.CrashGuard
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -33,7 +34,7 @@ object QrArchiveLabelHelper {
 
     private const val TAG = "QrArchiveLabelHelper"
 
-    fun generateQrBitmap(payload: String, sizePx: Int = 520): Bitmap? {
+    fun generateQrBitmap(payload: String, sizePx: Int = 520, context: Context? = null): Bitmap? {
         return try {
             val hints = mapOf(
                 EncodeHintType.CHARACTER_SET to "UTF-8",
@@ -57,6 +58,7 @@ object QrArchiveLabelHelper {
             Bitmap.createBitmap(pixels, sizePx, sizePx, Bitmap.Config.ARGB_8888)
         } catch (e: Exception) {
             Log.e(TAG, "QR encode failed", e)
+            context?.let { CrashGuard.recordException(it, "QR Kod Oluşturma", e) }
             null
         }
     }
@@ -64,7 +66,12 @@ object QrArchiveLabelHelper {
     /**
      * Renders a crisp horizontal sticker-style archive label (PNG bitmap) suitable for previewing and sharing.
      */
-    fun renderLabelBitmap(data: QrArchiveLabelData, widthPx: Int = 1200, heightPx: Int = 640): Bitmap {
+    fun renderLabelBitmap(
+        data: QrArchiveLabelData,
+        widthPx: Int = 1200,
+        heightPx: Int = 640,
+        context: Context? = null
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(Color.WHITE)
@@ -101,7 +108,7 @@ object QrArchiveLabelHelper {
 
         // QR Code on left
         val qrSize = 400
-        val qrBmp = generateQrBitmap(data.qrPayload, qrSize)
+        val qrBmp = generateQrBitmap(data.qrPayload, qrSize, context)
         val qrBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#E2E8F0")
             style = Paint.Style.STROKE
@@ -193,51 +200,63 @@ object QrArchiveLabelHelper {
     }
 
     fun exportLabelAsPng(context: Context, data: QrArchiveLabelData): File {
-        val bmp = renderLabelBitmap(data)
+        val bmp = renderLabelBitmap(data, context = context)
         val outFile = File(DocumentImageProcessor.getExportDir(context), "QR_Etiket_${System.currentTimeMillis()}.png")
-        FileOutputStream(outFile).use { fos ->
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        try {
+            FileOutputStream(outFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            }
+            return outFile
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "QR Etiket PNG Dışa Aktarma", e)
+            throw e
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
         }
-        bmp.recycle()
-        return outFile
     }
 
     fun exportLabelAsPdf(context: Context, data: QrArchiveLabelData): File {
-        val bmp = renderLabelBitmap(data, widthPx = 1200, heightPx = 640)
+        val bmp = renderLabelBitmap(data, widthPx = 1200, heightPx = 640, context = context)
         val pdf = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = pdf.startPage(pageInfo)
-        val canvas = page.canvas
-        canvas.drawColor(Color.WHITE)
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            val page = pdf.startPage(pageInfo)
+            val canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
 
-        val margin = 36f
-        val targetW = 595f - margin * 2f
-        val targetH = targetW * (640f / 1200f)
-        canvas.drawBitmap(bmp, null, RectF(margin, 44f, margin + targetW, 44f + targetH), null)
+            val margin = 36f
+            val targetW = 595f - margin * 2f
+            val targetH = targetW * (640f / 1200f)
+            canvas.drawBitmap(bmp, null, RectF(margin, 44f, margin + targetW, 44f + targetH), null)
 
-        val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#94A3B8")
-            textSize = 10f
-            textAlign = Paint.Align.CENTER
+            val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                textSize = 10f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("✂  Klasör / Dosya Sırtı veya Kapak İçin Kesim Çizgisi  ✂", 595f / 2f, 44f + targetH + 22f, cutPaint)
+
+            // Second smaller sticker copy at bottom for convenience
+            val smallW = 360f
+            val smallH = smallW * (640f / 1200f)
+            val sx = (595f - smallW) / 2f
+            val sy = 44f + targetH + 64f
+            canvas.drawBitmap(bmp, null, RectF(sx, sy, sx + smallW, sy + smallH), null)
+
+            pdf.finishPage(page)
+
+            val outFile = File(DocumentImageProcessor.getExportDir(context), "QR_Etiket_${System.currentTimeMillis()}.pdf")
+            FileOutputStream(outFile).use { fos ->
+                pdf.writeTo(fos)
+            }
+            return outFile
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "QR Etiket PDF Dışa Aktarma", e)
+            throw e
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+            runCatching { pdf.close() }
         }
-        canvas.drawText("✂  Klasör / Dosya Sırtı veya Kapak İçin Kesim Çizgisi  ✂", 595f / 2f, 44f + targetH + 22f, cutPaint)
-
-        // Second smaller sticker copy at bottom for convenience
-        val smallW = 360f
-        val smallH = smallW * (640f / 1200f)
-        val sx = (595f - smallW) / 2f
-        val sy = 44f + targetH + 64f
-        canvas.drawBitmap(bmp, null, RectF(sx, sy, sx + smallW, sy + smallH), null)
-
-        pdf.finishPage(page)
-        bmp.recycle()
-
-        val outFile = File(DocumentImageProcessor.getExportDir(context), "QR_Etiket_${System.currentTimeMillis()}.pdf")
-        FileOutputStream(outFile).use { fos ->
-            pdf.writeTo(fos)
-        }
-        pdf.close()
-        return outFile
     }
 
     private fun ellipsizeText(text: String, paint: Paint, maxWidth: Float): String {

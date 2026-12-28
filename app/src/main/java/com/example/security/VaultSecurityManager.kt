@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -58,7 +59,8 @@ object VaultSecurityManager {
             actual.fill(0)
             expected.fill(0)
             match
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("VaultSecurityManager", "PIN verification failed unexpectedly", e)
             false
         }
     }
@@ -113,7 +115,7 @@ object VaultSecurityManager {
     /**
      * Decrypts a vault .enc file into a destination file (either permanent scansDir or cacheDir/vault_tmp).
      */
-    fun decryptVaultFile(sourceEncPath: String, destFile: File): File? {
+    fun decryptVaultFile(sourceEncPath: String, destFile: File, context: Context? = null): File? {
         val source = File(sourceEncPath)
         if (!source.exists()) return null
         return try {
@@ -132,7 +134,10 @@ object VaultSecurityManager {
             FileOutputStream(destFile).use { it.write(plaintext) }
             plaintext.fill(0)
             destFile
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (context != null) {
+                CrashGuard.recordException(context, "Kasa Dosya Şifre Çözme", e)
+            }
             null
         }
     }
@@ -142,7 +147,7 @@ object VaultSecurityManager {
         val source = File(storedPath)
         val tempFile = File(getVaultTempDir(context), "${source.nameWithoutExtension}.jpg")
         if (tempFile.exists() && tempFile.length() > 0L) return tempFile.absolutePath
-        return decryptVaultFile(storedPath, tempFile)?.absolutePath ?: storedPath
+        return decryptVaultFile(storedPath, tempFile, context)?.absolutePath ?: storedPath
     }
 
     fun wipeVaultTempDir(context: Context) {

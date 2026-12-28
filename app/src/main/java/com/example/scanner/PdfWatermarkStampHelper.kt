@@ -3,6 +3,7 @@ package com.example.scanner
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.R
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -55,7 +56,7 @@ object PdfWatermarkStampHelper {
         fileName: String = "",
         now: Date = Date()
     ): String {
-        val tr = Locale("tr", "TR")
+        val tr = Locale.forLanguageTag("tr-TR")
         val dateStr = SimpleDateFormat("dd.MM.yyyy", tr).format(now)
         val timeStr = SimpleDateFormat("HH:mm", tr).format(now)
         val cleanDoc = fileName.removeSuffix(".pdf").removeSuffix(".PDF").trim().ifBlank { "Belge" }
@@ -68,10 +69,10 @@ object PdfWatermarkStampHelper {
     }
 
     fun loadPdf(context: Context, uri: Uri): PdfWatermarkLoadResult {
-        PDFBoxResourceLoader.init(context.applicationContext)
         val displayName = PdfSecurityHelper.resolveDisplayName(context, uri)
         val tempFile = File(workDir(context), "wm_src_${UUID.randomUUID().toString().take(8)}.pdf")
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val stream = context.contentResolver.openInputStream(uri)
                 ?: return PdfWatermarkLoadResult.Error("Seçilen PDF dosyası açılamadı.")
             stream.use { input ->
@@ -94,8 +95,17 @@ object PdfWatermarkStampHelper {
                 pageCount = pageCount,
                 sizeBytes = tempFile.length()
             )
+        } catch (e: SecurityException) {
+            tempFile.delete()
+            PdfWatermarkLoadResult.Error("Bu PDF şifre korumalı veya erişilemiyor.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "loadPdf OOM", oom)
+            CrashGuard.recordException(context, "PDF Filigran Yükleme OOM", oom)
+            tempFile.delete()
+            PdfWatermarkLoadResult.Error("PDF dosyası bellek sınırı için çok büyük.")
         } catch (e: Exception) {
             Log.e(TAG, "loadPdf failed", e)
+            CrashGuard.recordException(context, "PDF Filigran Yükleme", e)
             tempFile.delete()
             PdfWatermarkLoadResult.Error("PDF okunamadı. Geçerli bir PDF seçin.")
         }
@@ -111,22 +121,16 @@ object PdfWatermarkStampHelper {
         if (!src.exists() || src.length() == 0L) {
             return PdfWatermarkOutputResult.Error("Kaynak PDF dosyası bulunamadı.")
         }
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeBase = baseName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ _-]"), "_")
-            .trim()
-            .take(36)
-            .ifBlank { "Damgali_Belge" }
+        val safeBase = ExternalPdfSplitterHelper.sanitizeName(baseName, "Damgali_Belge")
         val outFile = File(
             DocumentImageProcessor.getExportDir(context),
             "${safeBase}_Damgali_${System.currentTimeMillis()}.pdf"
         )
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val now = Date()
-            val tr = Locale("tr", "TR")
+            val tr = Locale.forLanguageTag("tr-TR")
             val todayStr = SimpleDateFormat("dd.MM.yyyy", tr).format(now)
             val stampDateLine = if (config.includeTimeInStamp) {
                 SimpleDateFormat("dd.MM.yyyy HH:mm", tr).format(now)
@@ -179,7 +183,7 @@ object PdfWatermarkStampHelper {
                             }
                             cs.saveGraphicsState()
                             cs.setGraphicsStateParameters(gs)
-                            cs.setNonStrokingColor(r, g, b)
+                            cs.setNonStrokingColor(r / 255f, g / 255f, b / 255f)
 
                             if (config.repeatTiledWatermark) {
                                 var fontSize = (minOf(pageW, pageH) * 0.048f).coerceIn(14f, 26f)
@@ -251,8 +255,8 @@ object PdfWatermarkStampHelper {
                                 }
                                 cs.saveGraphicsState()
                                 cs.setGraphicsStateParameters(badgeGs)
-                                cs.setStrokingColor(r, g, b)
-                                cs.setNonStrokingColor(r, g, b)
+                                cs.setStrokingColor(r / 255f, g / 255f, b / 255f)
+                                cs.setNonStrokingColor(r / 255f, g / 255f, b / 255f)
 
                                 val titleSize = 10f
                                 val dateSize = 7.6f
@@ -325,7 +329,7 @@ object PdfWatermarkStampHelper {
                                 }
                                 cs.saveGraphicsState()
                                 cs.setGraphicsStateParameters(numGs)
-                                cs.setNonStrokingColor(45, 55, 72)
+                                cs.setNonStrokingColor(45 / 255f, 55 / 255f, 72 / 255f)
 
                                 val numSize = 9.5f
                                 val textW = runCatching { font.getStringWidth(label) / 1000f * numSize }
@@ -366,8 +370,17 @@ object PdfWatermarkStampHelper {
                 pageCount = pageCount,
                 sizeBytes = outFile.length()
             )
+        } catch (e: SecurityException) {
+            outFile.delete()
+            PdfWatermarkOutputResult.Error("Bu PDF şifre korumalı veya erişilemiyor.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "applyWatermarkAndStamps OOM", oom)
+            CrashGuard.recordException(context, "PDF Filigran Uygulama OOM", oom)
+            outFile.delete()
+            PdfWatermarkOutputResult.Error("Bellek yetersizliği nedeniyle filigran uygulanamadı.")
         } catch (e: Exception) {
             Log.e(TAG, "applyWatermarkAndStamps failed", e)
+            CrashGuard.recordException(context, "PDF Filigran Uygulama", e)
             outFile.delete()
             PdfWatermarkOutputResult.Error("Filigran uygulanamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }

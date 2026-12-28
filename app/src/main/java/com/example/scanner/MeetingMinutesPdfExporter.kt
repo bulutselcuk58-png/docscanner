@@ -11,6 +11,7 @@ import android.net.Uri
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -55,10 +56,11 @@ object MeetingMinutesPdfExporter {
             .ifBlank { "Toplanti_Tutanagi" }
         val file = File(outDir, "${safeName}_${System.currentTimeMillis()}.pdf")
         return try {
-            val ok = FileOutputStream(file).use { out -> writePdf(out, result, sourceLabel) }
+            val ok = FileOutputStream(file).use { out -> writePdf(out, result, sourceLabel, context) }
             if (ok && file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "exportToFile failed", e)
+            CrashGuard.recordException(context, "Toplantı Tutanağı PDF Oluşturma", e)
             runCatching { file.delete() }
             null
         }
@@ -72,10 +74,11 @@ object MeetingMinutesPdfExporter {
     ): Boolean {
         return try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                writePdf(out, result, sourceLabel)
+                writePdf(out, result, sourceLabel, context)
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "Toplantı Tutanağı PDF Kaydetme", e)
             false
         }
     }
@@ -83,11 +86,12 @@ object MeetingMinutesPdfExporter {
     private fun writePdf(
         outputStream: OutputStream,
         result: AiMeetingMinutesResult,
-        sourceLabel: String
+        sourceLabel: String,
+        context: Context? = null
     ): Boolean {
         val doc = PdfDocument()
         return try {
-            val trLocale = Locale("tr", "TR")
+            val trLocale = Locale.forLanguageTag("tr-TR")
             val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", trLocale).format(Date())
             val accent = Color.parseColor("#6D28D9")
             val accentTint = Color.parseColor("#F5F3FF")
@@ -370,6 +374,7 @@ object MeetingMinutesPdfExporter {
             true
         } catch (e: Exception) {
             Log.e(TAG, "writePdf failed", e)
+            context?.let { CrashGuard.recordException(it, "Toplantı Tutanağı PDF Yazma", e) }
             false
         } finally {
             runCatching { doc.close() }

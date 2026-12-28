@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -28,9 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -68,24 +70,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.data.DocumentWithPages
 import com.example.scanner.DiffChangeType
 import com.example.scanner.DiffImportance
 import com.example.scanner.DocumentDiffItem
+import com.example.ui.components.filterDocumentDiffs
+import com.example.ui.components.formatFilteredDiffsForCopy
 import com.example.viewmodel.DocumentCompareUiState
 import java.io.File
 
@@ -109,7 +117,8 @@ fun DocumentCompareScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
 
     var pickerSlot by remember { mutableStateOf<String?>(null) }
     var activeFilter by remember { mutableStateOf<DiffChangeType?>(null) }
@@ -126,17 +135,12 @@ fun DocumentCompareScreen(
 
     val changes = state.result?.changes.orEmpty()
     val filteredChanges = remember(changes, activeFilter, activeImportance, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        changes.filter { item ->
-            val typeOk = activeFilter == null || item.changeType == activeFilter
-            val impOk = activeImportance == null || item.importance == activeImportance
-            val searchOk = q.isEmpty() ||
-                item.sectionTitle.lowercase().contains(q) ||
-                item.beforeText.lowercase().contains(q) ||
-                item.afterText.lowercase().contains(q) ||
-                item.impactNote.lowercase().contains(q)
-            typeOk && impOk && searchOk
-        }
+        filterDocumentDiffs(
+            changes = changes,
+            activeFilter = activeFilter,
+            activeImportance = activeImportance,
+            query = searchQuery
+        )
     }
 
     Scaffold(
@@ -185,7 +189,9 @@ fun DocumentCompareScreen(
                             onClick = {
                                 val text = onBuildReportText()
                                 if (text.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(text))
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Karşılaştırma raporu", text, "Belge Karşılaştırma Kopyalama")
+                                    }
                                     Toast.makeText(context, "Karşılaştırma raporu kopyalandı", Toast.LENGTH_SHORT).show()
                                 }
                             },
@@ -232,11 +238,14 @@ fun DocumentCompareScreen(
                         title = state.docATitle,
                         previewPath = state.docAPreviewPath,
                         hasSelection = state.hasDocA,
-                        accentColor = Color(0xFFB45309),
+                        accentColor = MaterialTheme.colorScheme.tertiary,
                         onPickSaved = { pickerSlot = "A" },
                         onPickGallery = {
-                            galleryLauncherA.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = galleryLauncherA,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Belge Karşılaştırma A Görsel Seç"
                             )
                         },
                         savedTag = "compare_pick_saved_a",
@@ -261,11 +270,14 @@ fun DocumentCompareScreen(
                         title = state.docBTitle,
                         previewPath = state.docBPreviewPath,
                         hasSelection = state.hasDocB,
-                        accentColor = Color(0xFF0F766E),
+                        accentColor = MaterialTheme.colorScheme.primary,
                         onPickSaved = { pickerSlot = "B" },
                         onPickGallery = {
-                            galleryLauncherB.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = galleryLauncherB,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Belge Karşılaştırma B Görsel Seç"
                             )
                         },
                         savedTag = "compare_pick_saved_b",
@@ -299,7 +311,7 @@ fun DocumentCompareScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text("Farklar analiz ediliyor…")
                     } else {
-                        Icon(Icons.Rounded.CompareArrows, contentDescription = null)
+                        Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Farkları Karşılaştır", fontWeight = FontWeight.Bold)
                     }
@@ -314,7 +326,7 @@ fun DocumentCompareScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -326,8 +338,23 @@ fun DocumentCompareScreen(
                             Text(
                                 text = err,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (state.hasDocA && state.hasDocB && !state.isLoading) {
+                                TextButton(
+                                    onClick = onCompare,
+                                    modifier = Modifier.testTag("compare_retry_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Tekrar Dene", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }
@@ -336,9 +363,9 @@ fun DocumentCompareScreen(
             state.result?.let { result ->
                 item {
                     val scoreColor = when {
-                        result.similarityScore >= 85 -> Color(0xFF059669)
-                        result.similarityScore >= 55 -> Color(0xFFD97706)
-                        else -> Color(0xFFDC2626)
+                        result.similarityScore >= 85 -> MaterialTheme.colorScheme.primary
+                        result.similarityScore >= 55 -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.error
                     }
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -398,7 +425,7 @@ fun DocumentCompareScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Info,
                                         contentDescription = null,
-                                        tint = Color(0xFFB45309),
+                                        tint = MaterialTheme.colorScheme.tertiary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
@@ -452,8 +479,8 @@ fun DocumentCompareScreen(
                                         onClick = { activeImportance = if (activeImportance == DiffImportance.MEDIUM) null else DiffImportance.MEDIUM },
                                         label = { Text("Orta ($medCount)") },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = Color(0xFFD97706).copy(alpha = 0.2f),
-                                            selectedLabelColor = Color(0xFF92400E)
+                                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
                                         ),
                                         modifier = Modifier.testTag("compare_imp_medium")
                                     )
@@ -520,7 +547,10 @@ fun DocumentCompareScreen(
                                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) {
+                                        IconButton(
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.testTag("compare_search_clear_button")
+                                        ) {
                                             Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
                                         }
                                     }
@@ -531,6 +561,74 @@ fun DocumentCompareScreen(
                                     .fillMaxWidth()
                                     .testTag("compare_diff_search_input")
                             )
+                        }
+                    }
+
+                    if (filteredChanges.isNotEmpty()) {
+                        item {
+                            val filterSummary = buildList {
+                                activeImportance?.let { add(it.name) }
+                                activeFilter?.let { add(it.name) }
+                                if (searchQuery.isNotBlank()) add("\"${searchQuery.trim()}\"")
+                            }.joinToString(" • ")
+                            val hasFilters = activeFilter != null || activeImportance != null || searchQuery.isNotBlank()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (hasFilters) {
+                                        "Gösterilen: ${filteredChanges.size} / ${changes.size} fark"
+                                    } else {
+                                        "Toplam ${changes.size} fark"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val formatted = formatFilteredDiffsForCopy(
+                                            docATitle = state.docATitle,
+                                            docBTitle = state.docBTitle,
+                                            changes = filteredChanges,
+                                            filterLabel = filterSummary
+                                        )
+                                        if (formatted.isNotBlank()) {
+                                            clipboardScope.launch {
+                                                safeCopyPlainText(
+                                                    context = context,
+                                                    clipboard = clipboard,
+                                                    label = "Filtrelenmiş farklar",
+                                                    text = formatted,
+                                                    source = "Belge Karşılaştırma Filtreli Kopyalama"
+                                                )
+                                            }
+                                            Toast.makeText(
+                                                context,
+                                                "${filteredChanges.size} fark panoya kopyalandı",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("compare_copy_filtered_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (hasFilters) "Filtreli Kopyala (${filteredChanges.size})" else "Farkları Kopyala",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -732,13 +830,13 @@ private fun CompareSlotCard(
 @Composable
 private fun DiffItemCard(item: DocumentDiffItem) {
     val (typeColor, typeIcon) = when (item.changeType) {
-        DiffChangeType.ADDED -> Color(0xFF059669) to Icons.Rounded.AddCircleOutline
-        DiffChangeType.REMOVED -> Color(0xFFDC2626) to Icons.Rounded.RemoveCircleOutline
-        DiffChangeType.MODIFIED -> Color(0xFFD97706) to Icons.Rounded.Edit
+        DiffChangeType.ADDED -> MaterialTheme.colorScheme.primary to Icons.Rounded.AddCircleOutline
+        DiffChangeType.REMOVED -> MaterialTheme.colorScheme.error to Icons.Rounded.RemoveCircleOutline
+        DiffChangeType.MODIFIED -> MaterialTheme.colorScheme.tertiary to Icons.Rounded.Edit
     }
     val (impBg, impFg, impLabel) = when (item.importance) {
         DiffImportance.HIGH -> Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, "Kritik")
-        DiffImportance.MEDIUM -> Triple(Color(0xFFD97706).copy(alpha = 0.16f), Color(0xFF92400E), "Orta")
+        DiffImportance.MEDIUM -> Triple(MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, "Orta")
         DiffImportance.LOW -> Triple(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant, "Düşük")
     }
 
@@ -801,7 +899,7 @@ private fun DiffItemCard(item: DocumentDiffItem) {
             if (item.beforeText.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFDC2626).copy(alpha = 0.08f),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
@@ -809,7 +907,7 @@ private fun DiffItemCard(item: DocumentDiffItem) {
                             text = "Önceki (Belge A)",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFB91C1C)
+                            color = MaterialTheme.colorScheme.error
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -824,7 +922,7 @@ private fun DiffItemCard(item: DocumentDiffItem) {
             if (item.afterText.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF059669).copy(alpha = 0.08f),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
@@ -832,7 +930,7 @@ private fun DiffItemCard(item: DocumentDiffItem) {
                             text = "Yeni (Belge B)",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF047857)
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(

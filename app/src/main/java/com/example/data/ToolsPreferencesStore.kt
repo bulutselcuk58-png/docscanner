@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.core.CrashGuard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,7 +9,8 @@ import org.json.JSONArray
 
 class ToolsPreferencesStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _pinnedToolIds = MutableStateFlow(loadList(KEY_PINNED))
     val pinnedToolIds: StateFlow<List<String>> = _pinnedToolIds.asStateFlow()
@@ -18,6 +20,9 @@ class ToolsPreferencesStore(context: Context) {
 
     private val _recentDocIds = MutableStateFlow(loadLongList(KEY_RECENT_DOCS))
     val recentDocIds: StateFlow<List<Long>> = _recentDocIds.asStateFlow()
+
+    private val _recentQuickQueries = MutableStateFlow(loadList(KEY_RECENT_QUICK_QUERIES))
+    val recentQuickQueries: StateFlow<List<String>> = _recentQuickQueries.asStateFlow()
 
     private fun loadList(key: String): List<String> {
         val raw = prefs.getString(key, null) ?: return emptyList()
@@ -29,6 +34,8 @@ class ToolsPreferencesStore(context: Context) {
                     if (v.isNotEmpty() && !contains(v)) add(v)
                 }
             }
+        }.onFailure { err ->
+            CrashGuard.recordException(appContext, "Araç Tercihleri Okuma ($key)", err)
         }.getOrDefault(emptyList())
     }
 
@@ -42,6 +49,8 @@ class ToolsPreferencesStore(context: Context) {
                     if (id > 0L && !contains(id)) add(id)
                 }
             }
+        }.onFailure { err ->
+            CrashGuard.recordException(appContext, "Son Belgeler Okuma ($key)", err)
         }.getOrDefault(emptyList())
     }
 
@@ -112,12 +121,43 @@ class ToolsPreferencesStore(context: Context) {
         saveLongList(KEY_RECENT_DOCS, emptyList())
     }
 
+    fun recordQuickQuery(query: String) {
+        val updated = updateRecentQuickQueries(_recentQuickQueries.value, query, maxItems = MAX_RECENT_QUERIES)
+        if (updated == _recentQuickQueries.value) return
+        _recentQuickQueries.value = updated
+        saveList(KEY_RECENT_QUICK_QUERIES, updated)
+    }
+
+    fun clearRecentQuickQueries() {
+        _recentQuickQueries.value = emptyList()
+        saveList(KEY_RECENT_QUICK_QUERIES, emptyList())
+    }
+
     companion object {
         private const val PREFS_NAME = "docscanner_tools_prefs"
         private const val KEY_PINNED = "pinned_tool_ids"
         private const val KEY_RECENT = "recent_tool_ids"
         private const val KEY_RECENT_DOCS = "recent_doc_ids"
+        private const val KEY_RECENT_QUICK_QUERIES = "recent_quick_queries"
         private const val MAX_PINNED = 10
         private const val MAX_RECENT = 8
+        private const val MAX_RECENT_QUERIES = 6
+    }
+}
+
+fun updateRecentQuickQueries(
+    current: List<String>,
+    newQuery: String,
+    maxItems: Int = 6
+): List<String> {
+    val clean = newQuery.trim().take(40)
+    if (clean.length < 2) return current
+    return buildList {
+        add(clean)
+        current.forEach { existing ->
+            if (!existing.equals(clean, ignoreCase = true) && size < maxItems) {
+                add(existing)
+            }
+        }
     }
 }

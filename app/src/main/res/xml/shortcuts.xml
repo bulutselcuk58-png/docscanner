@@ -47,4 +47,16 @@
             android:targetPackage="com.aistudio.belgetara.kmtzqr"
             android:targetClass="com.example.MainActivity" />
     </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_quick_search_short"
+        android:shortcutLongLabel="@string/shortcut_quick_search_long">
+        <intent
+            android:action="com.aistudio.belgetara.kmtzqr.ACTION_OPEN_QUICK_SEARCH"
+            android:targetPackage="com.aistudio.belgetara.kmtzqr"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
 </shortcuts>

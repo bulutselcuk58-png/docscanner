@@ -3,6 +3,7 @@ package com.example.scanner
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import com.example.security.VaultSecurityManager
 import java.io.BufferedOutputStream
@@ -51,7 +52,7 @@ object ZipArchiveExporter {
             DocumentImageProcessor.getExportDir(context),
             "${safeArchiveName}_${System.currentTimeMillis()}.zip"
         )
-        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale("tr", "TR"))
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.forLanguageTag("tr-TR"))
         val usedFolderNames = mutableSetOf<String>()
         var entryCount = 0
 
@@ -168,6 +169,7 @@ object ZipArchiveExporter {
             )
         } catch (e: Exception) {
             Log.e(TAG, "createArchive failed", e)
+            CrashGuard.recordException(context, "ZIP Arşiv Oluşturma", e)
             outFile.delete()
             ZipExportResult.Error(e.localizedMessage ?: "ZIP arşivi oluşturulamadı.")
         }
@@ -180,6 +182,7 @@ object ZipArchiveExporter {
             } != null
         } catch (e: Exception) {
             Log.e(TAG, "copyZipToUri failed", e)
+            CrashGuard.recordException(context, "ZIP Dosya Kaydetme", e)
             false
         }
     }

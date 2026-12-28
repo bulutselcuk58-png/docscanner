@@ -49,6 +49,7 @@ fun CategoryFolderRulesDialog(
     settings: AppSettings,
     folders: List<FolderEntity>,
     onToggleEnabled: (Boolean) -> Unit,
+    onToggleAutoCreateFolders: ((Boolean) -> Unit)? = null,
     onSetRule: (DocumentCategory, Long?) -> Unit,
     onApplyRulesNow: () -> Unit,
     onDismiss: () -> Unit
@@ -94,6 +95,40 @@ fun CategoryFolderRulesDialog(
                             onCheckedChange = onToggleEnabled,
                             modifier = Modifier.testTag("category_rules_auto_switch")
                         )
+                    }
+                }
+
+                if (onToggleAutoCreateFolders != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Çekimde YZ Klasör Oluşturma",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Fiş, sözleşme veya kimlik için uygun klasör yoksa otomatik oluştur",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = settings.autoClassifyAndRouteOnCapture,
+                                onCheckedChange = onToggleAutoCreateFolders,
+                                modifier = Modifier.testTag("category_rules_auto_create_switch")
+                            )
+                        }
                     }
                 }
 

@@ -7,6 +7,7 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.example.core.CrashGuard
 
 /**
  * Helper wrapper around AndroidX BiometricPrompt for fingerprint and face unlock
@@ -17,12 +18,23 @@ object BiometricHelper {
     private const val ALLOWED_AUTHENTICATORS = BIOMETRIC_STRONG or BIOMETRIC_WEAK
 
     fun canAuthenticate(context: Context): Boolean {
-        val manager = BiometricManager.from(context)
-        return manager.canAuthenticate(ALLOWED_AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        return try {
+            val manager = BiometricManager.from(context)
+            manager.canAuthenticate(ALLOWED_AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        } catch (t: Throwable) {
+            CrashGuard.recordException(context, "Biyometrik Donanım Kontrolü", t)
+            false
+        }
     }
 
     fun statusDescription(context: Context): String {
-        return when (BiometricManager.from(context).canAuthenticate(ALLOWED_AUTHENTICATORS)) {
+        val status = try {
+            BiometricManager.from(context).canAuthenticate(ALLOWED_AUTHENTICATORS)
+        } catch (t: Throwable) {
+            CrashGuard.recordException(context, "Biyometrik Durum Kontrolü", t)
+            return "Biyometrik doğrulama şu anda kullanılamıyor."
+        }
+        return when (status) {
             BiometricManager.BIOMETRIC_SUCCESS ->
                 "Cihazınızda kayıtlı parmak izi veya yüz tanıma ile hızlı kilit açabilirsiniz."
             BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
@@ -67,6 +79,11 @@ object BiometricHelper {
             .setNegativeButtonText("PIN Kullan")
             .build()
 
-        BiometricPrompt(activity, executor, callback).authenticate(promptInfo)
+        try {
+            BiometricPrompt(activity, executor, callback).authenticate(promptInfo)
+        } catch (t: Throwable) {
+            CrashGuard.recordException(activity, "Biyometrik Doğrulama Başlatma", t)
+            onError("Biyometrik doğrulama başlatılamadı. Lütfen PIN kullanın.")
+        }
     }
 }

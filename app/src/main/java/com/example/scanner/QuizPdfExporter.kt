@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -45,7 +46,7 @@ object QuizPdfExporter {
         val file = File(outDir, "${safeName}_CevapAnahtarli_${System.currentTimeMillis()}.pdf")
         val doc = PdfDocument()
         return try {
-            val trLocale = Locale("tr", "TR")
+            val trLocale = Locale.forLanguageTag("tr-TR")
             val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", trLocale).format(Date())
             val accent = Color.parseColor("#4F46E5")
             val teal = Color.parseColor("#0F766E")
@@ -288,6 +289,7 @@ object QuizPdfExporter {
             if (file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "Quiz PDF export failed", e)
+            CrashGuard.recordException(context, "Quiz PDF Oluşturma", e)
             runCatching { file.delete() }
             null
         } finally {

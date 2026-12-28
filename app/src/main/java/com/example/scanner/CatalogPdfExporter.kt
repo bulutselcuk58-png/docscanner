@@ -11,6 +11,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import java.io.File
 import java.io.FileOutputStream
@@ -36,7 +37,7 @@ object CatalogPdfExporter {
         val file = File(outDir, "Belge_Katalogu_${System.currentTimeMillis()}.pdf")
         val pdf = PdfDocument()
         return try {
-            val trLocale = Locale("tr", "TR")
+            val trLocale = Locale.forLanguageTag("tr-TR")
             val nowStr = SimpleDateFormat("d MMMM yyyy, HH:mm", trLocale).format(Date())
             val shortFmt = SimpleDateFormat("d MMM yyyy", trLocale)
             val accent = Color.parseColor("#334155")
@@ -118,6 +119,7 @@ object CatalogPdfExporter {
             if (file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "Catalog PDF failed", e)
+            CrashGuard.recordException(context, "Katalog PDF Oluşturma", e)
             runCatching { file.delete() }
             null
         } finally {

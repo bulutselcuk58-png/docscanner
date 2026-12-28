@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.R
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -75,6 +76,7 @@ object PdfNupLayoutHelper {
             PdfNupLoadResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfUri failed", e)
+            CrashGuard.recordException(context, "Çoklu Sayfa PDF İnceleme", e)
             tempFile.delete()
             PdfNupLoadResult.Error("PDF okunamadı. Geçerli bir PDF dosyası seçin.")
         }
@@ -89,6 +91,7 @@ object PdfNupLayoutHelper {
             inspectTempFile(tempFile, displayName)
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfFile failed", e)
+            CrashGuard.recordException(context, "Çoklu Sayfa PDF Hazırlama", e)
             tempFile.delete()
             PdfNupLoadResult.Error("Belge PDF olarak hazırlanamadı.")
         }
@@ -164,15 +167,7 @@ object PdfNupLayoutHelper {
             return PdfNupOutputResult.Error("Kaynak PDF bulunamadı. Lütfen yeniden seçin.")
         }
 
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeBase = baseName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Coklu_Sayfa_A4" }
-            .take(36)
+        val safeBase = ExternalPdfSplitterHelper.sanitizeName(baseName, "Coklu_Sayfa_A4")
         val outFile = File(
             DocumentImageProcessor.getExportDir(context),
             "${safeBase}_${config.grid.pagesPerSheet}li_A4_${System.currentTimeMillis()}.pdf"
@@ -184,6 +179,7 @@ object PdfNupLayoutHelper {
         val sheetRect = if (sheetIsLandscape) PDRectangle(A4_H, A4_W) else PDRectangle(A4_W, A4_H)
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val pfd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
             var totalSourcePages = 0
             var totalSheets = 0
@@ -217,7 +213,7 @@ object PdfNupLayoutHelper {
                             PDPageContentStream(dstDoc, pdPage).use { cs ->
                                 if (config.drawCutGuides) {
                                     cs.saveGraphicsState()
-                                    cs.setStrokingColor(150, 158, 170)
+                                    cs.setStrokingColor(150 / 255f, 158 / 255f, 170 / 255f)
                                     cs.setLineWidth(0.6f)
                                     cs.setLineDashPattern(floatArrayOf(4f, 4f), 0f)
                                     for (c in 1 until cols) {
@@ -253,14 +249,16 @@ object PdfNupLayoutHelper {
                                         val bmpH = (srcH * renderScale).toInt().coerceIn(280, RENDER_MAX_CELL_PX)
 
                                         val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                                        bmp.eraseColor(Color.WHITE)
-                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-
-                                        val jpegBytes = ByteArrayOutputStream().use { baos ->
-                                            bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
-                                            baos.toByteArray()
+                                        val jpegBytes = try {
+                                            bmp.eraseColor(Color.WHITE)
+                                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                            ByteArrayOutputStream().use { baos ->
+                                                bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+                                                baos.toByteArray()
+                                            }
+                                        } finally {
+                                            if (!bmp.isRecycled) bmp.recycle()
                                         }
-                                        bmp.recycle()
 
                                         val innerPad = if (config.drawCellBorders) 4f else 0f
                                         val targetW = (cellW - innerPad * 2f).coerceAtLeast(40f)
@@ -277,7 +275,7 @@ object PdfNupLayoutHelper {
 
                                     if (config.drawCellBorders) {
                                         cs.saveGraphicsState()
-                                        cs.setStrokingColor(203, 213, 225)
+                                        cs.setStrokingColor(203 / 255f, 213 / 255f, 225 / 255f)
                                         cs.setLineWidth(0.75f)
                                         cs.addRect(cellLeftX, cellBottomY, cellW, cellH)
                                         cs.stroke()
@@ -288,7 +286,7 @@ object PdfNupLayoutHelper {
                                         val badge = "S.${srcIndex + 1}"
                                         cs.beginText()
                                         cs.setFont(font, 7.5f)
-                                        cs.setNonStrokingColor(100, 116, 139)
+                                        cs.setNonStrokingColor(100 / 255f, 116 / 255f, 139 / 255f)
                                         cs.newLineAtOffset(cellLeftX + 5f, cellBottomY + 5f)
                                         cs.showText(badge)
                                         cs.endText()
@@ -299,7 +297,7 @@ object PdfNupLayoutHelper {
                                 val tw = runCatching { font.getStringWidth(footerText) / 1000f * 8.5f }.getOrDefault(120f)
                                 cs.beginText()
                                 cs.setFont(font, 8.5f)
-                                cs.setNonStrokingColor(100, 116, 139)
+                                cs.setNonStrokingColor(100 / 255f, 116 / 255f, 139 / 255f)
                                 cs.newLineAtOffset((sheetRect.width - tw) / 2f, 10f)
                                 cs.showText(footerText)
                                 cs.endText()
@@ -319,8 +317,14 @@ object PdfNupLayoutHelper {
         } catch (e: SecurityException) {
             outFile.delete()
             PdfNupOutputResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "generateNupPdf OOM", oom)
+            CrashGuard.recordException(context, "Çoklu Sayfa PDF Oluşturma OOM", oom)
+            outFile.delete()
+            PdfNupOutputResult.Error("Bellek yetersizliği nedeniyle çoklu sayfa PDF oluşturulamadı.")
         } catch (e: Exception) {
             Log.e(TAG, "generateNupPdf failed", e)
+            CrashGuard.recordException(context, "Çoklu Sayfa PDF Oluşturma", e)
             outFile.delete()
             PdfNupOutputResult.Error("Çoklu sayfa PDF dizimi başarısız: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }

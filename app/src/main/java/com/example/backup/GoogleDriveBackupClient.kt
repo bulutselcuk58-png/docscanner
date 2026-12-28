@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.example.core.CrashGuard
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -77,6 +78,7 @@ object GoogleDriveBackupClient {
             DriveAuthOutcome.Error(friendlyAuthError(e))
         } catch (e: Exception) {
             Log.w(TAG, "Drive authorization error", e)
+            CrashGuard.recordException(context, "Google Drive Yetkilendirme", e)
             DriveAuthOutcome.Error(e.localizedMessage ?: "Google Drive bağlantısı kurulamadı.")
         }
     }
@@ -98,6 +100,7 @@ object GoogleDriveBackupClient {
             Log.w(TAG, "Drive consent parse failed: status=${e.statusCode}", e)
             DriveAuthOutcome.Error(friendlyAuthError(e))
         } catch (e: Exception) {
+            CrashGuard.recordException(context, "Google Drive İzin Yanıtı", e)
             DriveAuthOutcome.Error(e.localizedMessage ?: "Google Drive yetkilendirmesi tamamlanamadı.")
         }
     }

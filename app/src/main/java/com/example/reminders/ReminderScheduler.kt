@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.CrashGuard
 
 object ReminderScheduler {
     const val CHANNEL_ID = "docscanner_reminders"
@@ -77,11 +78,12 @@ object ReminderScheduler {
                 WINDOW_LENGTH_MS,
                 pendingIntent
             )
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            CrashGuard.recordException(context, "Hatırlatıcı Alarm İzni", e)
             try {
                 alarmManager.set(AlarmManager.RTC_WAKEUP, safeTrigger, pendingIntent)
-            } catch (_: Throwable) {
-                // Scheduling unavailable on restricted environments; record remains visible in-app.
+            } catch (fallbackError: Throwable) {
+                CrashGuard.recordException(context, "Hatırlatıcı Yedek Alarm", fallbackError)
             }
         }
     }
@@ -157,8 +159,8 @@ class ReminderReceiver : BroadcastReceiver() {
 
         try {
             NotificationManagerCompat.from(context).notify(documentId.toInt(), notification)
-        } catch (_: SecurityException) {
-            // Permission revoked before delivery.
+        } catch (e: SecurityException) {
+            CrashGuard.recordException(context, "Hatırlatıcı Bildirim Gönderimi", e)
         }
     }
 }

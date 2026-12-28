@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.ToolAccentSlate
+
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,6 +80,7 @@ import com.example.scanner.DocumentWorkflowStatus
 import com.example.viewmodel.BatchQrSheetUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,7 +147,7 @@ fun BatchQrSheetScreen(
         }
     }
 
-    val accent = Color(0xFF334155)
+    val accent = ToolAccentSlate
     val pageEstimate = if (selectedDocs.isEmpty()) 0 else ((selectedDocs.size - 1) / state.layout.perPage) + 1
 
     Scaffold(
@@ -332,7 +335,14 @@ fun BatchQrSheetScreen(
                                         Text("Yazdır / Paylaş")
                                     }
                                     OutlinedButton(
-                                        onClick = { savePdfLauncher.launch("Toplu_QR_Etiket_A4.pdf") },
+                                        onClick = {
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = savePdfLauncher,
+                                                input = "Toplu_QR_Etiket_A4.pdf",
+                                                source = "Toplu QR PDF Kaydet"
+                                            )
+                                        },
                                         enabled = selectedDocs.isNotEmpty() && !state.isExporting,
                                         modifier = Modifier
                                             .weight(1f)

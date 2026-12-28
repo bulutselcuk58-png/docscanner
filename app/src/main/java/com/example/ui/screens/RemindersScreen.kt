@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -25,12 +26,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AlarmOff
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Snooze
+import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,15 +44,19 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +70,12 @@ import coil.compose.AsyncImage
 import com.example.data.DocumentWithPages
 import com.example.scanner.DocumentCategory
 import com.example.security.VaultSecurityManager
+import com.example.ui.components.ReminderSnoozePreset
+import com.example.ui.components.ReminderStatusFilter
+import com.example.ui.components.RemindersSearchAndFilterBar
+import com.example.ui.components.computeReminderCounts
+import com.example.ui.components.computeSnoozedReminderAt
+import com.example.ui.components.filterReminders
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -76,16 +91,26 @@ fun RemindersScreen(
     onBack: () -> Unit,
     onOpenDocument: (Long) -> Unit,
     onMarkDone: (DocumentWithPages) -> Unit,
-    onClearReminder: (DocumentWithPages) -> Unit
+    onClearReminder: (DocumentWithPages) -> Unit,
+    onSnoozeReminder: (DocumentWithPages, Long) -> Unit = { _, _ -> },
+    onOpenQuickCommand: () -> Unit = {}
 ) {
     val now = remember { System.currentTimeMillis() }
-    val overdueDocs = remember(reminderDocs, now) {
-        reminderDocs.filter { (it.document.reminderAt ?: Long.MAX_VALUE) < now }
-            .sortedBy { it.document.reminderAt ?: Long.MAX_VALUE }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(ReminderStatusFilter.ALL) }
+
+    val counts = remember(reminderDocs, now) {
+        computeReminderCounts(reminderDocs, now)
     }
-    val upcomingDocs = remember(reminderDocs, now) {
-        reminderDocs.filter { (it.document.reminderAt ?: 0L) >= now }
-            .sortedBy { it.document.reminderAt ?: Long.MAX_VALUE }
+    val hasActiveFilters = searchQuery.isNotBlank() || selectedFilter != ReminderStatusFilter.ALL
+    val filteredDocs = remember(reminderDocs, searchQuery, selectedFilter, now) {
+        filterReminders(reminderDocs, searchQuery, selectedFilter, now)
+    }
+    val overdueDocs = remember(filteredDocs, now) {
+        filteredDocs.filter { (it.document.reminderAt ?: Long.MAX_VALUE) < now }
+    }
+    val upcomingDocs = remember(filteredDocs, now) {
+        filteredDocs.filter { (it.document.reminderAt ?: 0L) >= now }
     }
 
     BackHandler { onBack() }
@@ -117,6 +142,14 @@ fun RemindersScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Geri"
                         )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = onOpenQuickCommand,
+                        modifier = Modifier.testTag("reminders_quick_command_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Hızlı komut ve arama")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -172,10 +205,72 @@ fun RemindersScreen(
             ) {
                 item {
                     SummaryHeaderCard(
-                        totalCount = reminderDocs.size,
-                        overdueCount = overdueDocs.size,
-                        upcomingCount = upcomingDocs.size
+                        totalCount = counts.total,
+                        todayCount = counts.today,
+                        overdueCount = counts.overdue,
+                        upcomingCount = counts.upcoming
                     )
+                }
+
+                item {
+                    RemindersSearchAndFilterBar(
+                        query = searchQuery,
+                        selectedFilter = selectedFilter,
+                        counts = counts,
+                        shownCount = filteredDocs.size,
+                        totalCount = reminderDocs.size,
+                        hasActiveFilters = hasActiveFilters,
+                        onQueryChange = { searchQuery = it },
+                        onSelectFilter = { selectedFilter = it },
+                        onResetFilters = {
+                            searchQuery = ""
+                            selectedFilter = ReminderStatusFilter.ALL
+                        }
+                    )
+                }
+
+                if (filteredDocs.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("reminders_filtered_empty_state")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SearchOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = "Eşleşen hatırlatıcı bulunamadı",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Arama kelimesini veya seçili durum filtresini temizleyebilirsiniz.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedFilter = ReminderStatusFilter.ALL
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Filtreleri sıfırla")
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (overdueDocs.isNotEmpty()) {
@@ -193,7 +288,11 @@ fun RemindersScreen(
                             nowMs = now,
                             onOpen = { onOpenDocument(doc.document.id) },
                             onMarkDone = { onMarkDone(doc) },
-                            onClear = { onClearReminder(doc) }
+                            onClear = { onClearReminder(doc) },
+                            onSnooze = { preset ->
+                                val nextAt = computeSnoozedReminderAt(doc.document.reminderAt, preset, now)
+                                onSnoozeReminder(doc, nextAt)
+                            }
                         )
                     }
                 }
@@ -213,7 +312,11 @@ fun RemindersScreen(
                             nowMs = now,
                             onOpen = { onOpenDocument(doc.document.id) },
                             onMarkDone = { onMarkDone(doc) },
-                            onClear = { onClearReminder(doc) }
+                            onClear = { onClearReminder(doc) },
+                            onSnooze = { preset ->
+                                val nextAt = computeSnoozedReminderAt(doc.document.reminderAt, preset, now)
+                                onSnoozeReminder(doc, nextAt)
+                            }
                         )
                     }
                 }
@@ -227,6 +330,7 @@ fun RemindersScreen(
 @Composable
 private fun SummaryHeaderCard(
     totalCount: Int,
+    todayCount: Int,
     overdueCount: Int,
     upcomingCount: Int
 ) {
@@ -244,6 +348,7 @@ private fun SummaryHeaderCard(
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             ReminderStatBox("Toplam", totalCount.toString(), Icons.Rounded.Alarm)
+            ReminderStatBox("Bugün", todayCount.toString(), Icons.Rounded.Today)
             ReminderStatBox("Yaklaşan", upcomingCount.toString(), Icons.Rounded.EventAvailable)
             ReminderStatBox("Gecikmiş", overdueCount.toString(), Icons.Rounded.WarningAmber)
         }
@@ -327,12 +432,13 @@ private fun ReminderItemCard(
     nowMs: Long,
     onOpen: () -> Unit,
     onMarkDone: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onSnooze: (ReminderSnoozePreset) -> Unit
 ) {
     val context = LocalContext.current
     val doc = docWithPages.document
     val reminderAt = doc.reminderAt ?: nowMs
-    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("tr", "TR")) }
+    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")) }
     val formattedDate = remember(reminderAt) { dateFormat.format(Date(reminderAt)) }
     val badgeText = remember(reminderAt, nowMs) { formatRemainingBadge(reminderAt, nowMs) }
     val categoryLabel = remember(doc.categoryKey) { DocumentCategory.fromKey(doc.categoryKey).label }
@@ -479,6 +585,46 @@ private fun ReminderItemCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Snooze,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Ertele:",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = { onSnooze(ReminderSnoozePreset.TOMORROW) },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("reminder_snooze_day_${doc.id}")
+            ) {
+                Text(ReminderSnoozePreset.TOMORROW.label, style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = { onSnooze(ReminderSnoozePreset.NEXT_WEEK) },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("reminder_snooze_week_${doc.id}")
+            ) {
+                Text(ReminderSnoozePreset.NEXT_WEEK.label, style = MaterialTheme.typography.labelMedium)
             }
         }
     }

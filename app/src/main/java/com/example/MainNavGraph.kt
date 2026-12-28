@@ -1,14 +1,21 @@
 package com.example
 
+import android.content.Context
 import android.widget.Toast
+import androidx.navigation.NavOptionsBuilder
+import com.example.core.CrashGuard
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +30,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
@@ -33,19 +41,26 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +71,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.example.ui.components.QuickCommandItem
+import com.example.ui.components.QuickCommandPaletteDialog
+import com.example.ui.components.QuickCommandType
 import com.example.scanner.CaptureMode
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentWorkflowStatus
@@ -219,6 +237,29 @@ internal enum class MainTab(
     SETTINGS("Ben", Icons.Rounded.Person, Icons.Outlined.Person)
 }
 
+internal fun NavHostController.safeNavigate(
+    context: Context,
+    route: String,
+    builder: (NavOptionsBuilder.() -> Unit)? = null
+) {
+    CrashGuard.safeRun(
+        context = context,
+        source = CrashGuard.resolveScreenLabelForRoute(route),
+        showBoundary = true
+    ) {
+        if (builder != null) {
+            navigate(route, builder)
+        } else {
+            navigate(route)
+        }
+    }
+}
+
+internal fun NavHostController.safeNavigate(
+    route: String,
+    builder: (NavOptionsBuilder.() -> Unit)? = null
+) = safeNavigate(context, route, builder)
+
 @Composable
 internal fun MainTabsScaffold(
     currentTab: MainTab,
@@ -227,78 +268,272 @@ internal fun MainTabsScaffold(
     viewModel: ScannerViewModel,
     openVault: () -> Unit,
     biometricHardwareReady: Boolean,
+    externalOpenQuickCommandNonce: Int = 0,
     onOpenQuickPdfForDoc: (Long, PdfPageLayoutMode?) -> Unit
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        floatingActionButton = {
-            if (currentTab == MainTab.HOME || currentTab == MainTab.TOOLS) {
-                FloatingActionButton(
-                    onClick = {
-                        viewModel.startNewScanSession(CaptureMode.SINGLE)
-                        navController.navigate(Routes.CAMERA)
-                    },
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("scan_fab")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DocumentScanner,
-                        contentDescription = "Belge Tara",
-                        modifier = Modifier.size(26.dp)
+    val scaffoldContext = LocalContext.current
+    val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val recentDocIds by viewModel.recentDocIds.collectAsStateWithLifecycle()
+    val recentQuickQueries by viewModel.recentQuickQueries.collectAsStateWithLifecycle()
+    var showQuickCommand by remember { mutableStateOf(false) }
+
+    LaunchedEffect(externalOpenQuickCommandNonce) {
+        if (externalOpenQuickCommandNonce > 0) {
+            showQuickCommand = true
+        }
+    }
+
+    LaunchedEffect(currentTab) {
+        CrashGuard.setActiveScreen("Menü: ${currentTab.label}", Routes.MAIN)
+    }
+
+    val safeSelectTab: (MainTab) -> Unit = { tab ->
+        CrashGuard.safeRun(scaffoldContext, "Menü: ${tab.label}", showBoundary = true) {
+            CrashGuard.setActiveScreen("Menü: ${tab.label}", Routes.MAIN)
+            onSelectTab(tab)
+        }
+    }
+
+    val quickActions = remember {
+        listOf(
+            QuickCommandItem("act_scan", "Yeni Belge Tara", "Kamerayı aç ve belge tara", "kamera tara scan foto", QuickCommandType.ACTION),
+            QuickCommandItem("act_vault", "Gizli Kasa", "PIN korumalı özel belgeler", "kasa pin sifre gizli", QuickCommandType.ACTION),
+            QuickCommandItem("act_settings", "Ayarlar ve Teşhis", "Hata günlüğü, PDF profilleri ve sistem kontrolü", "ayar teshis hata saglik profil", QuickCommandType.ACTION),
+            QuickCommandItem("tool_backup", "Yedekle & Senkron", "Arşiv ve Drive yedekleme", "yedek drive senkron bulut", QuickCommandType.TOOL),
+            QuickCommandItem("tool_cloud", "Bulut Arşivi", "Firestore belgeleri ve etiketler", "bulut firestore etiket arsiv", QuickCommandType.TOOL),
+            QuickCommandItem("tool_receipts", "Harcama Raporu", "Aylık fiş ve fatura grafikleri", "fis fatura harcama rapor grafik", QuickCommandType.TOOL),
+            QuickCommandItem("tool_reminders", "Hatırlatıcılar", "Aktif bildirim ve takipler", "hatirlatici bildirim alarm", QuickCommandType.TOOL),
+            QuickCommandItem("tool_expiry", "Son Kullanma Paneli", "Yaklaşan vade ve garantiler", "vade garanti tarih son kullanma", QuickCommandType.TOOL),
+            QuickCommandItem("tool_timeline", "Zaman Çizelgesi", "Aya göre belgeleri gez", "zaman ay tarih", QuickCommandType.TOOL),
+            QuickCommandItem("tool_hygiene", "Depolama Temizleyici", "Yinelenen ve gereksiz dosyalar", "temizlik hafiza yinelenen onbellek", QuickCommandType.TOOL),
+            QuickCommandItem("tool_signatures", "İmza Stüdyosu", "Kayıtlı imzaları yönet", "imza ciz yonet", QuickCommandType.TOOL),
+            QuickCommandItem("tool_trash", "Çöp Kutusu", "Silinen belgeleri geri yükle", "cop silinen geri yukle", QuickCommandType.TOOL),
+            QuickCommandItem("tool_stats", "Arşiv İstatistik Panosu", "Grafikler ve aylık özet", "istatistik grafik analiz", QuickCommandType.TOOL),
+            QuickCommandItem("tool_inventory", "Ev & Ofis Envanteri", "Garanti ve demirbaş takip", "envanter garanti seri demirbas", QuickCommandType.TOOL),
+            QuickCommandItem("tool_contacts", "Kartvizit Rehberi", "Kişi dizini ve iletişim", "kartvizit kisi rehber telefon", QuickCommandType.TOOL),
+            QuickCommandItem("tool_templates", "Dilekçe & Şablonlar", "Hazır Türkçe resmi yazılar", "dilekce sablon yazi resmi", QuickCommandType.TOOL),
+            QuickCommandItem("tool_control", "Akıllı Kontrol Merkezi", "Günlük görev ve öncelikler", "kontrol gorev oncelik bugun", QuickCommandType.TOOL)
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            floatingActionButton = {
+                if (!useNavigationRail && (currentTab == MainTab.HOME || currentTab == MainTab.TOOLS)) {
+                    FloatingActionButton(
+                        onClick = {
+                            viewModel.startNewScanSession(CaptureMode.SINGLE)
+                            navController.safeNavigate(Routes.CAMERA)
+                        },
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("scan_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = "Belge Tara",
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            },
+            bottomBar = {
+                if (!useNavigationRail) {
+                    BelgeTaraBottomBar(
+                        selectedTab = currentTab,
+                        onSelectTab = safeSelectTab
                     )
                 }
             }
-        },
-        bottomBar = {
-            BelgeTaraBottomBar(
-                selectedTab = currentTab,
-                onSelectTab = onSelectTab
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
-        ) {
-            when (currentTab) {
-                MainTab.HOME -> HomeTabContent(
-                    navController = navController,
-                    viewModel = viewModel,
-                    onSelectTab = onSelectTab,
-                    openVault = openVault
-                )
+        ) { innerPadding ->
+            val layoutDirection = LocalLayoutDirection.current
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        top = innerPadding.calculateTopPadding()
+                    )
+            ) {
+                if (useNavigationRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        header = {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
+                            ) {
+                                FloatingActionButton(
+                                    onClick = {
+                                        viewModel.startNewScanSession(CaptureMode.SINGLE)
+                                        navController.safeNavigate(Routes.CAMERA)
+                                    },
+                                    shape = CircleShape,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.testTag("nav_rail_scan_fab")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DocumentScanner,
+                                        contentDescription = "Belge Tara"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showQuickCommand = true },
+                                    modifier = Modifier.testTag("nav_rail_quick_command")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = "Hızlı komut ve arama"
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { safeSelectTab(tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
 
-                MainTab.FILES -> FilesTabContent(
-                    navController = navController,
-                    viewModel = viewModel,
-                    openVault = openVault
-                )
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    when (currentTab) {
+                        MainTab.HOME -> HomeTabContent(
+                            navController = navController,
+                            viewModel = viewModel,
+                            onSelectTab = safeSelectTab,
+                            openVault = openVault,
+                            onOpenQuickCommand = { showQuickCommand = true }
+                        )
 
-                MainTab.MEETINGS -> MeetingsTabContent(
-                    navController = navController,
-                    viewModel = viewModel,
-                    bottomPadding = innerPadding.calculateBottomPadding()
-                )
+                        MainTab.FILES -> FilesTabContent(
+                            navController = navController,
+                            viewModel = viewModel,
+                            openVault = openVault,
+                            onOpenQuickCommand = { showQuickCommand = true }
+                        )
 
-                MainTab.TOOLS -> ToolsTabContent(
-                    navController = navController,
-                    viewModel = viewModel,
-                    openVault = openVault,
-                    onOpenQuickPdfForDoc = onOpenQuickPdfForDoc
-                )
+                        MainTab.MEETINGS -> MeetingsTabContent(
+                            navController = navController,
+                            viewModel = viewModel,
+                            bottomPadding = if (useNavigationRail) 16.dp else innerPadding.calculateBottomPadding(),
+                            onOpenQuickCommand = { showQuickCommand = true }
+                        )
 
-                MainTab.SETTINGS -> SettingsTabContent(
-                    navController = navController,
-                    viewModel = viewModel,
-                    openVault = openVault,
-                    biometricHardwareReady = biometricHardwareReady
-                )
+                        MainTab.TOOLS -> ToolsTabContent(
+                            navController = navController,
+                            viewModel = viewModel,
+                            openVault = openVault,
+                            onOpenQuickPdfForDoc = onOpenQuickPdfForDoc,
+                            onOpenQuickCommand = { showQuickCommand = true }
+                        )
+
+                        MainTab.SETTINGS -> SettingsTabContent(
+                            navController = navController,
+                            viewModel = viewModel,
+                            openVault = openVault,
+                            biometricHardwareReady = biometricHardwareReady,
+                            onOpenQuickCommand = { showQuickCommand = true }
+                        )
+                    }
+                }
             }
         }
+    }
+
+    if (showQuickCommand) {
+        QuickCommandPaletteDialog(
+            documents = allDocumentsRaw,
+            quickActions = quickActions,
+            recentDocIds = recentDocIds,
+            recentQueries = recentQuickQueries,
+            folders = folders,
+            onRecordQuery = viewModel::recordQuickCommandQuery,
+            onClearRecentQueries = viewModel::clearRecentQuickCommandQueries,
+            onClearRecentDocuments = viewModel::clearRecentDocuments,
+            onSelectDocument = { docId ->
+                navController.safeNavigate(Routes.detail(docId))
+            },
+            onSelectFolder = { folderId ->
+                viewModel.setSearchQuery("")
+                viewModel.setCategory(DocumentCategory.ALL)
+                viewModel.setSelectedTag(null)
+                viewModel.setSelectedFolder(folderId)
+                safeSelectTab(MainTab.FILES)
+            },
+            onSelectCategory = { category ->
+                viewModel.setSearchQuery("")
+                viewModel.setSelectedFolder(null)
+                viewModel.setSelectedTag(null)
+                viewModel.setCategory(category)
+                safeSelectTab(MainTab.FILES)
+            },
+            onSelectSmartCollection = { collection ->
+                viewModel.clearAdvancedFilters()
+                viewModel.setSearchQuery("")
+                viewModel.setCategory(DocumentCategory.ALL)
+                viewModel.setSelectedFolder(null)
+                viewModel.setSelectedSmartCollection(collection)
+                safeSelectTab(MainTab.FILES)
+            },
+            onSelectTag = { tag ->
+                viewModel.setSearchQuery("")
+                viewModel.setCategory(DocumentCategory.ALL)
+                viewModel.setSelectedFolder(null)
+                viewModel.setSelectedTag(tag)
+                safeSelectTab(MainTab.FILES)
+            },
+            onSelectAction = { item ->
+                when (item.id) {
+                    "act_scan" -> {
+                        viewModel.startNewScanSession(CaptureMode.SINGLE)
+                        navController.safeNavigate(Routes.CAMERA)
+                    }
+                    "act_vault" -> openVault()
+                    "act_settings" -> safeSelectTab(MainTab.SETTINGS)
+                    "tool_backup" -> navController.safeNavigate(Routes.BACKUP)
+                    "tool_cloud" -> navController.safeNavigate(Routes.CLOUD_ARCHIVE)
+                    "tool_receipts" -> navController.safeNavigate(Routes.RECEIPT_REPORT)
+                    "tool_reminders" -> navController.safeNavigate(Routes.REMINDERS)
+                    "tool_expiry" -> navController.safeNavigate(Routes.EXPIRY_DASHBOARD)
+                    "tool_timeline" -> navController.safeNavigate(Routes.TIMELINE)
+                    "tool_hygiene" -> {
+                        viewModel.refreshStorageStats()
+                        navController.safeNavigate(Routes.STORAGE_HYGIENE)
+                    }
+                    "tool_signatures" -> navController.safeNavigate(Routes.SIGNATURES)
+                    "tool_trash" -> navController.safeNavigate(Routes.TRASH)
+                    "tool_stats" -> navController.safeNavigate(Routes.ARCHIVE_STATS)
+                    "tool_inventory" -> navController.safeNavigate(Routes.INVENTORY)
+                    "tool_contacts" -> navController.safeNavigate(Routes.CONTACTS_DIRECTORY)
+                    "tool_templates" -> navController.safeNavigate(Routes.TEMPLATE_LIBRARY)
+                    "tool_control" -> navController.safeNavigate(Routes.DAILY_CONTROL_CENTER)
+                }
+            },
+            onDismiss = { showQuickCommand = false }
+        )
     }
 }
 
@@ -307,7 +542,8 @@ private fun HomeTabContent(
     navController: NavHostController,
     viewModel: ScannerViewModel,
     onSelectTab: (MainTab) -> Unit,
-    openVault: () -> Unit
+    openVault: () -> Unit,
+    onOpenQuickCommand: () -> Unit = {}
 ) {
     val documents by viewModel.documents.collectAsStateWithLifecycle()
     val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
@@ -348,22 +584,22 @@ private fun HomeTabContent(
         onToggleGrid = viewModel::toggleGridView,
         onStartScan = { mode ->
             viewModel.startNewScanSession(mode)
-            navController.navigate(Routes.CAMERA)
+            navController.safeNavigate(Routes.CAMERA)
         },
         onImportGallery = { uris ->
             viewModel.startNewScanSession()
             viewModel.handleGalleryImport(uris) {
-                navController.navigate(Routes.CROP)
+                navController.safeNavigate(Routes.CROP)
             }
         },
         onImportPdf = { uri ->
             viewModel.importPdfFromUri(uri) { docId ->
-                navController.navigate(Routes.detail(docId))
+                navController.safeNavigate(Routes.detail(docId))
             }
         },
         onOpenToolsTab = { onSelectTab(MainTab.TOOLS) },
-        onOpenSignatures = { navController.navigate(Routes.SIGNATURES) },
-        onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+        onOpenSignatures = { navController.safeNavigate(Routes.SIGNATURES) },
+        onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
         onToggleFavorite = { doc -> viewModel.toggleFavorite(doc.document.id, doc.document.isFavorite) },
         onTogglePin = { doc -> viewModel.togglePin(doc.document.id, doc.document.isPinned) },
         onSharePdf = { doc -> viewModel.exportAndSharePdf(doc) },
@@ -383,14 +619,15 @@ private fun HomeTabContent(
         ocrIndexState = ocrIndexState,
         onIndexMissingOcr = viewModel::indexMissingOcrTexts,
         onCancelIndexMissingOcr = viewModel::cancelMissingOcrIndexing,
-        onOpenBackup = { navController.navigate(Routes.BACKUP) },
+        onOpenBackup = { navController.safeNavigate(Routes.BACKUP) },
+        onOpenQuickCommand = onOpenQuickCommand,
         onDismissStaleBackupReminder = viewModel::dismissStaleBackupReminder,
         allDocuments = allDocumentsRaw,
         allChecklists = allChecklists,
         allStatuses = allStatuses,
         reminderDocuments = reminderDocuments,
         onToggleChecklistItem = viewModel::toggleChecklistItem,
-        onOpenReminders = { navController.navigate(Routes.REMINDERS) },
+        onOpenReminders = { navController.safeNavigate(Routes.REMINDERS) },
         onOpenFilesTab = { onSelectTab(MainTab.FILES) },
         recentDocIds = recentDocIds,
         onClearRecentDocs = viewModel::clearRecentDocuments,
@@ -398,35 +635,35 @@ private fun HomeTabContent(
         folders = folders,
         onRunWorkflowPreset = { preset ->
             viewModel.startScanWithWorkflowPreset(preset)
-            navController.navigate(Routes.CAMERA)
+            navController.safeNavigate(Routes.CAMERA)
         },
         onSaveWorkflowPreset = viewModel::saveWorkflowPreset,
         onDeleteWorkflowPreset = viewModel::deleteWorkflowPreset,
         onRestoreDefaultWorkflows = viewModel::restoreDefaultWorkflowPresets,
-        onOpenReceiptReport = { navController.navigate(Routes.RECEIPT_REPORT) },
+        onOpenReceiptReport = { navController.safeNavigate(Routes.RECEIPT_REPORT) },
         onOpenArchiveAssistant = {
             viewModel.openArchiveAssistant()
-            navController.navigate(Routes.ARCHIVE_ASSISTANT)
+            navController.safeNavigate(Routes.ARCHIVE_ASSISTANT)
         },
         onOpenSmartRedaction = {
             viewModel.clearSmartRedactionState()
-            navController.navigate(Routes.SMART_REDACTION)
+            navController.safeNavigate(Routes.SMART_REDACTION)
         },
         meetingRecords = meetingRecords,
-        onOpenDailyControlCenter = { navController.navigate(Routes.DAILY_CONTROL_CENTER) },
+        onOpenDailyControlCenter = { navController.safeNavigate(Routes.DAILY_CONTROL_CENTER) },
         onOpenMeetingRecord = { rec ->
             viewModel.openSavedMeetingRecord(rec)
-            navController.navigate(Routes.MEETING_MINUTES)
+            navController.safeNavigate(Routes.MEETING_MINUTES)
         },
         onToggleMeetingTask = viewModel::toggleMeetingRecordActionCompleted,
         onExportOpenMeetingTasksPdf = viewModel::shareAllOpenMeetingTasksPdf,
         usageProfile = usageProfile,
         onChangeUsageProfile = viewModel::setUsageProfile,
-        onOpenInventory = { navController.navigate(Routes.INVENTORY) },
-        onOpenContactsDirectory = { navController.navigate(Routes.CONTACTS_DIRECTORY) },
-        onOpenTemplateLibrary = { navController.navigate(Routes.TEMPLATE_LIBRARY) },
-        onOpenArchiveStats = { navController.navigate(Routes.ARCHIVE_STATS) },
-        onOpenQuizStudio = { navController.navigate(Routes.STUDY_FLASHCARDS) },
+        onOpenInventory = { navController.safeNavigate(Routes.INVENTORY) },
+        onOpenContactsDirectory = { navController.safeNavigate(Routes.CONTACTS_DIRECTORY) },
+        onOpenTemplateLibrary = { navController.safeNavigate(Routes.TEMPLATE_LIBRARY) },
+        onOpenArchiveStats = { navController.safeNavigate(Routes.ARCHIVE_STATS) },
+        onOpenQuizStudio = { navController.safeNavigate(Routes.STUDY_FLASHCARDS) },
         onOpenCatalogPdf = viewModel::shareDocumentCatalogPdf,
         onMoveDocumentToFolder = viewModel::moveDocumentToFolder,
         onUpdateDocumentTags = viewModel::updateDocumentTags,
@@ -437,123 +674,123 @@ private fun HomeTabContent(
             when (toolId) {
                 "archive_assistant" -> {
                     viewModel.openArchiveAssistant()
-                    navController.navigate(Routes.ARCHIVE_ASSISTANT)
+                    navController.safeNavigate(Routes.ARCHIVE_ASSISTANT)
                 }
-                "receipts" -> navController.navigate(Routes.RECEIPT_REPORT)
-                "cloud_archive" -> navController.navigate(Routes.CLOUD_ARCHIVE)
-                "backup" -> navController.navigate(Routes.BACKUP)
+                "receipts" -> navController.safeNavigate(Routes.RECEIPT_REPORT)
+                "cloud_archive" -> navController.safeNavigate(Routes.CLOUD_ARCHIVE)
+                "backup" -> navController.safeNavigate(Routes.BACKUP)
                 "vault" -> openVault()
                 "hygiene" -> {
                     viewModel.refreshStorageStats()
-                    navController.navigate(Routes.STORAGE_HYGIENE)
+                    navController.safeNavigate(Routes.STORAGE_HYGIENE)
                 }
-                "reminders" -> navController.navigate(Routes.REMINDERS)
-                "expiry" -> navController.navigate(Routes.EXPIRY_DASHBOARD)
-                "control_center" -> navController.navigate(Routes.DAILY_CONTROL_CENTER)
-                "archive_stats" -> navController.navigate(Routes.ARCHIVE_STATS)
-                "inventory" -> navController.navigate(Routes.INVENTORY)
-                "contacts_directory" -> navController.navigate(Routes.CONTACTS_DIRECTORY)
-                "template_library" -> navController.navigate(Routes.TEMPLATE_LIBRARY)
-                "signatures" -> navController.navigate(Routes.SIGNATURES)
+                "reminders" -> navController.safeNavigate(Routes.REMINDERS)
+                "expiry" -> navController.safeNavigate(Routes.EXPIRY_DASHBOARD)
+                "control_center" -> navController.safeNavigate(Routes.DAILY_CONTROL_CENTER)
+                "archive_stats" -> navController.safeNavigate(Routes.ARCHIVE_STATS)
+                "inventory" -> navController.safeNavigate(Routes.INVENTORY)
+                "contacts_directory" -> navController.safeNavigate(Routes.CONTACTS_DIRECTORY)
+                "template_library" -> navController.safeNavigate(Routes.TEMPLATE_LIBRARY)
+                "signatures" -> navController.safeNavigate(Routes.SIGNATURES)
                 "smart_redact" -> {
                     viewModel.clearSmartRedactionState()
-                    navController.navigate(Routes.SMART_REDACTION)
+                    navController.safeNavigate(Routes.SMART_REDACTION)
                 }
                 "contract" -> {
                     viewModel.clearContractAnalysisState()
-                    navController.navigate(Routes.CONTRACT_ANALYSIS)
+                    navController.safeNavigate(Routes.CONTRACT_ANALYSIS)
                 }
                 "study" -> {
                     viewModel.clearStudyPackState()
-                    navController.navigate(Routes.STUDY_FLASHCARDS)
+                    navController.safeNavigate(Routes.STUDY_FLASHCARDS)
                 }
                 "meeting" -> {
                     viewModel.clearMeetingMinutesState()
-                    navController.navigate(Routes.MEETING_MINUTES)
+                    navController.safeNavigate(Routes.MEETING_MINUTES)
                 }
                 "multi_doc_briefing" -> {
                     viewModel.clearMultiDocBriefingState()
-                    navController.navigate(Routes.MULTI_DOC_BRIEFING)
+                    navController.safeNavigate(Routes.MULTI_DOC_BRIEFING)
                 }
                 "pdf_merge" -> {
                     viewModel.clearExternalPdfMergeState()
-                    navController.navigate(Routes.EXTERNAL_PDF_MERGE)
+                    navController.safeNavigate(Routes.EXTERNAL_PDF_MERGE)
                 }
                 "pdf_split" -> {
                     viewModel.clearExternalPdfSplitState()
-                    navController.navigate(Routes.EXTERNAL_PDF_SPLIT)
+                    navController.safeNavigate(Routes.EXTERNAL_PDF_SPLIT)
                 }
                 "pdf_org" -> {
                     viewModel.clearPdfOrganizerState()
-                    navController.navigate(Routes.PDF_ORGANIZER)
+                    navController.safeNavigate(Routes.PDF_ORGANIZER)
                 }
                 "zip_export" -> {
                     viewModel.clearZipExportState()
-                    navController.navigate(Routes.ZIP_EXPORT)
+                    navController.safeNavigate(Routes.ZIP_EXPORT)
                 }
                 "pdf_target_packager" -> {
                     viewModel.openTargetSizePackager()
-                    navController.navigate(Routes.PDF_COMPRESSOR)
+                    navController.safeNavigate(Routes.PDF_COMPRESSOR)
                 }
                 "pdf_form_fill" -> {
                     viewModel.clearPdfFormFillState()
-                    navController.navigate(Routes.PDF_FORM_FILL)
+                    navController.safeNavigate(Routes.PDF_FORM_FILL)
                 }
                 "pdf_privacy_packager" -> {
                     viewModel.clearPdfPrivacyState()
-                    navController.navigate(Routes.PDF_PRIVACY_PACKAGER)
+                    navController.safeNavigate(Routes.PDF_PRIVACY_PACKAGER)
                 }
                 "pdf_booklet_trim" -> {
                     viewModel.clearPdfBookletState()
-                    navController.navigate(Routes.PDF_BOOKLET_TRIM)
+                    navController.safeNavigate(Routes.PDF_BOOKLET_TRIM)
                 }
                 "anomaly_audit" -> {
                     viewModel.clearAnomalyAuditState()
-                    navController.navigate(Routes.ANOMALY_AUDIT)
+                    navController.safeNavigate(Routes.ANOMALY_AUDIT)
                 }
                 "pdf_nup_layout" -> {
                     viewModel.clearPdfNupState()
-                    navController.navigate(Routes.PDF_NUP_LAYOUT)
+                    navController.safeNavigate(Routes.PDF_NUP_LAYOUT)
                 }
                 "bilingual_translate" -> {
                     viewModel.clearBilingualState()
-                    navController.navigate(Routes.BILINGUAL_TRANSLATE)
+                    navController.safeNavigate(Routes.BILINGUAL_TRANSLATE)
                 }
                 "pdf_a4_normalizer" -> {
                     viewModel.clearPdfNormalizerState()
-                    navController.navigate(Routes.PDF_A4_NORMALIZER)
+                    navController.safeNavigate(Routes.PDF_A4_NORMALIZER)
                 }
                 "form_extractor" -> {
                     viewModel.clearFormExtractState()
-                    navController.navigate(Routes.FORM_EXTRACTOR)
+                    navController.safeNavigate(Routes.FORM_EXTRACTOR)
                 }
                 "pdf_watermark_stamp" -> {
                     viewModel.clearPdfWatermarkState()
-                    navController.navigate(Routes.PDF_WATERMARK)
+                    navController.safeNavigate(Routes.PDF_WATERMARK)
                 }
                 "portfolio_pdf" -> {
                     viewModel.openPortfolioBuilder()
-                    navController.navigate(Routes.PORTFOLIO_PDF)
+                    navController.safeNavigate(Routes.PORTFOLIO_PDF)
                 }
                 "presentation_deck" -> {
                     viewModel.clearPresentationState()
-                    navController.navigate(Routes.PRESENTATION_DECK)
+                    navController.safeNavigate(Routes.PRESENTATION_DECK)
                 }
                 "batch_qr_sheet" -> {
                     viewModel.openBatchQrSheet()
-                    navController.navigate(Routes.BATCH_QR_SHEET)
+                    navController.safeNavigate(Routes.BATCH_QR_SHEET)
                 }
                 "pdf_hires_img" -> {
                     viewModel.clearPdfHighResState()
-                    navController.navigate(Routes.PDF_HIGH_RES)
+                    navController.safeNavigate(Routes.PDF_HIGH_RES)
                 }
                 "warranty" -> {
                     viewModel.clearWarrantyGuideState()
-                    navController.navigate(Routes.WARRANTY_GUIDE)
+                    navController.safeNavigate(Routes.WARRANTY_GUIDE)
                 }
                 "qr_label" -> {
                     viewModel.clearQrLabelState()
-                    navController.navigate(Routes.QR_ARCHIVE_LABEL)
+                    navController.safeNavigate(Routes.QR_ARCHIVE_LABEL)
                 }
                 else -> onSelectTab(MainTab.TOOLS)
             }
@@ -562,9 +799,26 @@ private fun HomeTabContent(
         lockedDocCount = lockedDocuments.size,
         firestoreSyncState = firestoreSyncState,
         onOpenVault = openVault,
-        onOpenCloudArchive = { navController.navigate(Routes.CLOUD_ARCHIVE) },
+        onOpenCloudArchive = { navController.safeNavigate(Routes.CLOUD_ARCHIVE) },
         onTriggerCloudSync = { viewModel.syncDocumentsToFirestore(silent = false) },
-        onTrashDuplicateDocuments = viewModel::batchDeleteDocuments
+        onTrashDuplicateDocuments = viewModel::batchDeleteDocuments,
+        onSetGridColumns = viewModel::setGridColumns,
+        onRecordSearchQuery = viewModel::recordRecentSearchQuery,
+        onRemoveSearchQuery = viewModel::removeRecentSearchQuery,
+        onClearSearchQueries = viewModel::clearRecentSearchQueries,
+        onMergeDocuments = { docs -> viewModel.mergeDocumentsAndSharePdf(docs) },
+        onBatchApplyTags = viewModel::batchApplyTags,
+        onRotatePage = viewModel::rotatePage90,
+        onAppendScanToDocument = { docId ->
+            viewModel.startAppendSession(docId)
+            navController.safeNavigate(Routes.CAMERA)
+        },
+        onCleanupMissingPages = { doc -> viewModel.removeMissingPages(doc) },
+        onSaveFilterPreset = viewModel::saveCurrentFilterPreset,
+        onApplySavedFilterPreset = viewModel::applySavedFilterPreset,
+        onDeleteSavedFilterPreset = { preset -> viewModel.deleteSavedFilterPreset(preset.id) },
+        onMoveDocsToFolder = viewModel::moveDocumentsToFolder,
+        onExportSearchResultsZip = { docs -> viewModel.exportDocumentsZipAndShare(docs) }
     )
 }
 
@@ -572,7 +826,8 @@ private fun HomeTabContent(
 private fun FilesTabContent(
     navController: NavHostController,
     viewModel: ScannerViewModel,
-    openVault: () -> Unit
+    openVault: () -> Unit,
+    onOpenQuickCommand: () -> Unit = {}
 ) {
     val documents by viewModel.documents.collectAsStateWithLifecycle()
     val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
@@ -587,6 +842,7 @@ private fun FilesTabContent(
     val dateFilter by viewModel.dateFilter.collectAsStateWithLifecycle()
     val favoritesOnly by viewModel.favoritesOnly.collectAsStateWithLifecycle()
     val selectedTag by viewModel.selectedTag.collectAsStateWithLifecycle()
+    val selectedSmartCollection by viewModel.selectedSmartCollection.collectAsStateWithLifecycle()
     val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
     val searchOcrOnly by viewModel.searchOcrOnly.collectAsStateWithLifecycle()
     val ocrIndexState by viewModel.ocrIndexState.collectAsStateWithLifecycle()
@@ -615,19 +871,19 @@ private fun FilesTabContent(
         onToggleGrid = viewModel::toggleGridView,
         onCreateFolder = { name -> viewModel.createFolder(name) },
         onDeleteFolder = viewModel::deleteFolder,
-        onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+        onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
         onTogglePin = { doc -> viewModel.togglePin(doc.document.id, doc.document.isPinned) },
         onSharePdf = { doc -> viewModel.exportAndSharePdf(doc) },
         onMergeDocuments = { docs -> viewModel.mergeDocumentsAndSharePdf(docs) },
         onMoveDocsToFolder = viewModel::moveDocumentsToFolder,
         onBatchDelete = viewModel::batchDeleteDocuments,
         trashedCount = trashedDocuments.size,
-        onOpenTrash = { navController.navigate(Routes.TRASH) },
+        onOpenTrash = { navController.safeNavigate(Routes.TRASH) },
         lockedCount = lockedDocuments.size,
         onOpenVault = openVault,
         onImportPdf = { uri ->
             viewModel.importPdfFromUri(uri) { docId ->
-                navController.navigate(Routes.detail(docId))
+                navController.safeNavigate(Routes.detail(docId))
             }
         },
         dateFilter = dateFilter,
@@ -649,7 +905,7 @@ private fun FilesTabContent(
         onToggleAutoMoveByCategory = viewModel::setAutoMoveByCategoryEnabled,
         onSetCategoryFolderRule = viewModel::setCategoryFolderRule,
         onApplyCategoryFolderRulesNow = viewModel::applyCategoryFolderRulesNow,
-        onOpenTimeline = { navController.navigate(Routes.TIMELINE) },
+        onOpenTimeline = { navController.safeNavigate(Routes.TIMELINE) },
         allStatuses = allStatuses,
         onBatchUpdateStatus = viewModel::batchUpdateWorkflowStatus,
         folderDocCounts = folderDocCounts,
@@ -663,30 +919,47 @@ private fun FilesTabContent(
         onTrashDuplicateGroupCopies = viewModel::keepNewestAndTrashDuplicates,
         onOpenArchiveAssistant = {
             viewModel.openArchiveAssistant()
-            navController.navigate(Routes.ARCHIVE_ASSISTANT)
+            navController.safeNavigate(Routes.ARCHIVE_ASSISTANT)
         },
         onOpenBriefingWithDocs = { ids ->
             viewModel.openMultiDocBriefingWithDocs(ids)
-            navController.navigate(Routes.MULTI_DOC_BRIEFING)
+            navController.safeNavigate(Routes.MULTI_DOC_BRIEFING)
         },
         onShareSecureArchivePdf = viewModel::shareBatchSecureArchivePdf,
         onSaveSecureArchivePdfToUri = viewModel::saveBatchSecureArchivePdfToUri,
         onQuickAutoFolderUnfiled = viewModel::quickAutoFolderUnfiledDocuments,
         onOpenPortfolioWithDocs = { docIds ->
             viewModel.openPortfolioPdfWithDocs(docIds)
-            navController.navigate(Routes.PORTFOLIO_PDF)
+            navController.safeNavigate(Routes.PORTFOLIO_PDF)
         },
-        onOpenArchiveStats = { navController.navigate(Routes.ARCHIVE_STATS) },
+        onOpenArchiveStats = { navController.safeNavigate(Routes.ARCHIVE_STATS) },
         onCleanEmptyFolders = viewModel::deleteEmptyFolders,
         isAutoTagging = isAutoTagging,
         onSmartAutoTag = viewModel::smartAutoTagDocuments,
         onBatchToggleFavorite = viewModel::batchToggleFavorite,
         onBatchTogglePin = viewModel::batchTogglePin,
         onBatchCatalogPdf = viewModel::shareDocumentCatalogPdfForDocs,
-        onOpenCloudArchive = { navController.navigate(Routes.CLOUD_ARCHIVE) },
+        onOpenCloudArchive = { navController.safeNavigate(Routes.CLOUD_ARCHIVE) },
         onUpdateDocumentTags = viewModel::updateDocumentTags,
         onTogglePinFolder = viewModel::togglePinnedFolder,
-        onSetFolderColor = viewModel::setFolderColor
+        onSetFolderColor = viewModel::setFolderColor,
+        selectedSmartCollection = selectedSmartCollection,
+        onSmartCollectionSelect = viewModel::setSelectedSmartCollection,
+        onOpenQuickCommand = onOpenQuickCommand,
+        onSetGridColumns = viewModel::setGridColumns,
+        onRecordSearchQuery = viewModel::recordRecentSearchQuery,
+        onRemoveSearchQuery = viewModel::removeRecentSearchQuery,
+        onClearSearchQueries = viewModel::clearRecentSearchQueries,
+        onRotatePage = viewModel::rotatePage90,
+        onAppendScanToDocument = { docId ->
+            viewModel.startAppendSession(docId)
+            navController.safeNavigate(Routes.CAMERA)
+        },
+        onCleanupMissingPages = { doc -> viewModel.removeMissingPages(doc) },
+        onSaveFilterPreset = viewModel::saveCurrentFilterPreset,
+        onApplySavedFilterPreset = viewModel::applySavedFilterPreset,
+        onDeleteSavedFilterPreset = { preset -> viewModel.deleteSavedFilterPreset(preset.id) },
+        onExportSearchResultsZip = { docs -> viewModel.exportDocumentsZipAndShare(docs) }
     )
 }
 
@@ -694,7 +967,8 @@ private fun FilesTabContent(
 private fun MeetingsTabContent(
     navController: NavHostController,
     viewModel: ScannerViewModel,
-    bottomPadding: androidx.compose.ui.unit.Dp
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onOpenQuickCommand: () -> Unit = {}
 ) {
     val meetingRecords by viewModel.meetingRecords.collectAsStateWithLifecycle()
     val meetingMinutesState by viewModel.meetingMinutesState.collectAsStateWithLifecycle()
@@ -707,19 +981,19 @@ private fun MeetingsTabContent(
         onStartRecording = viewModel::startMeetingAudioRecording,
         onStopRecordingAndAnalyze = {
             viewModel.stopMeetingAudioRecordingAndAnalyze(true)
-            navController.navigate(Routes.MEETING_MINUTES)
+            navController.safeNavigate(Routes.MEETING_MINUTES)
         },
         onPickAudioFile = { uri ->
             viewModel.loadMeetingAudioFromUri(uri, true)
-            navController.navigate(Routes.MEETING_MINUTES)
+            navController.safeNavigate(Routes.MEETING_MINUTES)
         },
         onOpenNewNoteMinutes = {
             viewModel.clearMeetingMinutesState()
-            navController.navigate(Routes.MEETING_MINUTES)
+            navController.safeNavigate(Routes.MEETING_MINUTES)
         },
         onOpenSavedRecord = { rec ->
             viewModel.openSavedMeetingRecord(rec)
-            navController.navigate(Routes.MEETING_MINUTES)
+            navController.safeNavigate(Routes.MEETING_MINUTES)
         },
         onShareRecordPdf = { rec ->
             viewModel.shareMeetingMinutesPdf(rec.result, rec.audioDisplayName)
@@ -729,9 +1003,10 @@ private fun MeetingsTabContent(
         documents = allDocumentsRaw,
         onToggleActionCompleted = viewModel::toggleMeetingRecordActionCompleted,
         onLinkDocument = viewModel::linkMeetingToDocument,
-        onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+        onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
         onExportRecordCalendarIcs = viewModel::exportSavedMeetingRecordToCalendarIcs,
         onCreateRecordReminder = viewModel::createReminderFromMeetingRecord,
+        onOpenQuickCommand = onOpenQuickCommand,
         modifier = Modifier.padding(bottom = bottomPadding)
     )
 }
@@ -741,33 +1016,35 @@ private fun ToolsTabContent(
     navController: NavHostController,
     viewModel: ScannerViewModel,
     openVault: () -> Unit,
-    onOpenQuickPdfForDoc: (Long, PdfPageLayoutMode?) -> Unit
+    onOpenQuickPdfForDoc: (Long, PdfPageLayoutMode?) -> Unit,
+    onOpenQuickCommand: () -> Unit = {}
 ) {
     val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
     val qrState by viewModel.qrState.collectAsStateWithLifecycle()
     val reminderDocuments by viewModel.reminderDocuments.collectAsStateWithLifecycle()
     val pinnedToolIds by viewModel.pinnedToolIds.collectAsStateWithLifecycle()
     val recentToolIds by viewModel.recentToolIds.collectAsStateWithLifecycle()
+    val usageProfile by viewModel.usageProfile.collectAsStateWithLifecycle()
 
     ToolsScreen(
         allDocuments = allDocumentsRaw,
         qrState = qrState,
         onStartScan = { mode ->
             viewModel.startNewScanSession(mode)
-            navController.navigate(Routes.CAMERA)
+            navController.safeNavigate(Routes.CAMERA)
         },
         onImportGallery = { uris ->
             viewModel.startNewScanSession()
-            viewModel.handleGalleryImport(uris) { navController.navigate(Routes.CROP) }
+            viewModel.handleGalleryImport(uris) { navController.safeNavigate(Routes.CROP) }
         },
         onImportOcrImage = { uri ->
-            viewModel.handleGalleryOcrImport(uri) { navController.navigate(Routes.OCR) }
+            viewModel.handleGalleryOcrImport(uri) { navController.safeNavigate(Routes.OCR) }
         },
         onScanQrGallery = viewModel::scanQrFromGalleryUri,
         onClearQrState = viewModel::clearQrState,
-        onOpenSignatures = { navController.navigate(Routes.SIGNATURES) },
+        onOpenSignatures = { navController.safeNavigate(Routes.SIGNATURES) },
         onMergeDocuments = { docs, title -> viewModel.mergeDocumentsAndSharePdf(docs, title) },
-        onOpenDocumentForWatermark = { docId -> navController.navigate(Routes.detail(docId)) },
+        onOpenDocumentForWatermark = { docId -> navController.safeNavigate(Routes.detail(docId)) },
         onOpenDocumentForOcr = { doc ->
             val firstPath = doc.sortedPages.firstOrNull()?.processedPath
             if (firstPath != null) {
@@ -776,347 +1053,350 @@ private fun ToolsTabContent(
                     title = doc.document.title,
                     documentId = doc.document.id
                 )
-                navController.navigate(Routes.OCR)
+                navController.safeNavigate(Routes.OCR)
             }
         },
         onOpenBatchOcrDocument = { doc ->
             viewModel.openBatchOcrForDocument(doc)
-            navController.navigate(Routes.OCR)
+            navController.safeNavigate(Routes.OCR)
         },
         onExportLongImageDocument = viewModel::exportLongImage,
         onOpenVault = openVault,
-        onOpenBackup = { navController.navigate(Routes.BACKUP) },
+        onOpenBackup = { navController.safeNavigate(Routes.BACKUP) },
         onImportPdf = { uri ->
-            viewModel.importPdfFromUri(uri) { docId -> navController.navigate(Routes.detail(docId)) }
+            viewModel.importPdfFromUri(uri) { docId -> navController.safeNavigate(Routes.detail(docId)) }
         },
-        onOpenIdCardA4 = { navController.navigate(Routes.ID_A4) },
-        onOpenSplitDocument = { docId -> navController.navigate(Routes.splitPages(docId)) },
-        onOpenReceiptReport = { navController.navigate(Routes.RECEIPT_REPORT) },
-        onOpenReminders = { navController.navigate(Routes.REMINDERS) },
+        onOpenIdCardA4 = { navController.safeNavigate(Routes.ID_A4) },
+        onOpenSplitDocument = { docId -> navController.safeNavigate(Routes.splitPages(docId)) },
+        onOpenReceiptReport = { navController.safeNavigate(Routes.RECEIPT_REPORT) },
+        onOpenReminders = { navController.safeNavigate(Routes.REMINDERS) },
         reminderCount = reminderDocuments.size,
         onOpenBusinessCard = {
             viewModel.clearBusinessCardState()
-            navController.navigate(Routes.BUSINESS_CARD)
+            navController.safeNavigate(Routes.BUSINESS_CARD)
         },
         onOpenDocumentChat = { doc ->
             viewModel.openDocumentChat(doc)
-            navController.navigate(Routes.DOCUMENT_CHAT)
+            navController.safeNavigate(Routes.DOCUMENT_CHAT)
         },
         onExportDocxDocument = viewModel::exportDocumentAsDocx,
         onOpenTableExtract = {
             viewModel.clearTableExtractState()
-            navController.navigate(Routes.TABLE_EXTRACT)
+            navController.safeNavigate(Routes.TABLE_EXTRACT)
         },
         onOpenAutoPiiRedact = { doc ->
             val firstPage = doc.sortedPages.firstOrNull()
             if (firstPage != null) {
                 viewModel.openAnnotatePage(doc.document.id, firstPage, autoScanPii = true)
-                navController.navigate(Routes.ANNOTATE)
+                navController.safeNavigate(Routes.ANNOTATE)
             }
         },
         onOpenMultiUpPdf = { doc ->
             onOpenQuickPdfForDoc(doc.document.id, PdfPageLayoutMode.TWO_UP)
-            navController.navigate(Routes.detail(doc.document.id))
+            navController.safeNavigate(Routes.detail(doc.document.id))
         },
         onOpenQuickPdf = { doc ->
             onOpenQuickPdfForDoc(doc.document.id, null)
-            navController.navigate(Routes.detail(doc.document.id))
+            navController.safeNavigate(Routes.detail(doc.document.id))
         },
         onOpenContractAnalysis = {
             viewModel.clearContractAnalysisState()
-            navController.navigate(Routes.CONTRACT_ANALYSIS)
+            navController.safeNavigate(Routes.CONTRACT_ANALYSIS)
         },
         onAnalyzeContractDocument = { doc ->
             viewModel.analyzeContractDocument(doc)
-            navController.navigate(Routes.CONTRACT_ANALYSIS)
+            navController.safeNavigate(Routes.CONTRACT_ANALYSIS)
         },
         onSplitBookSpreadPageDoc = { doc ->
             val firstPage = doc.sortedPages.firstOrNull()
             if (firstPage != null) {
                 viewModel.splitBookSpreadPageOnDocument(doc, firstPage)
-                navController.navigate(Routes.detail(doc.document.id))
+                navController.safeNavigate(Routes.detail(doc.document.id))
             }
         },
         onOpenReplyDraft = {
             viewModel.clearReplyDraftState()
-            navController.navigate(Routes.DOCUMENT_REPLY)
+            navController.safeNavigate(Routes.DOCUMENT_REPLY)
         },
         onOpenReplyDraftForDocument = { doc ->
             viewModel.openReplyDraftForDocument(doc)
-            navController.navigate(Routes.DOCUMENT_REPLY)
+            navController.safeNavigate(Routes.DOCUMENT_REPLY)
         },
         onExportSearchablePdfDocument = { doc -> viewModel.exportSearchablePdf(doc) },
         onOpenHandwriting = {
             viewModel.clearHandwritingState()
-            navController.navigate(Routes.HANDWRITING)
+            navController.safeNavigate(Routes.HANDWRITING)
         },
         onOpenHandwritingForDocument = { doc ->
             viewModel.openHandwritingForDocument(doc)
-            navController.navigate(Routes.HANDWRITING)
+            navController.safeNavigate(Routes.HANDWRITING)
         },
         onOpenPdfSecurity = {
             viewModel.clearPdfSecurityState()
-            navController.navigate(Routes.PDF_SECURITY)
+            navController.safeNavigate(Routes.PDF_SECURITY)
         },
         onOpenPdfSecurityForDocument = { doc ->
             viewModel.openPdfSecurityForDocument(doc)
-            navController.navigate(Routes.PDF_SECURITY)
+            navController.safeNavigate(Routes.PDF_SECURITY)
         },
-        onOpenExpiryDashboard = { navController.navigate(Routes.EXPIRY_DASHBOARD) },
+        onOpenExpiryDashboard = { navController.safeNavigate(Routes.EXPIRY_DASHBOARD) },
         onOpenDeadlineExtractor = {
             viewModel.clearDeadlineState()
-            navController.navigate(Routes.DEADLINE_CALENDAR)
+            navController.safeNavigate(Routes.DEADLINE_CALENDAR)
         },
         onExtractDeadlinesForDocument = { doc ->
             viewModel.analyzeDeadlinesForDocument(doc)
-            navController.navigate(Routes.DEADLINE_CALENDAR)
+            navController.safeNavigate(Routes.DEADLINE_CALENDAR)
         },
         onOpenPdfImageExtract = {
             viewModel.clearPdfImageExtractState()
-            navController.navigate(Routes.PDF_IMAGE_EXTRACT)
+            navController.safeNavigate(Routes.PDF_IMAGE_EXTRACT)
         },
         onExtractImagesForDocument = { doc ->
             viewModel.openPdfImageExtractForDocument(doc)
-            navController.navigate(Routes.PDF_IMAGE_EXTRACT)
+            navController.safeNavigate(Routes.PDF_IMAGE_EXTRACT)
         },
         onOpenDocumentCompare = {
             viewModel.clearCompareState()
-            navController.navigate(Routes.DOCUMENT_COMPARE)
+            navController.safeNavigate(Routes.DOCUMENT_COMPARE)
         },
         onCompareWithDocument = { doc ->
             viewModel.clearCompareState()
             viewModel.setCompareDocumentA(doc)
-            navController.navigate(Routes.DOCUMENT_COMPARE)
+            navController.safeNavigate(Routes.DOCUMENT_COMPARE)
         },
         onOpenStudyPack = {
             viewModel.clearStudyPackState()
-            navController.navigate(Routes.STUDY_FLASHCARDS)
+            navController.safeNavigate(Routes.STUDY_FLASHCARDS)
         },
         onGenerateStudyPackForDocument = { doc ->
             viewModel.generateStudyPackForDocument(doc)
-            navController.navigate(Routes.STUDY_FLASHCARDS)
+            navController.safeNavigate(Routes.STUDY_FLASHCARDS)
         },
         onOpenPdfOrganizer = {
             viewModel.clearPdfOrganizerState()
-            navController.navigate(Routes.PDF_ORGANIZER)
+            navController.safeNavigate(Routes.PDF_ORGANIZER)
         },
         onOpenStorageHygiene = {
             viewModel.refreshStorageStats()
-            navController.navigate(Routes.STORAGE_HYGIENE)
+            navController.safeNavigate(Routes.STORAGE_HYGIENE)
         },
         onOpenPlainLanguage = {
             viewModel.clearPlainLanguageState()
-            navController.navigate(Routes.PLAIN_LANGUAGE)
+            navController.safeNavigate(Routes.PLAIN_LANGUAGE)
         },
         onSimplifyDocument = { doc ->
             viewModel.simplifyDocumentToPlainTurkish(doc)
-            navController.navigate(Routes.PLAIN_LANGUAGE)
+            navController.safeNavigate(Routes.PLAIN_LANGUAGE)
         },
         onOpenAudioReader = {
             viewModel.clearAudioReaderState()
-            navController.navigate(Routes.AUDIO_READER)
+            navController.safeNavigate(Routes.AUDIO_READER)
         },
         onReadAudioForDocument = { doc ->
             viewModel.openAudioReaderForDocument(doc)
-            navController.navigate(Routes.AUDIO_READER)
+            navController.safeNavigate(Routes.AUDIO_READER)
         },
         onOpenPdfCompressor = {
             viewModel.clearPdfCompressorState()
-            navController.navigate(Routes.PDF_COMPRESSOR)
+            navController.safeNavigate(Routes.PDF_COMPRESSOR)
         },
         onCompressPdfForDocument = { doc ->
             viewModel.openPdfCompressorForDocument(doc)
-            navController.navigate(Routes.PDF_COMPRESSOR)
+            navController.safeNavigate(Routes.PDF_COMPRESSOR)
         },
         onOpenKeyEntities = {
             viewModel.clearKeyEntitiesState()
-            navController.navigate(Routes.KEY_ENTITIES)
+            navController.safeNavigate(Routes.KEY_ENTITIES)
         },
         onExtractEntitiesForDocument = { doc ->
             viewModel.extractKeyEntitiesForDocument(doc)
-            navController.navigate(Routes.KEY_ENTITIES)
+            navController.safeNavigate(Routes.KEY_ENTITIES)
         },
         onOpenZipExport = {
             viewModel.clearZipExportState()
-            navController.navigate(Routes.ZIP_EXPORT)
+            navController.safeNavigate(Routes.ZIP_EXPORT)
         },
-        onOpenTimeline = { navController.navigate(Routes.TIMELINE) },
+        onOpenTimeline = { navController.safeNavigate(Routes.TIMELINE) },
         onOpenQuickMessage = {
             viewModel.clearQuickMessageState()
-            navController.navigate(Routes.QUICK_MESSAGE)
+            navController.safeNavigate(Routes.QUICK_MESSAGE)
         },
         onQuickMessageForDocument = { doc ->
             viewModel.openQuickMessageForDocument(doc)
-            navController.navigate(Routes.QUICK_MESSAGE)
+            navController.safeNavigate(Routes.QUICK_MESSAGE)
         },
         onOpenExternalPdfMerge = {
             viewModel.clearExternalPdfMergeState()
-            navController.navigate(Routes.EXTERNAL_PDF_MERGE)
+            navController.safeNavigate(Routes.EXTERNAL_PDF_MERGE)
         },
         onOpenMeetingMinutes = {
             viewModel.clearMeetingMinutesState()
-            navController.navigate(Routes.MEETING_MINUTES)
+            navController.safeNavigate(Routes.MEETING_MINUTES)
         },
         onMeetingMinutesForDocument = { doc ->
             viewModel.openMeetingMinutesForDocument(doc)
-            navController.navigate(Routes.MEETING_MINUTES)
+            navController.safeNavigate(Routes.MEETING_MINUTES)
         },
         onOpenExternalPdfSplit = {
             viewModel.clearExternalPdfSplitState()
-            navController.navigate(Routes.EXTERNAL_PDF_SPLIT)
+            navController.safeNavigate(Routes.EXTERNAL_PDF_SPLIT)
         },
         onOpenWarrantyGuide = {
             viewModel.clearWarrantyGuideState()
-            navController.navigate(Routes.WARRANTY_GUIDE)
+            navController.safeNavigate(Routes.WARRANTY_GUIDE)
         },
         onWarrantyGuideForDocument = { doc ->
             viewModel.openWarrantyGuideForDocument(doc)
-            navController.navigate(Routes.WARRANTY_GUIDE)
+            navController.safeNavigate(Routes.WARRANTY_GUIDE)
         },
         onOpenQrArchiveLabel = {
             viewModel.clearQrLabelState()
-            navController.navigate(Routes.QR_ARCHIVE_LABEL)
+            navController.safeNavigate(Routes.QR_ARCHIVE_LABEL)
         },
         onQrArchiveLabelForDocument = { doc ->
             viewModel.openQrLabelForDocument(doc)
-            navController.navigate(Routes.QR_ARCHIVE_LABEL)
+            navController.safeNavigate(Routes.QR_ARCHIVE_LABEL)
         },
         onOpenSmartRedaction = {
             viewModel.clearSmartRedactionState()
-            navController.navigate(Routes.SMART_REDACTION)
+            navController.safeNavigate(Routes.SMART_REDACTION)
         },
         onSmartRedactionForDocument = { doc ->
             viewModel.openSmartRedactionForDocument(doc)
-            navController.navigate(Routes.SMART_REDACTION)
+            navController.safeNavigate(Routes.SMART_REDACTION)
         },
         onOpenPdfHighResExport = {
             viewModel.clearPdfHighResState()
-            navController.navigate(Routes.PDF_HIGH_RES)
+            navController.safeNavigate(Routes.PDF_HIGH_RES)
         },
         onPdfHighResExportForDocument = { doc ->
             viewModel.openPdfHighResForDocument(doc)
-            navController.navigate(Routes.PDF_HIGH_RES)
+            navController.safeNavigate(Routes.PDF_HIGH_RES)
         },
         onOpenPresentationDeck = {
             viewModel.clearPresentationState()
-            navController.navigate(Routes.PRESENTATION_DECK)
+            navController.safeNavigate(Routes.PRESENTATION_DECK)
         },
         onPresentationForDocument = { doc ->
             viewModel.openPresentationForDocument(doc)
-            navController.navigate(Routes.PRESENTATION_DECK)
+            navController.safeNavigate(Routes.PRESENTATION_DECK)
         },
         onOpenBatchQrSheet = {
             viewModel.openBatchQrSheet()
-            navController.navigate(Routes.BATCH_QR_SHEET)
+            navController.safeNavigate(Routes.BATCH_QR_SHEET)
         },
         onOpenMultiDocBriefing = {
             viewModel.clearMultiDocBriefingState()
-            navController.navigate(Routes.MULTI_DOC_BRIEFING)
+            navController.safeNavigate(Routes.MULTI_DOC_BRIEFING)
         },
         onOpenPortfolioPdf = {
             viewModel.openPortfolioBuilder()
-            navController.navigate(Routes.PORTFOLIO_PDF)
+            navController.safeNavigate(Routes.PORTFOLIO_PDF)
         },
         onRunQualityAuditForDocument = { doc ->
             viewModel.runQualityAuditForDocument(doc)
-            navController.navigate(Routes.detail(doc.document.id))
+            navController.safeNavigate(Routes.detail(doc.document.id))
         },
         onOpenFormExtractor = {
             viewModel.clearFormExtractState()
-            navController.navigate(Routes.FORM_EXTRACTOR)
+            navController.safeNavigate(Routes.FORM_EXTRACTOR)
         },
         onFormExtractorForDocument = { doc ->
             viewModel.openFormExtractForDocument(doc)
-            navController.navigate(Routes.FORM_EXTRACTOR)
+            navController.safeNavigate(Routes.FORM_EXTRACTOR)
         },
         onOpenPdfWatermark = {
             viewModel.clearPdfWatermarkState()
-            navController.navigate(Routes.PDF_WATERMARK)
+            navController.safeNavigate(Routes.PDF_WATERMARK)
         },
         onPdfWatermarkForDocument = { doc ->
             viewModel.openPdfWatermarkForDocument(doc)
-            navController.navigate(Routes.PDF_WATERMARK)
+            navController.safeNavigate(Routes.PDF_WATERMARK)
         },
         onOpenBilingualTranslate = {
             viewModel.clearBilingualState()
-            navController.navigate(Routes.BILINGUAL_TRANSLATE)
+            navController.safeNavigate(Routes.BILINGUAL_TRANSLATE)
         },
         onBilingualTranslateForDocument = { doc ->
             viewModel.openBilingualForDocument(doc)
-            navController.navigate(Routes.BILINGUAL_TRANSLATE)
+            navController.safeNavigate(Routes.BILINGUAL_TRANSLATE)
         },
         onOpenPdfA4Normalizer = {
             viewModel.clearPdfNormalizerState()
-            navController.navigate(Routes.PDF_A4_NORMALIZER)
+            navController.safeNavigate(Routes.PDF_A4_NORMALIZER)
         },
         onPdfA4NormalizerForDocument = { doc ->
             viewModel.openPdfNormalizerForDocument(doc)
-            navController.navigate(Routes.PDF_A4_NORMALIZER)
+            navController.safeNavigate(Routes.PDF_A4_NORMALIZER)
         },
         onOpenAnomalyAudit = {
             viewModel.clearAnomalyAuditState()
-            navController.navigate(Routes.ANOMALY_AUDIT)
+            navController.safeNavigate(Routes.ANOMALY_AUDIT)
         },
         onAnomalyAuditForDocument = { doc ->
             viewModel.openAnomalyAuditForDocument(doc)
-            navController.navigate(Routes.ANOMALY_AUDIT)
+            navController.safeNavigate(Routes.ANOMALY_AUDIT)
         },
         onOpenPdfNupLayout = {
             viewModel.clearPdfNupState()
-            navController.navigate(Routes.PDF_NUP_LAYOUT)
+            navController.safeNavigate(Routes.PDF_NUP_LAYOUT)
         },
         onPdfNupLayoutForDocument = { doc ->
             viewModel.openPdfNupForDocument(doc)
-            navController.navigate(Routes.PDF_NUP_LAYOUT)
+            navController.safeNavigate(Routes.PDF_NUP_LAYOUT)
         },
         onOpenPdfPrivacyPackager = {
             viewModel.clearPdfPrivacyState()
-            navController.navigate(Routes.PDF_PRIVACY_PACKAGER)
+            navController.safeNavigate(Routes.PDF_PRIVACY_PACKAGER)
         },
         onPdfPrivacyPackagerForDocument = { doc ->
             viewModel.openPdfPrivacyForDocument(doc)
-            navController.navigate(Routes.PDF_PRIVACY_PACKAGER)
+            navController.safeNavigate(Routes.PDF_PRIVACY_PACKAGER)
         },
         onOpenPdfBookletTrim = {
             viewModel.clearPdfBookletState()
-            navController.navigate(Routes.PDF_BOOKLET_TRIM)
+            navController.safeNavigate(Routes.PDF_BOOKLET_TRIM)
         },
         onPdfBookletTrimForDocument = { doc ->
             viewModel.openPdfBookletForDocument(doc)
-            navController.navigate(Routes.PDF_BOOKLET_TRIM)
+            navController.safeNavigate(Routes.PDF_BOOKLET_TRIM)
         },
         onOpenPdfFormFill = {
             viewModel.clearPdfFormFillState()
-            navController.navigate(Routes.PDF_FORM_FILL)
+            navController.safeNavigate(Routes.PDF_FORM_FILL)
         },
         onPdfFormFillForDocument = { doc ->
             viewModel.openPdfFormFillForDocument(doc)
-            navController.navigate(Routes.PDF_FORM_FILL)
+            navController.safeNavigate(Routes.PDF_FORM_FILL)
         },
         onOpenArchiveAssistant = {
             viewModel.openArchiveAssistant()
-            navController.navigate(Routes.ARCHIVE_ASSISTANT)
+            navController.safeNavigate(Routes.ARCHIVE_ASSISTANT)
         },
-        onOpenDailyControlCenter = { navController.navigate(Routes.DAILY_CONTROL_CENTER) },
-        onOpenArchiveStats = { navController.navigate(Routes.ARCHIVE_STATS) },
-        onOpenInventory = { navController.navigate(Routes.INVENTORY) },
-        onOpenContactsDirectory = { navController.navigate(Routes.CONTACTS_DIRECTORY) },
-        onOpenTemplateLibrary = { navController.navigate(Routes.TEMPLATE_LIBRARY) },
+        onOpenDailyControlCenter = { navController.safeNavigate(Routes.DAILY_CONTROL_CENTER) },
+        onOpenArchiveStats = { navController.safeNavigate(Routes.ARCHIVE_STATS) },
+        onOpenInventory = { navController.safeNavigate(Routes.INVENTORY) },
+        onOpenContactsDirectory = { navController.safeNavigate(Routes.CONTACTS_DIRECTORY) },
+        onOpenTemplateLibrary = { navController.safeNavigate(Routes.TEMPLATE_LIBRARY) },
         onOpenCatalogPdf = viewModel::shareDocumentCatalogPdf,
         onOpenTargetSizePdf = {
             viewModel.openTargetSizePackager()
-            navController.navigate(Routes.PDF_COMPRESSOR)
+            navController.safeNavigate(Routes.PDF_COMPRESSOR)
         },
         onOpenTargetSizePdfForDocument = { doc ->
             viewModel.openTargetSizePackagerForDocument(doc)
-            navController.navigate(Routes.PDF_COMPRESSOR)
+            navController.safeNavigate(Routes.PDF_COMPRESSOR)
         },
-        onOpenCloudArchive = { navController.navigate(Routes.CLOUD_ARCHIVE) },
+        onOpenCloudArchive = { navController.safeNavigate(Routes.CLOUD_ARCHIVE) },
         pinnedToolIds = pinnedToolIds,
         recentToolIds = recentToolIds,
         onTogglePinTool = viewModel::togglePinnedTool,
         onRecordToolUsed = viewModel::recordToolUsed,
-        onClearRecentTools = viewModel::clearRecentTools
+        onClearRecentTools = viewModel::clearRecentTools,
+        onOpenQuickCommand = onOpenQuickCommand,
+        usageProfile = usageProfile,
+        onChangeUsageProfile = viewModel::setUsageProfile
     )
 }
 
@@ -1125,13 +1405,15 @@ private fun SettingsTabContent(
     navController: NavHostController,
     viewModel: ScannerViewModel,
     openVault: () -> Unit,
-    biometricHardwareReady: Boolean
+    biometricHardwareReady: Boolean,
+    onOpenQuickCommand: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val firestoreSyncState by viewModel.firestoreSyncState.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val usageProfile by viewModel.usageProfile.collectAsStateWithLifecycle()
+    val pendingBackupPreview by viewModel.pendingSettingsBackupPreview.collectAsStateWithLifecycle()
 
     SettingsScreen(
         settings = settings,
@@ -1148,14 +1430,14 @@ private fun SettingsTabContent(
         onSelectQuality = viewModel::setScanQuality,
         onSelectTheme = viewModel::setThemeMode,
         onClearCache = viewModel::clearExportCache,
-        onOpenSignatures = { navController.navigate(Routes.SIGNATURES) },
-        onOpenTrash = { navController.navigate(Routes.TRASH) },
+        onOpenSignatures = { navController.safeNavigate(Routes.SIGNATURES) },
+        onOpenTrash = { navController.safeNavigate(Routes.TRASH) },
         onOpenStorageHygiene = {
             viewModel.refreshStorageStats()
-            navController.navigate(Routes.STORAGE_HYGIENE)
+            navController.safeNavigate(Routes.STORAGE_HYGIENE)
         },
         onOpenVault = openVault,
-        onOpenPinSetup = { navController.navigate(Routes.PIN_SETUP) },
+        onOpenPinSetup = { navController.safeNavigate(Routes.PIN_SETUP) },
         onToggleAppLock = viewModel::setAppLockEnabled,
         onToggleBiometricUnlock = viewModel::setBiometricUnlockEnabled,
         biometricAvailable = biometricHardwareReady,
@@ -1164,7 +1446,7 @@ private fun SettingsTabContent(
         onUpdateNamingCustomPattern = viewModel::setNamingCustomPattern,
         onToggleAutoRenameOnVendor = viewModel::setAutoRenameOnVendor,
         onDisablePin = viewModel::disablePinAndLock,
-        onOpenBackup = { navController.navigate(Routes.BACKUP) },
+        onOpenBackup = { navController.safeNavigate(Routes.BACKUP) },
         onToggleAutoDriveBackup = viewModel::setAutoDriveBackupOnSave,
         firestoreCloudDocCount = firestoreSyncState.cloudDocuments.size,
         isFirestoreAuthenticated = firestoreSyncState.isAuthenticated,
@@ -1177,11 +1459,29 @@ private fun SettingsTabContent(
         onSelectAutoLockTimeout = viewModel::setAutoLockTimeout,
         onSelectBackupReminderDays = viewModel::setBackupReminderDays,
         onToggleGridView = viewModel::setGridView,
+        onSelectGridColumns = viewModel::setGridColumns,
         onSelectTrashRetentionDays = viewModel::setTrashRetentionDays,
         usageProfile = usageProfile,
         onChangeUsageProfile = viewModel::setUsageProfile,
         onToggleAutoOcrOnSave = viewModel::setAutoOcrOnSave,
+        onSelectDefaultOcrEngine = viewModel::setDefaultOcrEngine,
+        onToggleLowLightSuggestions = viewModel::setLowLightSuggestionsEnabled,
+        onToggleAutoClassifyAndRoute = viewModel::setAutoClassifyAndRouteOnCapture,
         onSelectReaderPaperMode = viewModel::setReaderPaperModeKey,
+        onSelectExternalShareMode = viewModel::setExternalShareMode,
+        onSelectCameraGridGuide = viewModel::setCameraGridGuide,
+        onToggleCameraSpiritLevel = viewModel::setCameraSpiritLevelEnabled,
+        onDeleteCustomPdfProfile = viewModel::deleteCustomPdfProfile,
+        onRenameCustomPdfProfile = viewModel::renameCustomPdfProfile,
+        onDuplicateCustomPdfProfile = viewModel::duplicateCustomPdfProfile,
+        onSetDefaultPdfProfile = viewModel::setDefaultPdfProfile,
+        onResetPreferencesToDefault = viewModel::resetPreferencesToDefault,
+        onOpenQuickCommand = onOpenQuickCommand,
+        onExportSettingsBackup = viewModel::exportSettingsBackupToUri,
+        onImportSettingsBackup = viewModel::previewSettingsBackupFromUri,
+        pendingBackupPreview = pendingBackupPreview,
+        onConfirmImportSettingsBackup = viewModel::confirmImportSettingsBackup,
+        onDismissSettingsBackupPreview = viewModel::dismissSettingsBackupPreview,
         showBackButton = false
     )
 }
@@ -1191,22 +1491,28 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
     viewModel: ScannerViewModel,
     openPdfSheetForDocId: () -> Long?,
     openPdfLayoutOverride: () -> PdfPageLayoutMode?,
-    onConsumeOpenPdfSheet: () -> Unit
+    onConsumeOpenPdfSheet: () -> Unit,
+    onSwitchTab: (MainTab) -> Unit = {}
 ) {
     composable(Routes.CAMERA) {
         val settings by viewModel.settings.collectAsStateWithLifecycle()
         val captureMode by viewModel.captureMode.collectAsStateWithLifecycle()
         val pendingPages by viewModel.pendingPages.collectAsStateWithLifecycle()
         val idFrontCaptured by viewModel.idFrontCaptured.collectAsStateWithLifecycle()
+        val cameraRetakeIndex by viewModel.cameraRetakeIndex.collectAsStateWithLifecycle()
 
         CameraScannerScreen(
             settings = settings,
             captureMode = captureMode,
             pendingPages = pendingPages,
             idFrontCaptured = idFrontCaptured,
+            retakeTargetIndex = cameraRetakeIndex,
             onChangeMode = viewModel::setCaptureMode,
             onToggleAutoCapture = viewModel::setAutoCapture,
             onToggleAutoAi = viewModel::setAutoAiRefine,
+            onTogglePreferWideAngleA4 = viewModel::setPreferWideAngleA4,
+            onChangeGridGuide = viewModel::setCameraGridGuide,
+            onToggleSpiritLevel = viewModel::setCameraSpiritLevelEnabled,
             onCapturedFile = { file, liveQuad, previewFilter, autoFixPerspShadow, instantEnhance ->
                 viewModel.handleCapturedFile(
                     file = file,
@@ -1214,20 +1520,25 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                     initialFilter = previewFilter,
                     autoPerspectiveShadowFix = autoFixPerspShadow,
                     instantOneTapEnhance = instantEnhance,
-                    onNavigateToCrop = { navController.navigate(Routes.CROP) },
-                    onNavigateToOcr = { navController.navigate(Routes.OCR) },
+                    onNavigateToCrop = { navController.safeNavigate(Routes.CROP) },
+                    onNavigateToOcr = { navController.safeNavigate(Routes.OCR) },
                     onNavigateToEnhance = {
-                        navController.navigate(Routes.CROP)
-                        navController.navigate(Routes.ENHANCE)
+                        navController.safeNavigate(Routes.CROP)
+                        navController.safeNavigate(Routes.ENHANCE)
                     }
                 )
             },
             onImportGallery = { uris ->
-                viewModel.handleGalleryImport(uris) { navController.navigate(Routes.CROP) }
+                viewModel.handleGalleryImport(uris) { navController.safeNavigate(Routes.CROP) }
             },
             onOpenBatchReview = {
-                viewModel.openPendingBatchInCrop { navController.navigate(Routes.CROP) }
+                viewModel.openPendingBatchInCrop { navController.safeNavigate(Routes.CROP) }
             },
+            onRemovePendingPage = { index -> viewModel.removePendingPageInCamera(index) },
+            onRestorePendingPage = { index, page -> viewModel.restorePendingPageInCamera(index, page) },
+            onMovePendingPage = viewModel::movePendingPageInCamera,
+            onStartRetakePendingPage = viewModel::startRetakePendingPageInCamera,
+            onCancelRetakePendingPage = viewModel::cancelRetakePendingPageInCamera,
             onClose = { navController.popBackStack() }
         )
     }
@@ -1250,21 +1561,24 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                 {
                     viewModel.prepareAddPageFromCrop()
                     if (!navController.popBackStack(Routes.CAMERA, inclusive = false)) {
-                        navController.navigate(Routes.CAMERA) { launchSingleTop = true }
+                        navController.safeNavigate(Routes.CAMERA) { launchSingleTop = true }
                     }
                 }
             },
             onQuadChange = viewModel::updateCropQuad,
             onRunAiDetect = viewModel::runAiCornerDetection,
             onSnapOnDevice = viewModel::snapQuadOnDevice,
+            onSnapAllPages = viewModel::snapAllPendingQuadsOnDevice,
             onFullFrame = viewModel::selectFullFrameQuad,
             onRotate90 = viewModel::rotateCropImage90,
             onSplitBookSpread = viewModel::splitActiveCropAsBookSpread,
+            onToggleAutoDeskew = viewModel::toggleCropAutoDeskew,
+            onSelectFilter = viewModel::updateCropPageFilter,
             onOneTapFixAndProceed = {
-                viewModel.oneTapCropFixAndEnhance { navController.navigate(Routes.ENHANCE) }
+                viewModel.oneTapCropFixAndEnhance { navController.safeNavigate(Routes.ENHANCE) }
             },
             onConfirmCrop = {
-                viewModel.confirmCropAndEnhance { navController.navigate(Routes.ENHANCE) }
+                viewModel.confirmCropAndEnhance { navController.safeNavigate(Routes.ENHANCE) }
             },
             onBack = { navController.popBackStack() }
         )
@@ -1274,9 +1588,12 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
         val enhanceState by viewModel.enhanceState.collectAsStateWithLifecycle()
         val pendingPages by viewModel.pendingPages.collectAsStateWithLifecycle()
         val activePendingIndex by viewModel.activePendingIndex.collectAsStateWithLifecycle()
+        val folders by viewModel.folders.collectAsStateWithLifecycle()
+        val appSettings by viewModel.settings.collectAsStateWithLifecycle()
 
         EnhanceScreen(
             state = enhanceState,
+            lowLightSuggestionsEnabled = appSettings.lowLightSuggestionsEnabled,
             batchCount = pendingPages.size,
             pendingPages = pendingPages,
             activePageIndex = activePendingIndex,
@@ -1291,19 +1608,33 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                 {
                     viewModel.prepareAddPageFromEnhance()
                     if (!navController.popBackStack(Routes.CAMERA, inclusive = false)) {
-                        navController.navigate(Routes.CAMERA) { launchSingleTop = true }
+                        navController.safeNavigate(Routes.CAMERA) { launchSingleTop = true }
                     }
                 }
             },
             onApplySettingsToAll = viewModel::applyEnhanceSettingsToAllPendingPages,
             onSelectFilter = viewModel::selectFilter,
+            customPresets = appSettings.customEnhancePresets,
+            onApplyCustomPreset = viewModel::applyCustomEnhancePreset,
+            onSaveCustomPreset = viewModel::saveCurrentAsCustomEnhancePreset,
+            onDeleteCustomPreset = viewModel::deleteCustomEnhancePreset,
             onBrightnessChange = viewModel::setEnhanceBrightness,
             onContrastChange = viewModel::setEnhanceContrast,
+            onShadowStrengthChange = viewModel::setEnhanceShadowStrength,
+            onThresholdBiasChange = viewModel::setEnhanceThresholdBias,
+            onFineTiltChange = viewModel::setEnhanceFineTilt,
+            onFineShearChange = viewModel::setEnhanceFineShear,
             onResetAdjustments = viewModel::resetEnhanceAdjustments,
             onRotate90 = viewModel::rotateEnhanceImage90,
+            onRotateAllPages = viewModel::rotateAllPendingPages90,
             onTitleChange = viewModel::updateEnhanceTitle,
             onCategoryChange = viewModel::updateEnhanceCategory,
             onTagsChange = viewModel::updateEnhanceTags,
+            folders = folders,
+            allowDestinationEditing = !viewModel.isEditingExistingPage() && !viewModel.isAppendingToDocument(),
+            onFolderChange = viewModel::updateEnhanceTargetFolder,
+            onStatusChange = viewModel::updateEnhanceTargetStatus,
+            onCreateFolder = viewModel::createFolderForEnhanceSave,
             onSuggestMetadata = { viewModel.suggestMetadataForEnhance(silent = false) },
             onToggleShadowClean = viewModel::toggleEnhanceShadowClean,
             onOneTapLocalFix = viewModel::applyOneTapLocalDeskewAndShadowClean,
@@ -1314,9 +1645,27 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onBackToCrop = { navController.popBackStack() },
             onSave = {
                 viewModel.saveCurrentScan { docId ->
-                    navController.navigate(Routes.detail(docId)) {
+                    navController.safeNavigate(Routes.detail(docId)) {
                         popUpTo(Routes.MAIN) { inclusive = false }
                     }
+                }
+            },
+            onSaveAndOcr = {
+                viewModel.saveCurrentScan { docId ->
+                    navController.safeNavigate(Routes.detail(docId)) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                    }
+                    viewModel.openBatchOcrForDocumentId(docId) {
+                        navController.safeNavigate(Routes.OCR)
+                    }
+                }
+            },
+            onSaveAndSharePdf = {
+                viewModel.saveCurrentScan { docId ->
+                    navController.safeNavigate(Routes.detail(docId)) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                    }
+                    viewModel.exportAndSharePdfById(docId)
                 }
             }
         )
@@ -1340,6 +1689,14 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
         val isExtractingChecklist by viewModel.isExtractingChecklist.collectAsStateWithLifecycle()
         val qualityAuditState by viewModel.qualityAuditState.collectAsStateWithLifecycle()
         val pageBookmarks by viewModel.pageBookmarks.collectAsStateWithLifecycle()
+        val detailRecentDocIds by viewModel.recentDocIds.collectAsStateWithLifecycle()
+        val detailRecentQueries by viewModel.recentQuickQueries.collectAsStateWithLifecycle()
+        val isInlineOcrBusy by viewModel.inlinePageOcrBusy.collectAsStateWithLifecycle()
+        val detailBatchFilterState by viewModel.batchFilterState.collectAsStateWithLifecycle()
+        val detailFilterProgressLabel = if (detailBatchFilterState.isRunning && detailBatchFilterState.totalPages > 0) {
+            "Filtre uygulanıyor… (${detailBatchFilterState.currentPage}/${detailBatchFilterState.totalPages})"
+        } else null
+        var showDetailQuickCommand by remember { mutableStateOf(false) }
 
         DocumentDetailScreen(
             docWithPages = docState,
@@ -1347,6 +1704,8 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             folders = folders,
             signatures = signatures,
             settings = settings,
+            isApplyingFilter = detailBatchFilterState.isRunning,
+            filterProgressLabel = detailFilterProgressLabel,
             onBack = { navController.popBackStack() },
             onRename = { viewModel.renameDocument(docId, it) },
             onChangeCategory = { viewModel.updateDocumentCategory(docId, it) },
@@ -1364,32 +1723,32 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                     title = docState?.document?.title ?: "OCR Metin",
                     documentId = docId
                 )
-                navController.navigate(Routes.OCR)
+                navController.safeNavigate(Routes.OCR)
             },
             onOpenAnnotatePage = { page ->
                 viewModel.openAnnotatePage(docId, page)
-                navController.navigate(Routes.ANNOTATE)
+                navController.safeNavigate(Routes.ANNOTATE)
             },
             onOpenSignaturePlacement = { page ->
                 viewModel.openSignaturePlacement(docId, page)
-                navController.navigate(Routes.SIGN_PLACEMENT)
+                navController.safeNavigate(Routes.SIGN_PLACEMENT)
             },
             onStampSignature = { page, sig, cx, cy, wf ->
                 viewModel.stampSignatureOnPage(page, sig, cx, cy, wf)
             },
-            onOpenSignatureStudio = { navController.navigate(Routes.SIGNATURES) },
+            onOpenSignatureStudio = { navController.safeNavigate(Routes.SIGNATURES) },
             onDuplicatePage = viewModel::duplicatePage,
             onUpdateNotes = { text -> viewModel.updateDocumentNotes(docId, text) },
             onEditPage = { page ->
-                viewModel.openExistingPageForEdit(page) { navController.navigate(Routes.CROP) }
+                viewModel.openExistingPageForEdit(page) { navController.safeNavigate(Routes.CROP) }
             },
             onAddPageCamera = {
                 viewModel.startAppendSession(docId)
-                navController.navigate(Routes.CAMERA)
+                navController.safeNavigate(Routes.CAMERA)
             },
             onAddPageGallery = { uris ->
                 viewModel.startAppendSession(docId)
-                viewModel.handleGalleryImport(uris) { navController.navigate(Routes.CROP) }
+                viewModel.handleGalleryImport(uris) { navController.safeNavigate(Routes.CROP) }
             },
             onMovePage = { from, to ->
                 docState?.let { viewModel.movePage(docId, it.sortedPages, from, to) }
@@ -1448,7 +1807,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onBatchOcrDocument = {
                 docState?.let {
                     viewModel.openBatchOcrForDocument(it)
-                    navController.navigate(Routes.OCR)
+                    navController.safeNavigate(Routes.OCR)
                 }
             },
             onExportLongImage = { docState?.let(viewModel::exportLongImage) },
@@ -1456,7 +1815,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onCombineToIdA4 = {
                 docState?.let {
                     viewModel.combineDocumentFirstTwoPagesToIdA4(it) { newId ->
-                        navController.navigate(Routes.detail(newId))
+                        navController.safeNavigate(Routes.detail(newId))
                     }
                 }
             },
@@ -1465,7 +1824,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                     if (doc.document.isLocked) {
                         viewModel.removeDocumentFromVault(doc)
                     } else if (!settings.hasPinSet) {
-                        navController.navigate(Routes.PIN_SETUP)
+                        navController.safeNavigate(Routes.PIN_SETUP)
                     } else {
                         viewModel.moveDocumentToVault(doc) { navController.popBackStack() }
                     }
@@ -1477,22 +1836,52 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             },
             onDismissReceiptState = viewModel::clearReceiptState,
             onUpdateTags = { tags -> viewModel.updateDocumentTags(docId, tags) },
-            onOpenSplitPages = { navController.navigate(Routes.splitPages(docId)) },
+            onOpenSplitPages = { navController.safeNavigate(Routes.splitPages(docId)) },
             onSaveReminder = { triggerAt, note ->
                 docState?.let { viewModel.setDocumentReminder(it, triggerAt, note) }
             },
             onClearReminder = { viewModel.clearDocumentReminder(docId) },
             onReadAsBusinessCard = { path ->
                 viewModel.extractBusinessCardFromPath(path)
-                navController.navigate(Routes.BUSINESS_CARD)
+                navController.safeNavigate(Routes.BUSINESS_CARD)
             },
-            onApplyFilterToAllPages = { filter, brightness, contrast ->
-                docState?.let { viewModel.applyFilterToAllPages(it, filter, brightness, contrast) }
+            onApplyFilterToAllPages = { filter, brightness, contrast, cleanShadows, shadowStrength, thresholdBias, targetPageId ->
+                docState?.let {
+                    viewModel.applyFilterToAllPages(
+                        docWithPages = it,
+                        filter = filter,
+                        brightness = brightness,
+                        contrast = contrast,
+                        cleanShadows = cleanShadows,
+                        shadowStrength = shadowStrength,
+                        thresholdBias = thresholdBias,
+                        targetPageId = targetPageId
+                    )
+                }
+            },
+            onRestorePageFilterSnapshots = { previousStateByPageId ->
+                docState?.let {
+                    viewModel.restorePageFilterSnapshots(
+                        docWithPages = it,
+                        previousStateByPageId = previousStateByPageId
+                    )
+                }
+            },
+            onSaveCustomPreset = { name, filter, brightness, contrast, shadowCleanEnabled, thresholdBias ->
+                viewModel.saveCustomEnhancePresetValues(
+                    name = name,
+                    filter = filter,
+                    brightness = brightness,
+                    contrast = contrast,
+                    shadowCleanEnabled = shadowCleanEnabled,
+                    shadowStrength = 1f,
+                    thresholdBias = thresholdBias
+                )
             },
             onOpenDocumentChat = {
                 docState?.let {
                     viewModel.openDocumentChat(it)
-                    navController.navigate(Routes.DOCUMENT_CHAT)
+                    navController.safeNavigate(Routes.DOCUMENT_CHAT)
                 }
             },
             onExportDocx = { docState?.let(viewModel::exportDocumentAsDocx) },
@@ -1504,7 +1893,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                     imagePath = page.processedPath,
                     fallbackTitle = docState?.document?.title
                 )
-                navController.navigate(Routes.TABLE_EXTRACT)
+                navController.safeNavigate(Routes.TABLE_EXTRACT)
             },
             onStampOfficialBadge = { page, text, includeDate, dateStr, colorArgb, cx, cy, scaleFrac, rot ->
                 docState?.let { doc ->
@@ -1524,7 +1913,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             },
             onOpenAnnotateAutoPii = { page ->
                 viewModel.openAnnotatePage(docId, page, autoScanPii = true)
-                navController.navigate(Routes.ANNOTATE)
+                navController.safeNavigate(Routes.ANNOTATE)
             },
             onQuickSharePreset = { preset, baseOpts ->
                 docState?.let { doc -> viewModel.quickSharePdfPreset(doc, preset, baseOpts) }
@@ -1535,72 +1924,72 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onAnalyzeContractRisks = { page ->
                 docState?.let { doc ->
                     viewModel.analyzeContractDocument(doc, page)
-                    navController.navigate(Routes.CONTRACT_ANALYSIS)
+                    navController.safeNavigate(Routes.CONTRACT_ANALYSIS)
                 }
             },
             onDraftReply = { page ->
                 docState?.let { doc ->
                     viewModel.openReplyDraftForDocument(doc, page)
-                    navController.navigate(Routes.DOCUMENT_REPLY)
+                    navController.safeNavigate(Routes.DOCUMENT_REPLY)
                 }
             },
             onExportSearchablePdf = { docState?.let(viewModel::exportSearchablePdf) },
             onTranscribeHandwriting = { page ->
                 docState?.let { doc ->
                     viewModel.openHandwritingForDocument(doc, page)
-                    navController.navigate(Routes.HANDWRITING)
+                    navController.safeNavigate(Routes.HANDWRITING)
                 }
             },
             onOpenPdfSecurity = {
                 docState?.let { doc ->
                     viewModel.openPdfSecurityForDocument(doc)
-                    navController.navigate(Routes.PDF_SECURITY)
+                    navController.safeNavigate(Routes.PDF_SECURITY)
                 }
             },
             onApplyNamingTemplate = { docState?.let(viewModel::applyNamingTemplateToDocument) },
             onExtractDeadlines = { page ->
                 docState?.let { doc ->
                     viewModel.analyzeDeadlinesForDocument(doc, page)
-                    navController.navigate(Routes.DEADLINE_CALENDAR)
+                    navController.safeNavigate(Routes.DEADLINE_CALENDAR)
                 }
             },
             onExtractImages = {
                 docState?.let { doc ->
                     viewModel.openPdfImageExtractForDocument(doc)
-                    navController.navigate(Routes.PDF_IMAGE_EXTRACT)
+                    navController.safeNavigate(Routes.PDF_IMAGE_EXTRACT)
                 }
             },
             onCompareDocument = {
                 docState?.let { doc ->
                     viewModel.clearCompareState()
                     viewModel.setCompareDocumentA(doc)
-                    navController.navigate(Routes.DOCUMENT_COMPARE)
+                    navController.safeNavigate(Routes.DOCUMENT_COMPARE)
                 }
             },
             onGenerateStudyPack = { page ->
                 docState?.let { doc ->
                     viewModel.generateStudyPackForDocument(doc, page)
-                    navController.navigate(Routes.STUDY_FLASHCARDS)
+                    navController.safeNavigate(Routes.STUDY_FLASHCARDS)
                 }
             },
             allDocuments = allDocumentsRaw,
-            onOpenRelatedDocument = { relatedDocId -> navController.navigate(Routes.detail(relatedDocId)) },
+            onOpenRelatedDocument = { relatedDocId -> navController.safeNavigate(Routes.detail(relatedDocId)) },
             onSimplifyPlainTurkish = { page ->
                 docState?.let { doc ->
                     viewModel.simplifyDocumentToPlainTurkish(doc, page)
-                    navController.navigate(Routes.PLAIN_LANGUAGE)
+                    navController.safeNavigate(Routes.PLAIN_LANGUAGE)
                 }
             },
             onOpenAudioReader = { page ->
                 docState?.let { doc ->
                     viewModel.openAudioReaderForDocument(doc, page)
-                    navController.navigate(Routes.AUDIO_READER)
+                    navController.safeNavigate(Routes.AUDIO_READER)
                 }
             },
             onCompressPdf = {
                 docState?.let { doc ->
                     viewModel.openPdfCompressorForDocument(doc)
-                    navController.navigate(Routes.PDF_COMPRESSOR)
+                    navController.safeNavigate(Routes.PDF_COMPRESSOR)
                 }
             },
             checklistItems = allChecklists[docId].orEmpty(),
@@ -1615,49 +2004,49 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onExtractKeyEntities = { page ->
                 docState?.let { doc ->
                     viewModel.extractKeyEntitiesForDocument(doc, page)
-                    navController.navigate(Routes.KEY_ENTITIES)
+                    navController.safeNavigate(Routes.KEY_ENTITIES)
                 }
             },
             onOpenQuickMessage = { page ->
                 docState?.let { doc ->
                     viewModel.openQuickMessageForDocument(doc, page)
-                    navController.navigate(Routes.QUICK_MESSAGE)
+                    navController.safeNavigate(Routes.QUICK_MESSAGE)
                 }
             },
             onOpenMeetingMinutes = { page ->
                 docState?.let { doc ->
                     viewModel.openMeetingMinutesForDocument(doc, page)
-                    navController.navigate(Routes.MEETING_MINUTES)
+                    navController.safeNavigate(Routes.MEETING_MINUTES)
                 }
             },
             onOpenWarrantyGuide = { page ->
                 docState?.let { doc ->
                     viewModel.openWarrantyGuideForDocument(doc, page)
-                    navController.navigate(Routes.WARRANTY_GUIDE)
+                    navController.safeNavigate(Routes.WARRANTY_GUIDE)
                 }
             },
             onOpenQrArchiveLabel = {
                 docState?.let { doc ->
                     viewModel.openQrLabelForDocument(doc)
-                    navController.navigate(Routes.QR_ARCHIVE_LABEL)
+                    navController.safeNavigate(Routes.QR_ARCHIVE_LABEL)
                 }
             },
             onOpenSmartRedaction = { page ->
                 docState?.let { doc ->
                     viewModel.openSmartRedactionForDocument(doc, page)
-                    navController.navigate(Routes.SMART_REDACTION)
+                    navController.safeNavigate(Routes.SMART_REDACTION)
                 }
             },
             onOpenPdfHighResImages = {
                 docState?.let { doc ->
                     viewModel.openPdfHighResForDocument(doc)
-                    navController.navigate(Routes.PDF_HIGH_RES)
+                    navController.safeNavigate(Routes.PDF_HIGH_RES)
                 }
             },
             onOpenPresentationDeck = { page ->
                 docState?.let { doc ->
                     viewModel.openPresentationForDocument(doc, page)
-                    navController.navigate(Routes.PRESENTATION_DECK)
+                    navController.safeNavigate(Routes.PRESENTATION_DECK)
                 }
             },
             workflowStatus = allStatuses[docId] ?: DocumentWorkflowStatus.NONE,
@@ -1668,55 +2057,55 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onOpenFormExtractor = { page ->
                 docState?.let { doc ->
                     viewModel.openFormExtractForDocument(doc, page)
-                    navController.navigate(Routes.FORM_EXTRACTOR)
+                    navController.safeNavigate(Routes.FORM_EXTRACTOR)
                 }
             },
             onOpenPdfWatermarkTool = {
                 docState?.let { doc ->
                     viewModel.openPdfWatermarkForDocument(doc)
-                    navController.navigate(Routes.PDF_WATERMARK)
+                    navController.safeNavigate(Routes.PDF_WATERMARK)
                 }
             },
             onOpenBilingualTranslate = { page ->
                 docState?.let { doc ->
                     viewModel.openBilingualForDocument(doc, page)
-                    navController.navigate(Routes.BILINGUAL_TRANSLATE)
+                    navController.safeNavigate(Routes.BILINGUAL_TRANSLATE)
                 }
             },
             onOpenPdfA4Normalizer = {
                 docState?.let { doc ->
                     viewModel.openPdfNormalizerForDocument(doc)
-                    navController.navigate(Routes.PDF_A4_NORMALIZER)
+                    navController.safeNavigate(Routes.PDF_A4_NORMALIZER)
                 }
             },
             onOpenAnomalyAudit = { page ->
                 docState?.let { doc ->
                     viewModel.openAnomalyAuditForDocument(doc, page)
-                    navController.navigate(Routes.ANOMALY_AUDIT)
+                    navController.safeNavigate(Routes.ANOMALY_AUDIT)
                 }
             },
             onOpenPdfNupLayout = {
                 docState?.let { doc ->
                     viewModel.openPdfNupForDocument(doc)
-                    navController.navigate(Routes.PDF_NUP_LAYOUT)
+                    navController.safeNavigate(Routes.PDF_NUP_LAYOUT)
                 }
             },
             onOpenPdfPrivacyPackager = {
                 docState?.let { doc ->
                     viewModel.openPdfPrivacyForDocument(doc)
-                    navController.navigate(Routes.PDF_PRIVACY_PACKAGER)
+                    navController.safeNavigate(Routes.PDF_PRIVACY_PACKAGER)
                 }
             },
             onOpenPdfBookletTrim = {
                 docState?.let { doc ->
                     viewModel.openPdfBookletForDocument(doc)
-                    navController.navigate(Routes.PDF_BOOKLET_TRIM)
+                    navController.safeNavigate(Routes.PDF_BOOKLET_TRIM)
                 }
             },
             onOpenPdfFormFill = {
                 docState?.let { doc ->
                     viewModel.openPdfFormFillForDocument(doc)
-                    navController.navigate(Routes.PDF_FORM_FILL)
+                    navController.safeNavigate(Routes.PDF_FORM_FILL)
                 }
             },
             openPdfSheetOnStart = openPdfSheetForDocId() == docId,
@@ -1732,8 +2121,121 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                     move = move,
                     onSourceDocumentRemoved = { navController.popBackStack() }
                 )
+            },
+            onRotatePagesBatch = viewModel::rotatePagesBatch,
+            onDeletePagesBatch = { pagesToDelete ->
+                viewModel.deletePagesBatch(pagesToDelete) {
+                    navController.popBackStack(Routes.MAIN, false)
+                }
+            },
+            onSaveCustomPdfProfile = viewModel::saveCustomPdfProfile,
+            onDeleteCustomPdfProfile = viewModel::deleteCustomPdfProfile,
+            onOpenQuickCommand = { showDetailQuickCommand = true },
+            onExportSelectedPagesPdf = { selectedIds ->
+                docState?.let { loadedDoc ->
+                    viewModel.exportSelectedPagesPdf(
+                        sourceDoc = loadedDoc,
+                        selectedPageIds = selectedIds,
+                        exportTitle = "${loadedDoc.document.title}_secili"
+                    )
+                }
+            },
+            onSplitSelectedPages = { selectedIds, title ->
+                docState?.let { loadedDoc ->
+                    viewModel.splitPagesToNewDocument(
+                        sourceDoc = loadedDoc,
+                        selectedPageIds = selectedIds,
+                        newTitle = title
+                    ) { newId ->
+                        navController.safeNavigate(Routes.detail(newId))
+                    }
+                }
+            },
+            isInlineOcrBusy = isInlineOcrBusy,
+            onRunInlinePageOcr = { page ->
+                docState?.let { loadedDoc ->
+                    viewModel.runInlinePageOcr(loadedDoc, page)
+                }
+            },
+            onAutoExtractedPageText = { pageNumber, plainText ->
+                docState?.let { loadedDoc ->
+                    viewModel.persistAutoExtractedPageText(
+                        docWithPages = loadedDoc,
+                        pageNumber = pageNumber,
+                        pageText = plainText
+                    )
+                }
             }
         )
+
+        if (showDetailQuickCommand) {
+            val detailQuickActions = remember {
+                listOf(
+                    QuickCommandItem("act_scan", "Yeni Belge Tara", "Kamerayı aç ve belge tara", "kamera tara scan", QuickCommandType.ACTION),
+                    QuickCommandItem("tool_backup", "Yedekle & Senkron", "Arşiv ve Drive yedekleme", "yedek drive bulut", QuickCommandType.TOOL),
+                    QuickCommandItem("tool_receipts", "Harcama Raporu", "Fiş ve fatura grafikleri", "fis fatura rapor", QuickCommandType.TOOL),
+                    QuickCommandItem("tool_reminders", "Hatırlatıcılar", "Aktif bildirimler", "hatirlatici bildirim", QuickCommandType.TOOL)
+                )
+            }
+            QuickCommandPaletteDialog(
+                documents = allDocumentsRaw,
+                quickActions = detailQuickActions,
+                recentDocIds = detailRecentDocIds,
+                recentQueries = detailRecentQueries,
+                folders = folders,
+                onRecordQuery = viewModel::recordQuickCommandQuery,
+                onClearRecentQueries = viewModel::clearRecentQuickCommandQueries,
+                onClearRecentDocuments = viewModel::clearRecentDocuments,
+                onSelectDocument = { targetId ->
+                    if (targetId != docId) navController.safeNavigate(Routes.detail(targetId))
+                },
+                onSelectFolder = { folderId ->
+                    viewModel.setSearchQuery("")
+                    viewModel.setCategory(DocumentCategory.ALL)
+                    viewModel.setSelectedTag(null)
+                    viewModel.setSelectedFolder(folderId)
+                    onSwitchTab(MainTab.FILES)
+                    navController.popBackStack(Routes.MAIN, false)
+                },
+                onSelectCategory = { category ->
+                    viewModel.setSearchQuery("")
+                    viewModel.setSelectedFolder(null)
+                    viewModel.setSelectedTag(null)
+                    viewModel.setCategory(category)
+                    onSwitchTab(MainTab.FILES)
+                    navController.popBackStack(Routes.MAIN, false)
+                },
+                onSelectSmartCollection = { collection ->
+                    viewModel.clearAdvancedFilters()
+                    viewModel.setSearchQuery("")
+                    viewModel.setCategory(DocumentCategory.ALL)
+                    viewModel.setSelectedFolder(null)
+                    viewModel.setSelectedSmartCollection(collection)
+                    onSwitchTab(MainTab.FILES)
+                    navController.popBackStack(Routes.MAIN, false)
+                },
+                onSelectTag = { tag ->
+                    viewModel.setSearchQuery("")
+                    viewModel.setCategory(DocumentCategory.ALL)
+                    viewModel.setSelectedFolder(null)
+                    viewModel.setSelectedTag(tag)
+                    onSwitchTab(MainTab.FILES)
+                    navController.popBackStack(Routes.MAIN, false)
+                },
+                onSelectAction = { item ->
+                    when (item.id) {
+                        "act_scan" -> {
+                            viewModel.startNewScanSession(CaptureMode.SINGLE)
+                            navController.safeNavigate(Routes.CAMERA)
+                        }
+                        "tool_backup" -> navController.safeNavigate(Routes.BACKUP)
+                        "tool_receipts" -> navController.safeNavigate(Routes.RECEIPT_REPORT)
+                        "tool_reminders" -> navController.safeNavigate(Routes.REMINDERS)
+                    }
+                },
+                onDismiss = { showDetailQuickCommand = false }
+            )
+        }
     }
 
     composable(Routes.OCR) {
@@ -1749,12 +2251,24 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onOpenTableExtract = ocrState.sourceImagePath?.takeIf { it.isNotBlank() }?.let { path ->
                 {
                     viewModel.extractTableFromPath(path, ocrState.title)
-                    navController.navigate(Routes.TABLE_EXTRACT)
+                    navController.safeNavigate(Routes.TABLE_EXTRACT)
                 }
             },
             onSaveToDocument = viewModel::saveOcrTextToLinkedDocument,
             onShareTxt = viewModel::shareOcrAsTxt,
             onExportDocx = viewModel::exportOcrAsDocx,
+            onRetryOcr = ocrState.sourceImagePath?.takeIf { it.isNotBlank() }?.let { path ->
+                {
+                    viewModel.openOcrForImagePath(
+                        imagePath = path,
+                        title = ocrState.title,
+                        documentId = ocrState.documentId,
+                        engineMode = ocrState.engineMode
+                    )
+                }
+            },
+            onSwitchEngine = viewModel::switchOcrEngine,
+            onRedetectLanguage = viewModel::redetectOcrLanguage,
             onCopiedNotice = { Toast.makeText(context, "Metin panoya kopyalandı", Toast.LENGTH_SHORT).show() },
             onBack = { navController.popBackStack() }
         )
@@ -1780,7 +2294,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onToggleTargetPage = viewModel::toggleSignatureTargetPage,
             onSelectAllPages = viewModel::selectAllSignatureTargetPages,
             onSelectOnlyCurrentPage = viewModel::selectOnlyCurrentSignaturePage,
-            onOpenStudio = { navController.navigate(Routes.SIGNATURES) },
+            onOpenStudio = { navController.safeNavigate(Routes.SIGNATURES) },
             onApply = { sig, cx, cy, wf, stampText, dateText, stampColorArgb ->
                 viewModel.stampSignatureOnSelectedPages(
                     signature = sig,
@@ -1832,7 +2346,8 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
     activity: FragmentActivity,
     navController: NavHostController,
     viewModel: ScannerViewModel,
-    biometricUnlockActive: Boolean
+    biometricUnlockActive: Boolean,
+    onSwitchTab: (MainTab) -> Unit = {}
 ) {
     composable(Routes.TRASH) {
         val trashedDocuments by viewModel.trashedDocuments.collectAsStateWithLifecycle()
@@ -1852,13 +2367,14 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
     composable(Routes.VAULT) {
         val lockedDocuments by viewModel.lockedDocuments.collectAsStateWithLifecycle()
         val settings by viewModel.settings.collectAsStateWithLifecycle()
+        var showVaultQuickCommand by remember { mutableStateOf(false) }
         VaultScreen(
             lockedDocuments = lockedDocuments,
             autoLockTimeout = settings.autoLockTimeout,
             onChangeAutoLockTimeout = viewModel::setAutoLockTimeout,
             onUserInteraction = viewModel::touchVaultSession,
             onCheckAutoLockExpired = viewModel::checkVaultInactivityAndLockIfNeeded,
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onUnlockDocument = viewModel::removeDocumentFromVault,
             onSharePdf = viewModel::exportAndSharePdf,
             onDeleteDocument = { doc -> viewModel.deleteDocument(doc) },
@@ -1866,7 +2382,16 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
                 viewModel.lockVaultAndClearTemp()
                 navController.popBackStack()
             },
+            onOpenQuickCommand = { showVaultQuickCommand = true },
             onBack = { navController.popBackStack() }
+        )
+        SecondaryRouteQuickCommandHost(
+            visible = showVaultQuickCommand,
+            currentRoute = Routes.VAULT,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showVaultQuickCommand = false }
         )
     }
 
@@ -1897,7 +2422,7 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
                     subtitle = "Şifreli belgelere erişmek için doğrulayın",
                     onSuccess = {
                         viewModel.unlockVaultByBiometric()
-                        navController.navigate(Routes.VAULT) {
+                        navController.safeNavigate(Routes.VAULT) {
                             popUpTo(Routes.PIN_VAULT) { inclusive = true }
                         }
                     },
@@ -1907,7 +2432,7 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
             onSubmitPin = { pin ->
                 val ok = viewModel.verifyPinAndUnlockVault(pin)
                 if (ok) {
-                    navController.navigate(Routes.VAULT) {
+                    navController.safeNavigate(Routes.VAULT) {
                         popUpTo(Routes.PIN_VAULT) { inclusive = true }
                     }
                 }
@@ -1924,6 +2449,7 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
         val lockedDocuments by viewModel.lockedDocuments.collectAsStateWithLifecycle()
         val backupState by viewModel.backupState.collectAsStateWithLifecycle()
         val firestoreSyncState by viewModel.firestoreSyncState.collectAsStateWithLifecycle()
+        var showBackupQuickCommand by remember { mutableStateOf(false) }
 
         BackupSyncScreen(
             settings = settings,
@@ -1956,8 +2482,18 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
             onRestoreFromFirestore = viewModel::restoreDocumentsFromFirestore,
             onDeleteCloudDocument = viewModel::deleteCloudFirestoreDocument,
             onToggleAutoFirestoreSync = viewModel::setAutoFirestoreSyncOnSave,
-            onOpenCloudArchive = { navController.navigate(Routes.CLOUD_ARCHIVE) },
+            onOpenCloudArchive = { navController.safeNavigate(Routes.CLOUD_ARCHIVE) },
+            onOpenQuickCommand = { showBackupQuickCommand = true },
             onBack = { navController.popBackStack() }
+        )
+
+        SecondaryRouteQuickCommandHost(
+            visible = showBackupQuickCommand,
+            currentRoute = Routes.BACKUP,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showBackupQuickCommand = false }
         )
     }
 
@@ -1965,6 +2501,7 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
         val context = LocalContext.current
         val firestoreSyncState by viewModel.firestoreSyncState.collectAsStateWithLifecycle()
         val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
+        var showCloudQuickCommand by remember { mutableStateOf(false) }
         val localSyncMap = remember(
             firestoreSyncState.userId,
             firestoreSyncState.cloudDocuments.size,
@@ -1988,39 +2525,69 @@ internal fun NavGraphBuilder.registerVaultBackupAndArchiveRoutes(
             localDocuments = allDocumentsRaw,
             localSyncMap = localSyncMap,
             onPushLocalToCloud = viewModel::pushLocalDocumentToCloud,
+            onOpenQuickCommand = { showCloudQuickCommand = true },
             onBack = { navController.popBackStack() }
+        )
+
+        SecondaryRouteQuickCommandHost(
+            visible = showCloudQuickCommand,
+            currentRoute = Routes.CLOUD_ARCHIVE,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showCloudQuickCommand = false }
         )
     }
 
     composable(Routes.STORAGE_HYGIENE) {
         val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
         val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+        var showHygieneQuickCommand by remember { mutableStateOf(false) }
         StorageHygieneScreen(
             allDocuments = allDocumentsRaw,
             cacheBytes = storageStats.cacheBytes,
             onBack = { navController.popBackStack() },
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onDeleteDocument = { doc -> viewModel.deleteDocument(doc) },
             onClearCache = { viewModel.clearAllTempFiles() },
             onLoadTempSummary = viewModel::loadTempCleanupSummary,
-            onCleanAllTempFiles = { onResult -> viewModel.clearAllTempFiles(onResult) }
+            onCleanAllTempFiles = { onResult -> viewModel.clearAllTempFiles(onResult) },
+            onOpenQuickCommand = { showHygieneQuickCommand = true }
+        )
+        SecondaryRouteQuickCommandHost(
+            visible = showHygieneQuickCommand,
+            currentRoute = Routes.STORAGE_HYGIENE,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showHygieneQuickCommand = false }
         )
     }
 
     composable(Routes.EXPIRY_DASHBOARD) {
         val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
+        var showExpiryQuickCommand by remember { mutableStateOf(false) }
         ExpiryDashboardScreen(
             allDocuments = allDocumentsRaw,
             onBack = { navController.popBackStack() },
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onScanDeadlinesWithAi = { doc ->
                 viewModel.analyzeDeadlinesForDocument(doc)
-                navController.navigate(Routes.DEADLINE_CALENDAR)
+                navController.safeNavigate(Routes.DEADLINE_CALENDAR)
             },
             onAddToCalendar = viewModel::addDocumentExpiryToCalendar,
             onUpdateExpiryDate = { doc, dateMs ->
                 viewModel.setDocumentReminder(doc, dateMs, doc.document.reminderNote.ifBlank { "Son kullanma tarihi" })
-            }
+            },
+            onOpenQuickCommand = { showExpiryQuickCommand = true }
+        )
+        SecondaryRouteQuickCommandHost(
+            visible = showExpiryQuickCommand,
+            currentRoute = Routes.EXPIRY_DASHBOARD,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showExpiryQuickCommand = false }
         )
     }
 }
@@ -2034,7 +2601,7 @@ internal fun NavGraphBuilder.registerPdfAndToolRoutes(
             defaultTitle = viewModel.generateDefaultTitle(DocumentCategory.ID),
             onOpenIdCamera = {
                 viewModel.startNewScanSession(CaptureMode.ID)
-                navController.navigate(Routes.CAMERA)
+                navController.safeNavigate(Routes.CAMERA)
             },
             onSaveDocument = { frontUri, backUri, title, border, labels, watermark, wmColor, wmOpacity, wmTiled, wmDate ->
                 viewModel.createIdCardA4Document(
@@ -2049,7 +2616,7 @@ internal fun NavGraphBuilder.registerPdfAndToolRoutes(
                     watermarkTiled = wmTiled,
                     watermarkIncludeDate = wmDate,
                     onSaved = { docId ->
-                        navController.navigate(Routes.detail(docId)) {
+                        navController.safeNavigate(Routes.detail(docId)) {
                             popUpTo(Routes.MAIN) { inclusive = false }
                         }
                     }
@@ -2089,7 +2656,7 @@ internal fun NavGraphBuilder.registerPdfAndToolRoutes(
                 docWithPages = loadedDoc,
                 onCreateNewDocument = { selectedIds, title ->
                     viewModel.splitPagesToNewDocument(loadedDoc, selectedIds, title) { newId ->
-                        navController.navigate(Routes.detail(newId)) {
+                        navController.safeNavigate(Routes.detail(newId)) {
                             popUpTo(Routes.SPLIT_PAGES) { inclusive = true }
                         }
                     }
@@ -2151,6 +2718,8 @@ internal fun NavGraphBuilder.registerPdfAndToolRoutes(
             onRotatePage = viewModel::rotateOrganizedPage,
             onToggleDeletePage = viewModel::toggleDeleteOrganizedPage,
             onRotateAll = viewModel::rotateAllOrganizedPages,
+            onReverseOrder = viewModel::reverseOrganizedPagesOrder,
+            onRestoreAllDeleted = viewModel::restoreAllDeletedOrganizedPages,
             onShareResult = viewModel::shareOrganizedPdf,
             onSaveResultToUri = viewModel::saveOrganizedPdfToUri
         )
@@ -2248,7 +2817,7 @@ internal fun NavGraphBuilder.registerPdfAndToolRoutes(
             onSaveSelectedToGallery = viewModel::saveHighResPagesToGallery,
             onSaveSelectedAsDocument = {
                 viewModel.saveHighResPagesAsDocument { newDocId ->
-                    navController.navigate(Routes.detail(newDocId))
+                    navController.safeNavigate(Routes.detail(newDocId))
                 }
             },
             onShareSelectedZip = viewModel::shareHighResPagesAsZip,
@@ -2400,27 +2969,45 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onAnalyzeDocument = { doc -> viewModel.analyzeDocumentReceipt(doc) },
             onAnalyzeAllPending = viewModel::analyzeAllPendingReceipts,
             onExportCsv = viewModel::exportReceiptsCsv,
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onBack = { navController.popBackStack() },
             budgetAiState = receiptBudgetAiState,
             onMonthlyBudgetInputChange = viewModel::updateMonthlyBudgetInput,
             onRunBudgetAiAnalysis = viewModel::runReceiptBudgetAiAnalysis,
             onClearBudgetAi = viewModel::clearReceiptBudgetAi,
             onSharePdfReport = viewModel::shareReceiptReportPdf,
-            onSavePdfReportToUri = viewModel::saveReceiptReportPdfToUri
+            onSavePdfReportToUri = viewModel::saveReceiptReportPdfToUri,
+            onUpdateReceipt = viewModel::updateReceiptMetadata
         )
     }
 
     composable(Routes.REMINDERS) {
         val reminderDocuments by viewModel.reminderDocuments.collectAsStateWithLifecycle()
+        var showRemindersQuickCommand by remember { mutableStateOf(false) }
         RemindersScreen(
             reminderDocs = reminderDocuments,
             onBack = { navController.popBackStack() },
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onMarkDone = { doc ->
                 viewModel.clearDocumentReminder(doc.document.id, "Hatırlatıcı tamamlandı")
             },
-            onClearReminder = { doc -> viewModel.clearDocumentReminder(doc.document.id) }
+            onClearReminder = { doc -> viewModel.clearDocumentReminder(doc.document.id) },
+            onSnoozeReminder = { doc, nextTriggerAtMs ->
+                viewModel.setDocumentReminder(
+                    docWithPages = doc,
+                    triggerAtMs = nextTriggerAtMs,
+                    note = doc.document.reminderNote
+                )
+            },
+            onOpenQuickCommand = { showRemindersQuickCommand = true }
+        )
+        SecondaryRouteQuickCommandHost(
+            visible = showRemindersQuickCommand,
+            currentRoute = Routes.REMINDERS,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showRemindersQuickCommand = false }
         )
     }
 
@@ -2448,6 +3035,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             state = documentChatState,
             isLocked = documentChatState.isLocked,
             onSendQuestion = viewModel::sendDocumentChatQuestion,
+            onRetryLastQuestion = viewModel::retryLastDocumentChatQuestion,
             onClearChat = viewModel::clearDocumentChat,
             onCopiedNotice = { Toast.makeText(context, "Yanıt panoya kopyalandı", Toast.LENGTH_SHORT).show() },
             onRunFormAudit = { viewModel.runDocumentFormMissingFieldAudit(force = true) },
@@ -2455,7 +3043,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onOpenFormExtractor = activeDocForForm?.let { doc ->
                 {
                     viewModel.openFormExtractForDocument(doc)
-                    navController.navigate(Routes.FORM_EXTRACTOR)
+                    navController.safeNavigate(Routes.FORM_EXTRACTOR)
                 }
             },
             onBack = { navController.popBackStack() }
@@ -2489,10 +3077,11 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             state = contractAnalyzeState,
             onBack = { navController.popBackStack() },
             onPickImageUri = viewModel::analyzeContractFromUri,
+            onRetry = viewModel::retryContractAnalysis,
             onBuildReportText = viewModel::buildContractReportText,
             onShareReport = viewModel::shareContractReport,
             onNotifyCopied = { Toast.makeText(context, "Panoya kopyalandı", Toast.LENGTH_SHORT).show() },
-            onOpenCompare = { navController.navigate(Routes.DOCUMENT_COMPARE) },
+            onOpenCompare = { navController.safeNavigate(Routes.DOCUMENT_COMPARE) },
             onReviseClause = viewModel::generateContractClauseRevision,
             onGenerateNegotiationReply = viewModel::generateContractNegotiationReply,
             onNegotiationReplyChange = viewModel::updateContractNegotiationReply,
@@ -2574,7 +3163,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onCompare = viewModel::runDocumentCompare,
             onBuildReportText = viewModel::buildCompareReportText,
             onShareReport = viewModel::shareCompareReport,
-            onOpenContractAnalysis = { navController.navigate(Routes.CONTRACT_ANALYSIS) },
+            onOpenContractAnalysis = { navController.safeNavigate(Routes.CONTRACT_ANALYSIS) },
             onExportDiffPdf = viewModel::shareCompareDiffPdf
         )
     }
@@ -2621,7 +3210,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onGenerateExamples = viewModel::generatePlainLanguageExamplesNow,
             onOpenAnomalyAudit = {
                 viewModel.openAnomalyAuditFromPlainLanguage()
-                navController.navigate(Routes.ANOMALY_AUDIT)
+                navController.safeNavigate(Routes.ANOMALY_AUDIT)
             }
         )
     }
@@ -2654,11 +3243,21 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
     composable(Routes.TIMELINE) {
         val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
         val allStatuses by viewModel.allStatuses.collectAsStateWithLifecycle()
+        var showTimelineQuickCommand by remember { mutableStateOf(false) }
         TimelineScreen(
             allDocuments = allDocumentsRaw,
             allStatuses = allStatuses,
             onBack = { navController.popBackStack() },
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) }
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
+            onOpenQuickCommand = { showTimelineQuickCommand = true }
+        )
+        SecondaryRouteQuickCommandHost(
+            visible = showTimelineQuickCommand,
+            currentRoute = Routes.TIMELINE,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showTimelineQuickCommand = false }
         )
     }
 
@@ -2704,7 +3303,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onLinkDocument = { docId ->
                 viewModel.linkMeetingToDocument(meetingMinutesState.activeRecordId, docId)
             },
-            onOpenLinkedDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenLinkedDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onCreateReminder = meetingMinutesState.result?.let { currentResult ->
                 {
                     val matchingRecord = meetingMinutesState.activeRecordId?.let { id ->
@@ -2755,7 +3354,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onClearManualBoxes = viewModel::clearManualRedactionBoxes,
             onSaveAsNewDocument = {
                 viewModel.saveSmartRedactedAsNewDocument { newDocId ->
-                    navController.navigate(Routes.detail(newDocId))
+                    navController.safeNavigate(Routes.detail(newDocId))
                 }
             },
             onSaveToGallery = viewModel::saveSmartRedactedToGallery,
@@ -2797,7 +3396,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onShareTxt = viewModel::shareMultiDocBriefingAsTxt,
             onOpenArchiveAssistant = {
                 viewModel.openArchiveAssistant()
-                navController.navigate(Routes.ARCHIVE_ASSISTANT)
+                navController.safeNavigate(Routes.ARCHIVE_ASSISTANT)
             },
             onShareSecureArchivePdf = viewModel::shareBatchSecureArchivePdf,
             onSaveSecureArchivePdfToUri = viewModel::saveBatchSecureArchivePdfToUri
@@ -2872,11 +3471,11 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onSelectFolder = viewModel::setArchiveAssistantFolder,
             onAskQuestion = viewModel::askArchiveAssistant,
             onClearChat = viewModel::clearArchiveAssistantChat,
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onCopiedNotice = { Toast.makeText(context, "Yanıt kopyalandı", Toast.LENGTH_SHORT).show() },
             onOpenMultiDocBriefing = {
                 viewModel.clearMultiDocBriefingState()
-                navController.navigate(Routes.MULTI_DOC_BRIEFING)
+                navController.safeNavigate(Routes.MULTI_DOC_BRIEFING)
             },
             onRefreshFormWarnings = viewModel::refreshArchiveFormMissingWarnings,
             onDismissFormWarnings = viewModel::dismissArchiveFormWarnings,
@@ -2898,19 +3497,19 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             meetingRecords = meetingRecords,
             allChecklists = allChecklists,
             onBack = { navController.popBackStack() },
-            onOpenDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onOpenMeetingRecord = { rec ->
                 viewModel.openSavedMeetingRecord(rec)
-                navController.navigate(Routes.MEETING_MINUTES)
+                navController.safeNavigate(Routes.MEETING_MINUTES)
             },
             onToggleMeetingTask = viewModel::toggleMeetingRecordActionCompleted,
             onToggleDocChecklistItem = viewModel::toggleChecklistItem,
             onExportOpenTasksPdf = viewModel::shareAllOpenMeetingTasksPdf,
             onOpenQuizStudio = {
                 viewModel.clearStudyPackState()
-                navController.navigate(Routes.STUDY_FLASHCARDS)
+                navController.safeNavigate(Routes.STUDY_FLASHCARDS)
             },
-            onOpenReminders = { navController.navigate(Routes.REMINDERS) },
+            onOpenReminders = { navController.safeNavigate(Routes.REMINDERS) },
             onOpenMeetingsTab = {
                 navController.popBackStack()
                 onSwitchTab(MainTab.MEETINGS)
@@ -2930,6 +3529,11 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
         }
         val archiveInsightText by viewModel.archiveInsightText.collectAsStateWithLifecycle()
         val isGeneratingArchiveInsight by viewModel.isGeneratingArchiveInsight.collectAsStateWithLifecycle()
+        val allStatuses by viewModel.allStatuses.collectAsStateWithLifecycle()
+        val pendingDocsCount = remember(allDocumentsRaw, allStatuses) {
+            allDocumentsRaw.count { allStatuses[it.document.id] == DocumentWorkflowStatus.PENDING }
+        }
+        var showArchiveStatsQuickCommand by remember { mutableStateOf(false) }
 
         ArchiveStatsScreen(
             allDocuments = allDocumentsRaw,
@@ -2939,10 +3543,20 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
                 .toMap(),
             aiInsight = archiveInsightText,
             isGeneratingInsight = isGeneratingArchiveInsight,
+            pendingDocsCount = pendingDocsCount,
             onGenerateInsight = viewModel::generateMonthlyArchiveInsight,
             onExportPdf = viewModel::shareArchiveStatsPdf,
             onDeleteEmptyFolders = viewModel::deleteEmptyFolders,
+            onOpenQuickCommand = { showArchiveStatsQuickCommand = true },
             onBack = { navController.popBackStack() }
+        )
+        SecondaryRouteQuickCommandHost(
+            visible = showArchiveStatsQuickCommand,
+            currentRoute = Routes.ARCHIVE_STATS,
+            navController = navController,
+            viewModel = viewModel,
+            onSwitchTab = onSwitchTab,
+            onDismiss = { showArchiveStatsQuickCommand = false }
         )
     }
 
@@ -2960,7 +3574,7 @@ internal fun NavGraphBuilder.registerAiAndWorkspaceRoutes(
             onExtractFromDocument = viewModel::extractInventoryFromDocument,
             onExportPdf = viewModel::shareInventoryPdf,
             onExportCsv = viewModel::shareInventoryCsv,
-            onOpenLinkedDocument = { docId -> navController.navigate(Routes.detail(docId)) },
+            onOpenLinkedDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
             onBack = { navController.popBackStack() }
         )
     }
@@ -3091,4 +3705,113 @@ private fun BottomTabItem(
             maxLines = 1
         )
     }
+}
+
+@Composable
+private fun SecondaryRouteQuickCommandHost(
+    visible: Boolean,
+    currentRoute: String,
+    navController: NavHostController,
+    viewModel: ScannerViewModel,
+    onSwitchTab: (MainTab) -> Unit = {},
+    onDismiss: () -> Unit
+) {
+    if (!visible) return
+    val allDocumentsRaw by viewModel.allDocumentsRaw.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val recentDocIds by viewModel.recentDocIds.collectAsStateWithLifecycle()
+    val recentQueries by viewModel.recentQuickQueries.collectAsStateWithLifecycle()
+
+    val secondaryQuickActions = remember(currentRoute) {
+        buildList {
+            add(QuickCommandItem("act_scan", "Yeni Belge Tara", "Kamerayı aç ve belge tara", "kamera tara scan foto", QuickCommandType.ACTION))
+            if (currentRoute != Routes.BACKUP) {
+                add(QuickCommandItem("tool_backup", "Yedekle & Senkron", "Arşiv ve Drive yedekleme", "yedek drive bulut senkron", QuickCommandType.TOOL))
+            }
+            if (currentRoute != Routes.CLOUD_ARCHIVE) {
+                add(QuickCommandItem("tool_cloud", "Bulut Arşivi", "Firestore belgeleri ve etiketler", "bulut firestore arsiv", QuickCommandType.TOOL))
+            }
+            add(QuickCommandItem("tool_receipts", "Harcama Raporu", "Fiş ve fatura grafikleri", "fis fatura harcama rapor", QuickCommandType.TOOL))
+            if (currentRoute != Routes.REMINDERS) {
+                add(QuickCommandItem("tool_reminders", "Hatırlatıcılar", "Aktif bildirim ve takipler", "hatirlatici bildirim alarm", QuickCommandType.TOOL))
+            }
+            if (currentRoute != Routes.EXPIRY_DASHBOARD) {
+                add(QuickCommandItem("tool_expiry", "Son Kullanma Paneli", "Yaklaşan vade ve garantiler", "vade garanti tarih son kullanma", QuickCommandType.TOOL))
+            }
+            if (currentRoute != Routes.TIMELINE) {
+                add(QuickCommandItem("tool_timeline", "Zaman Çizelgesi", "Aya göre belgeleri gez", "zaman ay tarih", QuickCommandType.TOOL))
+            }
+            if (currentRoute != Routes.STORAGE_HYGIENE) {
+                add(QuickCommandItem("tool_hygiene", "Depolama Temizleyici", "Yinelenen ve gereksiz dosyalar", "temizlik hafiza yinelenen", QuickCommandType.TOOL))
+            }
+            if (currentRoute != Routes.ARCHIVE_STATS) {
+                add(QuickCommandItem("tool_stats", "Arşiv İstatistik Panosu", "Grafikler ve aylık özet", "istatistik grafik analiz", QuickCommandType.TOOL))
+            }
+        }
+    }
+
+    QuickCommandPaletteDialog(
+        documents = allDocumentsRaw,
+        quickActions = secondaryQuickActions,
+        recentDocIds = recentDocIds,
+        recentQueries = recentQueries,
+        folders = folders,
+        onRecordQuery = viewModel::recordQuickCommandQuery,
+        onClearRecentQueries = viewModel::clearRecentQuickCommandQueries,
+        onClearRecentDocuments = viewModel::clearRecentDocuments,
+        onSelectDocument = { docId -> navController.safeNavigate(Routes.detail(docId)) },
+        onSelectFolder = { folderId ->
+            viewModel.setSearchQuery("")
+            viewModel.setCategory(DocumentCategory.ALL)
+            viewModel.setSelectedTag(null)
+            viewModel.setSelectedFolder(folderId)
+            onSwitchTab(MainTab.FILES)
+            navController.popBackStack(Routes.MAIN, false)
+        },
+        onSelectCategory = { category ->
+            viewModel.setSearchQuery("")
+            viewModel.setSelectedFolder(null)
+            viewModel.setSelectedTag(null)
+            viewModel.setCategory(category)
+            onSwitchTab(MainTab.FILES)
+            navController.popBackStack(Routes.MAIN, false)
+        },
+        onSelectSmartCollection = { collection ->
+            viewModel.clearAdvancedFilters()
+            viewModel.setSearchQuery("")
+            viewModel.setCategory(DocumentCategory.ALL)
+            viewModel.setSelectedFolder(null)
+            viewModel.setSelectedSmartCollection(collection)
+            onSwitchTab(MainTab.FILES)
+            navController.popBackStack(Routes.MAIN, false)
+        },
+        onSelectTag = { tag ->
+            viewModel.setSearchQuery("")
+            viewModel.setCategory(DocumentCategory.ALL)
+            viewModel.setSelectedFolder(null)
+            viewModel.setSelectedTag(tag)
+            onSwitchTab(MainTab.FILES)
+            navController.popBackStack(Routes.MAIN, false)
+        },
+        onSelectAction = { item ->
+            when (item.id) {
+                "act_scan" -> {
+                    viewModel.startNewScanSession(CaptureMode.SINGLE)
+                    navController.safeNavigate(Routes.CAMERA)
+                }
+                "tool_backup" -> navController.safeNavigate(Routes.BACKUP)
+                "tool_cloud" -> navController.safeNavigate(Routes.CLOUD_ARCHIVE)
+                "tool_receipts" -> navController.safeNavigate(Routes.RECEIPT_REPORT)
+                "tool_reminders" -> navController.safeNavigate(Routes.REMINDERS)
+                "tool_expiry" -> navController.safeNavigate(Routes.EXPIRY_DASHBOARD)
+                "tool_timeline" -> navController.safeNavigate(Routes.TIMELINE)
+                "tool_hygiene" -> {
+                    viewModel.refreshStorageStats()
+                    navController.safeNavigate(Routes.STORAGE_HYGIENE)
+                }
+                "tool_stats" -> navController.safeNavigate(Routes.ARCHIVE_STATS)
+            }
+        },
+        onDismiss = onDismiss
+    )
 }

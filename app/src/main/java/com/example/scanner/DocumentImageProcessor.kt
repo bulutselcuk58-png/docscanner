@@ -11,6 +11,9 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.Log
+import com.example.core.CrashGuard
+import com.example.ui.components.DocumentImageMetrics
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -21,6 +24,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 object DocumentImageProcessor {
 
@@ -37,7 +41,7 @@ object DocumentImageProcessor {
     fun getExportDir(context: Context): File =
         File(context.cacheDir, EXPORT_DIR_NAME).apply { mkdirs() }
 
-    fun loadBitmapFromUri(context: Context, uri: Uri, maxDimPx: Int = 2200): Bitmap? {
+    fun loadBitmapFromUri(context: Context, uri: Uri, maxDimPx: Int = 3000): Bitmap? {
         return try {
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -54,12 +58,13 @@ object DocumentImageProcessor {
 
             val rotation = readExifRotation(context, uri)
             if (rotation != 0) rotateBitmap(raw, rotation) else raw
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "Görsel URI Yükleme", e)
             null
         }
     }
 
-    fun loadBitmapFromFile(path: String, maxDimPx: Int = 2200): Bitmap? {
+    fun loadBitmapFromFile(path: String, maxDimPx: Int = 3000): Bitmap? {
         val file = File(path)
         if (!file.exists()) return null
         return try {
@@ -73,7 +78,8 @@ object DocumentImageProcessor {
             val raw = BitmapFactory.decodeFile(path, decodeOpts) ?: return null
             val rotation = readExifRotationFromFile(path)
             if (rotation != 0) rotateBitmap(raw, rotation) else raw
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("DocumentImageProcessor", "Failed to load bitmap from file: $path", e)
             null
         }
     }
@@ -86,7 +92,8 @@ object DocumentImageProcessor {
                     exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
                 )
             } ?: 0
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "EXIF Yön Okuma (URI)", e)
             0
         }
     }
@@ -97,7 +104,8 @@ object DocumentImageProcessor {
             exifOrientationToDegrees(
                 exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("DocumentImageProcessor", "Failed to read EXIF rotation from file: $path", e)
             0
         }
     }
@@ -112,7 +120,7 @@ object DocumentImageProcessor {
     private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
         var sample = 1
         val largest = max(width, height)
-        while (largest / sample > maxDim * 1.4f) {
+        while (largest / sample > maxDim * 1.15f) {
             sample *= 2
         }
         return sample.coerceAtLeast(1)
@@ -137,74 +145,235 @@ object DocumentImageProcessor {
     }
 
     /**
-     * Performs a real 4-point perspective warp (homography) using Android Matrix.setPolyToPoly.
+     * Computes perspective-rectified output dimensions compensating for camera-tilt
+     * foreshortening so text lines, tables, and circular graphics keep natural proportions.
+     */
+    fun computeRectifiedOutputDimensions(
+        topWidth: Float,
+        bottomWidth: Float,
+        leftHeight: Float,
+        rightHeight: Float,
+        maxOutputDimPx: Int = 3000
+    ): Pair<Int, Int> {
+        val safeTop = topWidth.takeIf { it.isFinite() && it > 1f } ?: 160f
+        val safeBottom = bottomWidth.takeIf { it.isFinite() && it > 1f } ?: 160f
+        val safeLeft = leftHeight.takeIf { it.isFinite() && it > 1f } ?: 160f
+        val safeRight = rightHeight.takeIf { it.isFinite() && it > 1f } ?: 160f
+
+        val maxW = max(safeTop, safeBottom)
+        val minW = min(safeTop, safeBottom).coerceAtLeast(1f)
+        val maxH = max(safeLeft, safeRight)
+        val minH = min(safeLeft, safeRight).coerceAtLeast(1f)
+
+        val widthTaper = maxW / minW
+        val heightTaper = maxH / minH
+
+        // Undo perspective compression along the tilted axis when a trapezoid is detected
+        val heightBoost = if (widthTaper > 1.06f) {
+            (1f + (widthTaper - 1f) * 0.62f).coerceIn(1f, 1.48f)
+        } else {
+            1f
+        }
+        val widthBoost = if (heightTaper > 1.06f) {
+            (1f + (heightTaper - 1f) * 0.62f).coerceIn(1f, 1.48f)
+        } else {
+            1f
+        }
+
+        var outW = (maxW * widthBoost).roundToInt().coerceAtLeast(160)
+        var outH = (maxH * heightBoost).roundToInt().coerceAtLeast(160)
+
+        val safeMaxDim = maxOutputDimPx.coerceAtLeast(160)
+        val largest = max(outW, outH)
+        if (largest > safeMaxDim) {
+            val scale = safeMaxDim.toFloat() / largest.toFloat()
+            outW = (outW * scale).roundToInt().coerceAtLeast(160)
+            outH = (outH * scale).roundToInt().coerceAtLeast(160)
+        }
+        return outW to outH
+    }
+
+    /**
+     * Pure-Kotlin peak selector for dual-axis skew estimation.
+     * Returns 0° when skew is negligible or projection sharpness does not convincingly beat 0°.
+     */
+    fun estimateRotationCorrectionAngle(
+        scoredAngles: List<Pair<Float, Double>>,
+        zeroScore: Double,
+        minAngleDeg: Float = 0.35f,
+        minImprovementRatio: Double = 1.032
+    ): Float {
+        if (scoredAngles.isEmpty() || !zeroScore.isFinite() || zeroScore <= 0.0) return 0f
+        var bestAngle = 0f
+        var bestScore = zeroScore
+        for ((angle, score) in scoredAngles) {
+            if (!angle.isFinite() || !score.isFinite()) continue
+            if (score > bestScore) {
+                bestScore = score
+                bestAngle = angle
+            }
+        }
+        val improvement = bestScore / zeroScore
+        return if (abs(bestAngle) >= minAngleDeg && improvement >= minImprovementRatio) {
+            bestAngle
+        } else {
+            0f
+        }
+    }
+
+    /**
+     * Pure-Kotlin median shear estimator from vertical stroke slopes (dx / dy).
+     * Filters outliers (italic text, diagonal chart arrows) using MAD consistency so only
+     * genuine off-axis camera tilt produces a horizontal shear correction.
+     */
+    fun estimateHorizontalShearCorrection(
+        verticalLineSlopes: List<Float>,
+        maxAbsShear: Float = 0.22f,
+        minSamples: Int = 4
+    ): Float {
+        val valid = verticalLineSlopes
+            .filter { it.isFinite() && abs(it) <= maxAbsShear }
+            .sorted()
+        if (valid.size < minSamples) return 0f
+        val median = valid[valid.size / 2]
+        if (abs(median) < 0.018f) return 0f
+        val deviations = valid.map { abs(it - median) }.sorted()
+        val mad = deviations[deviations.size / 2]
+        if (mad > 0.055f) return 0f
+        val consistentCount = valid.count { abs(it - median) <= 0.065f }
+        if (consistentCount < (valid.size * 0.55f).roundToInt()) return 0f
+        return median.coerceIn(-maxAbsShear, maxAbsShear)
+    }
+
+    /**
+     * Computes a uniform scale factor (0.72f..1.0f) so rotating by [rotationDeg] and
+     * skewing horizontally by [shearX] keeps all four document corners inside the canvas.
+     */
+    fun computeManualStraightenFitScale(
+        width: Float,
+        height: Float,
+        rotationDeg: Float,
+        shearX: Float
+    ): Float {
+        if (!width.isFinite() || !height.isFinite() || width <= 1f || height <= 1f) return 1f
+        val safeDeg = if (rotationDeg.isFinite()) rotationDeg.coerceIn(-25f, 25f) else 0f
+        val safeShear = if (shearX.isFinite()) shearX.coerceIn(-0.30f, 0.30f) else 0f
+        if (abs(safeDeg) < 0.05f && abs(safeShear) < 0.002f) return 1f
+
+        val rad = Math.toRadians(safeDeg.toDouble())
+        val cosA = kotlin.math.cos(rad).toFloat()
+        val sinA = kotlin.math.sin(rad).toFloat()
+        val halfW = width * 0.5f
+        val halfH = height * 0.5f
+
+        val corners = arrayOf(
+            -halfW to -halfH,
+            halfW to -halfH,
+            halfW to halfH,
+            -halfW to halfH
+        )
+        var maxAbsX = halfW
+        var maxAbsY = halfH
+        for ((x, y) in corners) {
+            val rx = x * cosA - y * sinA
+            val ry = x * sinA + y * cosA
+            val sx = rx - safeShear * ry
+            if (abs(sx) > maxAbsX) maxAbsX = abs(sx)
+            if (abs(ry) > maxAbsY) maxAbsY = abs(ry)
+        }
+        val fitX = halfW / maxAbsX.coerceAtLeast(halfW)
+        val fitY = halfH / maxAbsY.coerceAtLeast(halfH)
+        return min(fitX, fitY).coerceIn(0.72f, 1f)
+    }
+
+    /**
+     * Applies user-specified fine rotation ([rotationDeg], degrees) and horizontal shear
+     * ([shearX], dx/dy ratio) around the center of [source] with white paper fill.
+     * Returns [source] directly when both adjustments are negligible.
+     */
+    fun applyManualTiltAndShear(
+        source: Bitmap,
+        rotationDeg: Float,
+        shearX: Float
+    ): Bitmap {
+        val safeDeg = if (rotationDeg.isFinite()) rotationDeg.coerceIn(-20f, 20f) else 0f
+        val safeShear = if (shearX.isFinite()) shearX.coerceIn(-0.25f, 0.25f) else 0f
+        if (abs(safeDeg) < 0.05f && abs(safeShear) < 0.002f) return source
+
+        val w = source.width
+        val h = source.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val fitScale = computeManualStraightenFitScale(w.toFloat(), h.toFloat(), safeDeg, safeShear)
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+
+        val matrix = Matrix().apply {
+            postTranslate(-cx, -cy)
+            if (abs(safeDeg) >= 0.05f) postRotate(safeDeg)
+            if (abs(safeShear) >= 0.002f) postSkew(-safeShear, 0f)
+            if (fitScale < 0.999f) postScale(fitScale, fitScale)
+            postTranslate(cx, cy)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, matrix, paint)
+        return out
+    }
+
+    /**
+     * Performs a real 4-point projective perspective warp (3x3 DLT homography solved via
+     * Gaussian elimination with partial pivoting) and vanishing-point aspect-ratio recovery,
+     * falling back to pure-Kotlin bilinear inverse mapping or safe bounding-box crop on
+     * degenerate quadrilaterals.
      */
     fun warpPerspective(
         source: Bitmap,
         quad: DocumentQuad,
-        maxOutputDimPx: Int = 2200
+        maxOutputDimPx: Int = 3000
     ): Bitmap {
-        val w = source.width.toFloat()
-        val h = source.height.toFloat()
         val q = quad.coerceInBounds()
-
-        val tlx = q.topLeft.x * w; val tly = q.topLeft.y * h
-        val trx = q.topRight.x * w; val tryY = q.topRight.y * h
-        val brx = q.bottomRight.x * w; val bry = q.bottomRight.y * h
-        val blx = q.bottomLeft.x * w; val bly = q.bottomLeft.y * h
-
-        val topWidth = hypot(trx - tlx, tryY - tly)
-        val bottomWidth = hypot(brx - blx, bry - bly)
-        val leftHeight = hypot(blx - tlx, bly - tly)
-        val rightHeight = hypot(brx - trx, bry - tryY)
-
-        var outW = max(topWidth, bottomWidth).roundToInt().coerceAtLeast(120)
-        var outH = max(leftHeight, rightHeight).roundToInt().coerceAtLeast(120)
-
-        val largest = max(outW, outH)
-        if (largest > maxOutputDimPx) {
-            val scale = maxOutputDimPx.toFloat() / largest.toFloat()
-            outW = (outW * scale).roundToInt().coerceAtLeast(120)
-            outH = (outH * scale).roundToInt().coerceAtLeast(120)
-        }
-
-        val src = floatArrayOf(tlx, tly, trx, tryY, brx, bry, blx, bly)
-        val dst = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
-
-        val matrix = Matrix()
-        val mapped = matrix.setPolyToPoly(src, 0, dst, 0, 4)
-
-        val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(output)
-        canvas.drawColor(Color.WHITE)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-        if (mapped) {
-            canvas.drawBitmap(source, matrix, paint)
-        } else {
-            // Fallback safe bounding-box crop if degenerate quad is provided
+        return runCatching {
+            PerspectiveCorrectionEngine.flattenAndCropBitmap(
+                source = source,
+                quad = q,
+                maxOutputDimPx = maxOutputDimPx
+            )
+        }.getOrElse {
+            val w = source.width.toFloat()
+            val h = source.height.toFloat()
+            val tlx = q.topLeft.x * w; val tly = q.topLeft.y * h
+            val trx = q.topRight.x * w; val tryY = q.topRight.y * h
+            val brx = q.bottomRight.x * w; val bry = q.bottomRight.y * h
+            val blx = q.bottomLeft.x * w; val bly = q.bottomLeft.y * h
             val minX = min(min(tlx, trx), min(blx, brx)).roundToInt().coerceIn(0, source.width - 1)
             val minY = min(min(tly, tryY), min(bly, bry)).roundToInt().coerceIn(0, source.height - 1)
             val maxX = max(max(tlx, trx), max(blx, brx)).roundToInt().coerceIn(minX + 1, source.width)
             val maxY = max(max(tly, tryY), max(bly, bry)).roundToInt().coerceIn(minY + 1, source.height)
-            return Bitmap.createBitmap(source, minX, minY, maxX - minX, maxY - minY)
+            Bitmap.createBitmap(source, minX, minY, maxX - minX, maxY - minY)
         }
-        return output
     }
 
     /**
-     * Applies realistic document enhancement filters (Auto Magic Color, Vivid,
-     * adaptive Bradley-Roth B&W, Grayscale, Brighten) plus fine brightness/contrast tuning.
+     * Applies realistic document enhancement filters (Magic Color, B&W Magic Color, Auto,
+     * Vivid, Grayscale Thresholding, Grayscale, adaptive Bradley-Roth B&W, Low-Light Sauvola,
+     * Night Color, Brighten) plus shadow-removal strength, threshold bias, and fine tone tuning.
      */
     fun applyFilter(
         source: Bitmap,
         filter: ScanFilter,
         brightness: Float = 0f, // -0.5f..0.5f
         contrast: Float = 1f,   // 0.5f..1.8f
-        cleanShadows: Boolean = false
+        cleanShadows: Boolean = false,
+        shadowStrength: Float = 1f,
+        thresholdBias: Float = 0f
     ): Bitmap {
-        val normalizedSource = if (cleanShadows) {
-            removeShadowsAndCreases(source)
+        val clampedShadowStrength = shadowStrength.coerceIn(0f, 1f)
+        val clampedBias = thresholdBias.coerceIn(-0.25f, 0.25f)
+        val applyPreShadow = cleanShadows && clampedShadowStrength > 0.02f && filter != ScanFilter.ORIGINAL
+        val normalizedSource = if (applyPreShadow) {
+            removeShadowsAndCreases(source, strength = clampedShadowStrength)
         } else {
             source
         }
@@ -212,10 +381,45 @@ object DocumentImageProcessor {
         val base = try {
             when (filter) {
                 ScanFilter.ORIGINAL -> copyBitmap(normalizedSource)
+                ScanFilter.MAGIC_COLOR -> applyMagicColorPreset(
+                    normalizedSource,
+                    alreadyShadowCleaned = applyPreShadow && clampedShadowStrength >= 0.65f,
+                    shadowStrength = clampedShadowStrength
+                )
+                ScanFilter.BW_MAGIC_COLOR -> applyBwMagicColor(
+                    normalizedSource,
+                    alreadyShadowCleaned = applyPreShadow && clampedShadowStrength >= 0.65f,
+                    shadowStrength = clampedShadowStrength,
+                    thresholdBias = clampedBias
+                )
                 ScanFilter.AUTO -> applyAutoMagicColor(normalizedSource, strength = 0.85f)
                 ScanFilter.VIVID -> applyAutoMagicColor(normalizedSource, strength = 1.25f)
-                ScanFilter.BW -> applyAdaptiveThresholdBw(normalizedSource)
-                ScanFilter.GRAY -> applyGrayscaleDocument(normalizedSource)
+                ScanFilter.GRAY_THRESHOLD -> applyGrayscaleThresholding(
+                    normalizedSource,
+                    alreadyShadowCleaned = applyPreShadow && clampedShadowStrength >= 0.65f,
+                    shadowStrength = clampedShadowStrength,
+                    thresholdBias = clampedBias
+                )
+                ScanFilter.BW -> applyAdaptiveThresholdBw(
+                    normalizedSource,
+                    highContrast = false,
+                    thresholdBias = clampedBias
+                )
+                ScanFilter.BW_HIGH_CONTRAST -> applyAdaptiveThresholdBw(
+                    normalizedSource,
+                    highContrast = true,
+                    thresholdBias = clampedBias
+                )
+                ScanFilter.LOW_LIGHT_ADAPTIVE -> applyLowLightSauvolaThreshold(
+                    normalizedSource,
+                    alreadyShadowCleaned = applyPreShadow && clampedShadowStrength >= 0.65f,
+                    thresholdBias = clampedBias
+                )
+                ScanFilter.NIGHT_ENHANCE -> applyNightEnhanceColor(
+                    normalizedSource,
+                    alreadyShadowCleaned = applyPreShadow && clampedShadowStrength >= 0.65f
+                )
+                ScanFilter.GRAY -> applyGrayscaleDocument(normalizedSource, thresholdBias = clampedBias)
                 ScanFilter.BRIGHTEN -> applyColorMatrix(
                     normalizedSource,
                     ColorMatrix(
@@ -239,15 +443,19 @@ object DocumentImageProcessor {
     }
 
     /**
-     * Estimates text-line skew angle (-5.5°..+5.5°) via horizontal projection variance
-     * and rotates the document smoothly against white paper background if skew >= 0.4°.
+     * CamScanner-style dual-axis rectification for text lines, tables, charts, and graphics:
+     * 1. Estimates rotation skew (-18°..+18°) combining horizontal text-line projection variance
+     *    and vertical structural edge projection variance.
+     * 2. Estimates residual horizontal shear (dx/dy) from strong vertical strokes (table borders,
+     *    chart bars, form boxes) to straighten slanted shapes without warping horizontal text.
+     * 3. Fits the rectified page cleanly onto a white canvas without clipping corners.
      */
     fun autoDeskewBitmap(source: Bitmap): Bitmap {
         val w = source.width
         val h = source.height
         if (w < 64 || h < 64) return copyBitmap(source)
 
-        val scale = min(1f, 260f / max(w, h).toFloat())
+        val scale = min(1f, 320f / max(w, h).toFloat())
         val dw = (w * scale).roundToInt().coerceIn(48, w)
         val dh = (h * scale).roundToInt().coerceIn(48, h)
         val small = if (dw == w && dh == h) source else Bitmap.createScaledBitmap(source, dw, dh, true)
@@ -256,28 +464,50 @@ object DocumentImageProcessor {
         if (small !== source) small.recycle()
 
         var lumaSum = 0L
+        val hist = IntArray(256)
         val luma = IntArray(dw * dh) { i ->
             val p = smallPixels[i]
-            val g = (Color.red(p) * 77 + Color.green(p) * 150 + Color.blue(p) * 29) shr 8
+            val g = ((Color.red(p) * 77 + Color.green(p) * 150 + Color.blue(p) * 29) shr 8).coerceIn(0, 255)
             lumaSum += g
+            hist[g]++
             g
         }
         val meanLuma = (lumaSum / luma.size.coerceAtLeast(1)).toInt()
-        val inkThresh = (meanLuma - 26).coerceIn(45, 190)
-        // Collect downsampled dark ink coordinates inside central 82% to ignore border artifacts
-        val xMargin = dw / 11
-        val yMargin = dh / 11
-        val xs = FloatArray(dw * dh)
-        val ys = FloatArray(dw * dh)
+        // Estimate lower-quartile ink level so faint graphs & pencil lines still contribute cleanly
+        var acc = 0
+        val q15Target = (luma.size * 0.15f).toInt()
+        var p15 = meanLuma - 30
+        for (bin in 0..255) {
+            acc += hist[bin]
+            if (acc >= q15Target) {
+                p15 = bin
+                break
+            }
+        }
+        val inkThresh = ((meanLuma + p15) / 2).coerceIn(40, (meanLuma - 14).coerceAtLeast(45)).coerceAtMost(205)
+
+        // Collect downsampled dark ink & strong structural edge coordinates inside central 86%
+        val xMargin = dw / 14
+        val yMargin = dh / 14
+        val maxPts = ((dw * dh) / 4) + 16
+        val xs = FloatArray(maxPts)
+        val ys = FloatArray(maxPts)
+        val edgeFlags = ByteArray(maxPts) // 1 = strong horizontal/vertical stroke pixel
         var ptCount = 0
         val cx = dw / 2f
         val cy = dh / 2f
-        for (y in yMargin until (dh - yMargin) step 2) {
+        for (y in max(1, yMargin) until min(dh - 1, dh - yMargin) step 2) {
             val rowOff = y * dw
-            for (x in xMargin until (dw - xMargin) step 2) {
-                if (luma[rowOff + x] < inkThresh) {
+            for (x in max(1, xMargin) until min(dw - 1, dw - xMargin) step 2) {
+                val idx = rowOff + x
+                val gx = abs(luma[idx + 1] - luma[idx - 1])
+                val gy = abs(luma[idx + dw] - luma[idx - dw])
+                val isInk = luma[idx] < inkThresh
+                val isStrongEdge = (gx + gy) >= 56
+                if ((isInk || isStrongEdge) && ptCount < maxPts) {
                     xs[ptCount] = x - cx
                     ys[ptCount] = y - cy
+                    edgeFlags[ptCount] = if (gx > 32 && gx > gy * 1.4f) 1 else 0
                     ptCount++
                 }
             }
@@ -288,66 +518,179 @@ object DocumentImageProcessor {
             val rad = Math.toRadians(deg.toDouble())
             val s = sin(rad).toFloat()
             val c = cos(rad).toFloat()
-            val bins = IntArray(dh)
+            val rowBins = IntArray(dh)
+            val colBins = IntArray(dw)
             for (i in 0 until ptCount) {
+                val rx = (xs[i] * c - ys[i] * s + cx).roundToInt()
                 val ry = (xs[i] * s + ys[i] * c + cy).roundToInt()
-                if (ry in 0 until dh) bins[ry]++
+                if (ry in 0 until dh) rowBins[ry]++
+                if (edgeFlags[i].toInt() == 1 && rx in 0 until dw) colBins[rx]++
             }
-            var sqSum = 0.0
-            for (b in bins) {
-                sqSum += b.toDouble() * b.toDouble()
-            }
-            return sqSum
+            var rowSq = 0.0
+            for (b in rowBins) rowSq += b.toDouble() * b.toDouble()
+            var colSq = 0.0
+            for (b in colBins) colSq += b.toDouble() * b.toDouble()
+            // Weighted blend aligns both text baselines (rows) and chart/table walls (columns)
+            return rowSq + colSq * 0.42
         }
 
-        var bestAngle = 0f
-        var bestScore = scoreAngle(0f)
-        var angle = -5.5f
-        while (angle <= 5.51f) {
-            val s = scoreAngle(angle)
-            if (s > bestScore) {
-                bestScore = s
-                bestAngle = angle
+        val zeroScore = scoreAngle(0f)
+        val coarseScores = ArrayList<Pair<Float, Double>>(37)
+        var angle = -18.0f
+        var coarseBest = 0f
+        var coarseBestScore = zeroScore
+        while (angle <= 18.01f) {
+            val sc = scoreAngle(angle)
+            coarseScores.add(angle to sc)
+            if (sc > coarseBestScore) {
+                coarseBestScore = sc
+                coarseBest = angle
             }
-            angle += 0.5f
+            angle += 1.0f
         }
-        val fineStart = (bestAngle - 0.6f).coerceAtLeast(-6f)
-        val fineEnd = (bestAngle + 0.6f).coerceAtMost(6f)
+
+        val fineScores = ArrayList<Pair<Float, Double>>(14)
+        val fineStart = (coarseBest - 1.1f).coerceAtLeast(-18.4f)
+        val fineEnd = (coarseBest + 1.1f).coerceAtMost(18.4f)
         var fine = fineStart
         while (fine <= fineEnd + 0.01f) {
-            val s = scoreAngle(fine)
-            if (s > bestScore) {
-                bestScore = s
-                bestAngle = fine
-            }
+            fineScores.add(fine to scoreAngle(fine))
             fine += 0.2f
         }
+        val bestAngle = estimateRotationCorrectionAngle(
+            scoredAngles = coarseScores + fineScores,
+            zeroScore = zeroScore,
+            minAngleDeg = 0.35f,
+            minImprovementRatio = 1.032
+        )
 
-        if (abs(bestAngle) < 0.4f) {
+        // Stage 2: Estimate residual horizontal shear from vertical edge runs after rotation
+        val shearX = estimateResidualVerticalShear(luma, dw, dh, bestAngle)
+
+        if (abs(bestAngle) < 0.35f && abs(shearX) < 0.018f) {
             return copyBitmap(source)
+        }
+
+        val rawMatrix = Matrix().apply {
+            if (abs(bestAngle) >= 0.35f) {
+                postRotate(bestAngle, w / 2f, h / 2f)
+            }
+            if (abs(shearX) >= 0.018f) {
+                postTranslate(-w / 2f, -h / 2f)
+                postSkew(-shearX, 0f)
+                postTranslate(w / 2f, h / 2f)
+            }
+        }
+
+        // Fit the full transformed page inside the canvas so no corner text or chart edge clips
+        val corners = floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat())
+        rawMatrix.mapPoints(corners)
+        val minX = min(min(corners[0], corners[2]), min(corners[4], corners[6]))
+        val maxX = max(max(corners[0], corners[2]), max(corners[4], corners[6]))
+        val minY = min(min(corners[1], corners[3]), min(corners[5], corners[7]))
+        val maxY = max(max(corners[1], corners[3]), max(corners[5], corners[7]))
+        val boundW = (maxX - minX).coerceAtLeast(1f)
+        val boundH = (maxY - minY).coerceAtLeast(1f)
+        val fitScale = min(w.toFloat() / boundW, h.toFloat() / boundH).coerceIn(0.75f, 1.0f)
+
+        val finalMatrix = Matrix(rawMatrix).apply {
+            postScale(fitScale, fitScale, w / 2f, h / 2f)
         }
 
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         canvas.drawColor(Color.WHITE)
-        val matrix = Matrix().apply {
-            postRotate(bestAngle, w / 2f, h / 2f)
-        }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(source, matrix, paint)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        canvas.drawBitmap(source, finalMatrix, paint)
         return out
     }
 
     /**
-     * Subtle high-pass unsharp filter so small scanned letters stay crisp after warping.
+     * Traces strong vertical edge segments (table borders, form columns, chart bars) in the
+     * rotation-corrected thumbnail to detect systematic residual slant (dx / dy).
      */
-    fun applyGentleTextSharpening(source: Bitmap, amount: Float = 0.28f): Bitmap {
+    private fun estimateResidualVerticalShear(
+        luma: IntArray,
+        w: Int,
+        h: Int,
+        rotationDeg: Float
+    ): Float {
+        if (w < 48 || h < 48) return 0f
+        val rad = Math.toRadians(rotationDeg.toDouble())
+        val c = cos(rad).toFloat()
+        val s = sin(rad).toFloat()
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+
+        fun sampleRotatedLuma(rx: Int, ry: Int): Int {
+            val dx = rx - cx
+            val dy = ry - cy
+            val sx = (dx * c + dy * s + cx).roundToInt()
+            val sy = (-dx * s + dy * c + cy).roundToInt()
+            if (sx !in 0 until w || sy !in 0 until h) return 245
+            return luma[sy * w + sx]
+        }
+
+        val slopes = ArrayList<Float>(64)
+        val xStart = w / 10
+        val xEnd = w - xStart
+        val yStart = h / 10
+        val yEnd = h - yStart
+        val segSpan = max(16, h / 10)
+
+        for (y0 in yStart until (yEnd - segSpan) step max(8, segSpan / 2)) {
+            var x = xStart + 2
+            while (x < xEnd - 2) {
+                val gx = abs(sampleRotatedLuma(x + 1, y0) - sampleRotatedLuma(x - 1, y0))
+                val gy = abs(sampleRotatedLuma(x, y0 + 1) - sampleRotatedLuma(x, y0 - 1))
+                if (gx > 34 && gx > gy * 2) {
+                    // Search small horizontal offset at y0 + segSpan for matching strong vertical edge
+                    var bestDx = 0
+                    var bestGrad = 0
+                    val maxShift = (segSpan * 0.22f).roundToInt().coerceAtLeast(3)
+                    for (shift in -maxShift..maxShift) {
+                        val tx = x + shift
+                        if (tx !in 1 until (w - 1)) continue
+                        val g2 = abs(sampleRotatedLuma(tx + 1, y0 + segSpan) - sampleRotatedLuma(tx - 1, y0 + segSpan))
+                        val gy2 = abs(sampleRotatedLuma(tx, y0 + segSpan + 1) - sampleRotatedLuma(tx, y0 + segSpan - 1))
+                        if (g2 > bestGrad && g2 > gy2 * 2) {
+                            bestGrad = g2
+                            bestDx = shift
+                        }
+                    }
+                    if (bestGrad > 34) {
+                        // Verify midpoint continuity so random adjacent letters aren't mistaken for a wall
+                        val midX = x + (bestDx / 2)
+                        val midY = y0 + (segSpan / 2)
+                        val midGx = abs(sampleRotatedLuma(midX + 1, midY) - sampleRotatedLuma(midX - 1, midY))
+                        if (midGx > 28) {
+                            slopes.add(bestDx.toFloat() / segSpan.toFloat())
+                        }
+                    }
+                    x += max(6, w / 28)
+                } else {
+                    x += 2
+                }
+            }
+        }
+        return estimateHorizontalShearCorrection(slopes)
+    }
+
+    /**
+     * Luminance-aware high-pass unsharp filter so small scanned letters stay crisp
+     * after perspective warping without introducing chroma/color noise.
+     */
+    fun applyGentleTextSharpening(source: Bitmap, amount: Float = 0.38f): Bitmap {
         val w = source.width
         val h = source.height
         if (w < 12 || h < 12 || amount <= 0.01f) return copyBitmap(source)
 
         val pixels = IntArray(w * h)
         source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val luma = FloatArray(w * h) { i ->
+            val p = pixels[i]
+            0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)
+        }
         val outPixels = pixels.copyOf()
 
         for (y in 1 until h - 1) {
@@ -355,21 +698,21 @@ object DocumentImageProcessor {
             val prev = row - w
             val next = row + w
             for (x in 1 until w - 1) {
-                val c = pixels[row + x]
-                val u = pixels[prev + x]
-                val d = pixels[next + x]
-                val l = pixels[row + x - 1]
-                val r = pixels[row + x + 1]
-
-                val cr = Color.red(c); val cg = Color.green(c); val cb = Color.blue(c)
-                val avgR = (Color.red(u) + Color.red(d) + Color.red(l) + Color.red(r)) * 0.25f
-                val avgG = (Color.green(u) + Color.green(d) + Color.green(l) + Color.green(r)) * 0.25f
-                val avgB = (Color.blue(u) + Color.blue(d) + Color.blue(l) + Color.blue(r)) * 0.25f
-
-                val nr = (cr + (cr - avgR) * amount).roundToInt().coerceIn(0, 255)
-                val ng = (cg + (cg - avgG) * amount).roundToInt().coerceIn(0, 255)
-                val nb = (cb + (cb - avgB) * amount).roundToInt().coerceIn(0, 255)
-                outPixels[row + x] = Color.rgb(nr, ng, nb)
+                val idx = row + x
+                val c = pixels[idx]
+                val cl = luma[idx]
+                val neighborAvg = (
+                    luma[prev + x] + luma[next + x] +
+                        luma[idx - 1] + luma[idx + 1]
+                    ) * 0.25f
+                val detail = cl - neighborAvg
+                // Mild coring threshold suppresses flat-paper grain while sharpening ink strokes
+                if (abs(detail) < 3.5f) continue
+                val delta = (detail * amount).coerceIn(-48f, 48f)
+                val nr = (Color.red(c) + delta).roundToInt().coerceIn(0, 255)
+                val ng = (Color.green(c) + delta).roundToInt().coerceIn(0, 255)
+                val nb = (Color.blue(c) + delta).roundToInt().coerceIn(0, 255)
+                outPixels[idx] = Color.rgb(nr, ng, nb)
             }
         }
 
@@ -379,31 +722,110 @@ object DocumentImageProcessor {
     }
 
     /**
-     * One-tap on-device scan cleanup: straightens skew and gently sharpens ink edges
-     * so shadow normalization + Auto Magic Color deliver crisp, flat pages.
+     * Pure-Kotlin check determining whether local illumination across document quadrants
+     * varies enough to warrant morphological shadow/crease flattening.
+     */
+    fun shouldApplyShadowCleanup(quadrantMeans: List<Float>, minSpread: Float = 18f, darkThreshold: Float = 182f): Boolean {
+        if (quadrantMeans.isEmpty()) return false
+        val minMean = quadrantMeans.minOrNull() ?: return false
+        val maxMean = quadrantMeans.maxOrNull() ?: return false
+        return (maxMean - minMean) >= minSpread || minMean < darkThreshold
+    }
+
+    private fun detectUnevenLighting(source: Bitmap): Boolean {
+        val w = source.width
+        val h = source.height
+        if (w < 16 || h < 16) return false
+        val gridCols = 4
+        val gridRows = 4
+        val step = max(1, min(w, h) / 36)
+        val sums = DoubleArray(gridCols * gridRows)
+        val counts = IntArray(gridCols * gridRows)
+        var y = 0
+        while (y < h) {
+            val gy = ((y * gridRows) / h).coerceIn(0, gridRows - 1)
+            var x = 0
+            while (x < w) {
+                val p = source.getPixel(x, y)
+                val luma = 0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)
+                val gx = ((x * gridCols) / w).coerceIn(0, gridCols - 1)
+                val tile = gy * gridCols + gx
+                sums[tile] += luma
+                counts[tile]++
+                x += step
+            }
+            y += step
+        }
+        val means = (0 until gridCols * gridRows).mapNotNull { idx ->
+            if (counts[idx] > 0) (sums[idx] / counts[idx]).toFloat() else null
+        }
+        return shouldApplyShadowCleanup(means)
+    }
+
+    /**
+     * Pure-Kotlin helper computing the shadow normalization gain for an estimated local
+     * illumination value, scaled by user-tunable [strength] (0..1).
+     */
+    fun computeShadowRemovalGain(
+        localIllum: Float,
+        targetWhite: Float = 248f,
+        strength: Float = 1f
+    ): Float {
+        val s = strength.coerceIn(0f, 1f)
+        if (s <= 0.01f) return 1f
+        val safeIllum = localIllum.coerceAtLeast(36f)
+        val fullGain = (targetWhite / safeIllum).coerceIn(0.85f, 2.65f)
+        return 1f + (fullGain - 1f) * s
+    }
+
+    /**
+     * Pure-Kotlin helper blending raw and illumination-normalized pixel channels cleanly.
+     */
+    fun blendShadowCleanedChannel(
+        rawChannel: Int,
+        normalizedChannel: Int,
+        strength: Float
+    ): Int {
+        val s = strength.coerceIn(0f, 1f)
+        return (rawChannel + (normalizedChannel - rawChannel) * s).roundToInt().coerceIn(0, 255)
+    }
+
+    /**
+     * One-tap on-device scan cleanup: straightens tilt (up to ±18° using dual-axis text/graphic
+     * projection variance plus residual horizontal shear correction), automatically flattens
+     * detected shadows/uneven lighting, and gently sharpens ink edges for crisp pages.
      */
     fun oneTapFixPerspectiveAndShadows(source: Bitmap): Bitmap {
-        val deskewed = autoDeskewBitmap(source)
-        val sharpened = try {
-            applyGentleTextSharpening(deskewed, amount = 0.26f)
+        val shadowCleaned = if (detectUnevenLighting(source)) {
+            removeShadowsAndCreases(source, strength = 1f)
+        } else {
+            source
+        }
+        val deskewed = try {
+            autoDeskewBitmap(shadowCleaned)
+        } finally {
+            if (shadowCleaned !== source) shadowCleaned.recycle()
+        }
+        return try {
+            applyGentleTextSharpening(deskewed, amount = 0.40f)
         } finally {
             if (deskewed !== source) deskewed.recycle()
         }
-        return sharpened
     }
 
     /**
      * Removes uneven lighting, hand/camera shadows, and paper fold creases on-device
-     * by estimating a smooth morphological background illumination surface and normalizing
-     * each pixel against its local paper brightness.
+     * by estimating a smooth 2-pass morphological background illumination surface and normalizing
+     * each pixel against its local paper brightness while preserving ink chromaticity.
      */
-    fun removeShadowsAndCreases(source: Bitmap): Bitmap {
+    fun removeShadowsAndCreases(source: Bitmap, strength: Float = 1f): Bitmap {
+        val s = strength.coerceIn(0f, 1f)
         val w = source.width
         val h = source.height
-        if (w < 16 || h < 16) return copyBitmap(source)
+        if (w < 16 || h < 16 || s <= 0.01f) return copyBitmap(source)
 
-        // Downscale to coarse illumination grid (~180px max side) for fast background estimation
-        val scale = min(1f, 180f / max(w, h).toFloat())
+        // Downscale to coarse illumination grid (~210px max side) for smooth shadow tracking
+        val scale = min(1f, 210f / max(w, h).toFloat())
         val dw = (w * scale).roundToInt().coerceIn(24, w)
         val dh = (h * scale).roundToInt().coerceIn(24, h)
         val small = if (dw == w && dh == h) source else Bitmap.createScaledBitmap(source, dw, dh, true)
@@ -421,8 +843,8 @@ object DocumentImageProcessor {
             smallB[i] = Color.blue(p)
         }
 
-        // Separable morphological dilation (local max) bridges over dark ink & narrow fold lines
-        val dilRadius = max(5, min(dw, dh) / 16)
+        // Separable morphological dilation (local max) bridges over dark ink & narrow fold creases
+        val dilRadius = max(6, min(dw, dh) / 14)
         val maxHR = IntArray(dw * dh); val maxHG = IntArray(dw * dh); val maxHB = IntArray(dw * dh)
         for (y in 0 until dh) {
             val rowOff = y * dw
@@ -460,11 +882,13 @@ object DocumentImageProcessor {
             }
         }
 
-        // Smooth the illumination surface with a 2-pass separable box blur so transitions are silky
+        // True 2-pass O(W*H) running-sum separable box blur approximates a silky Gaussian surface
         val blurRadius = max(4, dilRadius / 2)
-        smoothChannelInPlace(bgR, dw, dh, blurRadius)
-        smoothChannelInPlace(bgG, dw, dh, blurRadius)
-        smoothChannelInPlace(bgB, dw, dh, blurRadius)
+        repeat(2) {
+            smoothChannelInPlace(bgR, dw, dh, blurRadius)
+            smoothChannelInPlace(bgG, dw, dh, blurRadius)
+            smoothChannelInPlace(bgB, dw, dh, blurRadius)
+        }
 
         val pixels = IntArray(w * h)
         source.getPixels(pixels, 0, w, 0, 0, w, h)
@@ -497,11 +921,26 @@ object DocumentImageProcessor {
                 val estR = (bgR[row0 + x0] * w00 + bgR[row0 + x1] * w10 + bgR[row1 + x0] * w01 + bgR[row1 + x1] * w11).coerceAtLeast(36f)
                 val estG = (bgG[row0 + x0] * w00 + bgG[row0 + x1] * w10 + bgG[row1 + x0] * w01 + bgG[row1 + x1] * w11).coerceAtLeast(36f)
                 val estB = (bgB[row0 + x0] * w00 + bgB[row0 + x1] * w10 + bgB[row1 + x0] * w01 + bgB[row1 + x1] * w11).coerceAtLeast(36f)
+                val estLuma = (0.299f * estR + 0.587f * estG + 0.114f * estB).coerceAtLeast(36f)
 
                 val p = pixels[rowOff + x]
-                val nr = ((Color.red(p) * 246f) / estR).roundToInt().coerceIn(0, 255)
-                val ng = ((Color.green(p) * 246f) / estG).roundToInt().coerceIn(0, 255)
-                val nb = ((Color.blue(p) * 246f) / estB).roundToInt().coerceIn(0, 255)
+                val rawR = Color.red(p)
+                val rawG = Color.green(p)
+                val rawB = Color.blue(p)
+
+                val lumaGain = computeShadowRemovalGain(estLuma, targetWhite = 248f, strength = s)
+                val wbGainR = computeShadowRemovalGain(estR, targetWhite = 248f, strength = s)
+                val wbGainG = computeShadowRemovalGain(estG, targetWhite = 248f, strength = s)
+                val wbGainB = computeShadowRemovalGain(estB, targetWhite = 248f, strength = s)
+
+                // Blend 72% white-balance normalization + 28% neutral luminance gain to preserve ink hue
+                val gainR = wbGainR * 0.72f + lumaGain * 0.28f
+                val gainG = wbGainG * 0.72f + lumaGain * 0.28f
+                val gainB = wbGainB * 0.72f + lumaGain * 0.28f
+
+                val nr = (rawR * gainR).roundToInt().coerceIn(0, 255)
+                val ng = (rawG * gainG).roundToInt().coerceIn(0, 255)
+                val nb = (rawB * gainB).roundToInt().coerceIn(0, 255)
                 pixels[rowOff + x] = Color.rgb(nr, ng, nb)
             }
         }
@@ -512,30 +951,53 @@ object DocumentImageProcessor {
     }
 
     private fun smoothChannelInPlace(data: IntArray, w: Int, h: Int, radius: Int) {
+        if (w <= 0 || h <= 0 || radius <= 0) return
         val temp = IntArray(w * h)
+        // O(W*H) horizontal sliding-window running sum
         for (y in 0 until h) {
             val rowOff = y * w
-            for (x in 0 until w) {
-                var sum = 0
-                var cnt = 0
-                val xStart = max(0, x - radius)
-                val xEnd = min(w - 1, x + radius)
-                for (nx in xStart..xEnd) {
-                    sum += data[rowOff + nx]
+            var sum = 0
+            var cnt = 0
+            val initialEnd = min(w - 1, radius)
+            for (nx in 0..initialEnd) {
+                sum += data[rowOff + nx]
+                cnt++
+            }
+            temp[rowOff] = sum / max(1, cnt)
+            for (x in 1 until w) {
+                val addIdx = x + radius
+                if (addIdx < w) {
+                    sum += data[rowOff + addIdx]
                     cnt++
+                }
+                val remIdx = x - radius - 1
+                if (remIdx >= 0) {
+                    sum -= data[rowOff + remIdx]
+                    cnt--
                 }
                 temp[rowOff + x] = sum / max(1, cnt)
             }
         }
+        // O(W*H) vertical sliding-window running sum
         for (x in 0 until w) {
-            for (y in 0 until h) {
-                var sum = 0
-                var cnt = 0
-                val yStart = max(0, y - radius)
-                val yEnd = min(h - 1, y + radius)
-                for (ny in yStart..yEnd) {
-                    sum += temp[ny * w + x]
+            var sum = 0
+            var cnt = 0
+            val initialEnd = min(h - 1, radius)
+            for (ny in 0..initialEnd) {
+                sum += temp[ny * w + x]
+                cnt++
+            }
+            data[x] = sum / max(1, cnt)
+            for (y in 1 until h) {
+                val addRow = y + radius
+                if (addRow < h) {
+                    sum += temp[addRow * w + x]
                     cnt++
+                }
+                val remRow = y - radius - 1
+                if (remRow >= 0) {
+                    sum -= temp[remRow * w + x]
+                    cnt--
                 }
                 data[y * w + x] = sum / max(1, cnt)
             }
@@ -568,10 +1030,10 @@ object DocumentImageProcessor {
         return applyColorMatrix(source, matrix)
     }
 
-    private fun applyGrayscaleDocument(source: Bitmap): Bitmap {
+    private fun applyGrayscaleDocument(source: Bitmap, thresholdBias: Float = 0f): Bitmap {
         val gray = ColorMatrix().apply { setSaturation(0f) }
-        val contrast = 1.32f
-        val offset = -24f
+        val contrast = (1.32f + thresholdBias * 0.45f).coerceIn(1.05f, 1.65f)
+        val offset = -24f - thresholdBias * 32f
         val enhance = ColorMatrix(
             floatArrayOf(
                 contrast, 0f, 0f, 0f, offset,
@@ -582,6 +1044,113 @@ object DocumentImageProcessor {
         )
         gray.postConcat(enhance)
         return applyColorMatrix(source, gray)
+    }
+
+    /**
+     * Pure-Kotlin soft grayscale thresholding transfer function:
+     * snaps paper background above the adaptive paper threshold to pure white (255),
+     * anchors deep ink to charcoal-black (0..12), and preserves smooth anti-aliased
+     * grayscale midtones (pencil, diagrams, stamps, thin text edges) between them.
+     */
+    fun computeSoftGrayscaleThresholdValue(
+        luma: Int,
+        localBackground: Float,
+        thresholdBias: Float = 0f
+    ): Int {
+        val clampedLuma = luma.coerceIn(0, 255).toFloat()
+        val bg = localBackground.coerceIn(72f, 255f)
+        val bias = thresholdBias.coerceIn(-0.25f, 0.25f)
+        val paperThreshold = (bg * (0.91f + bias * 0.22f)).coerceIn(68f, 246f)
+        val blackFloor = (bg * (0.28f + bias * 0.14f)).coerceIn(8f, paperThreshold - 28f)
+
+        if (clampedLuma >= paperThreshold) return 255
+        if (clampedLuma <= blackFloor) return ((clampedLuma / blackFloor) * 12f).roundToInt().coerceIn(0, 12)
+
+        val t = ((clampedLuma - blackFloor) / (paperThreshold - blackFloor)).coerceIn(0f, 1f)
+        val curved = Math.pow(t.toDouble(), 1.16).toFloat()
+        val sCurve = curved * curved * (3f - 2f * curved)
+        val mapped = 12f + (curved * 0.55f + sCurve * 0.45f) * 243f
+        return mapped.roundToInt().coerceIn(0, 255)
+    }
+
+    /**
+     * Professional Grayscale Thresholding filter:
+     * removes uneven illumination and shadows first, estimates local background luminance via
+     * integral mean over clean neighborhoods, then applies soft grayscale thresholding so paper
+     * becomes spotless white while preserving crisp anti-aliased grayscale ink & tonal details.
+     */
+    private fun applyGrayscaleThresholding(
+        source: Bitmap,
+        alreadyShadowCleaned: Boolean,
+        shadowStrength: Float = 1f,
+        thresholdBias: Float = 0f
+    ): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 8 || h < 8) return applyGrayscaleDocument(source, thresholdBias)
+
+        val effectiveStrength = if (shadowStrength > 0.05f) max(0.85f, shadowStrength) else 0.9f
+        val balanced = if (!alreadyShadowCleaned && w >= 16 && h >= 16) {
+            removeShadowsAndCreases(source, strength = effectiveStrength)
+        } else {
+            source
+        }
+
+        val thresholded = try {
+            val pixels = IntArray(w * h)
+            balanced.getPixels(pixels, 0, w, 0, 0, w, h)
+            val gray = IntArray(w * h)
+            val integral = LongArray(w * h)
+            for (y in 0 until h) {
+                var rowSum = 0L
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val p = pixels[rowOff + x]
+                    val g = (Color.red(p) * 77 + Color.green(p) * 150 + Color.blue(p) * 29) shr 8
+                    gray[rowOff + x] = g
+                    rowSum += g
+                    integral[rowOff + x] = rowSum + if (y > 0) integral[rowOff - w + x] else 0L
+                }
+            }
+
+            val radius = max(12, min(w, h) / 22)
+            for (y in 0 until h) {
+                val y1 = max(0, y - radius)
+                val y2 = min(h - 1, y + radius)
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val x1 = max(0, x - radius)
+                    val x2 = min(w - 1, x + radius)
+                    val count = (x2 - x1 + 1) * (y2 - y1 + 1)
+                    val a = integral[y2 * w + x2]
+                    val b = if (y1 > 0) integral[(y1 - 1) * w + x2] else 0L
+                    val c = if (x1 > 0) integral[y2 * w + (x1 - 1)] else 0L
+                    val d = if (y1 > 0 && x1 > 0) integral[(y1 - 1) * w + (x1 - 1)] else 0L
+                    val localMean = (a - b - c + d).toFloat() / count.toFloat()
+                    // Estimate local paper background slightly above neighborhood mean to prevent darkening near dense text
+                    val localBg = (localMean * 1.07f).coerceIn(145f, 255f)
+                    val outGray = computeSoftGrayscaleThresholdValue(
+                        luma = gray[rowOff + x],
+                        localBackground = localBg,
+                        thresholdBias = thresholdBias
+                    )
+                    pixels[rowOff + x] = Color.rgb(outGray, outGray, outGray)
+                }
+            }
+
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            out
+        } finally {
+            if (balanced !== source) balanced.recycle()
+        }
+
+        if (w < 32 || h < 32) return thresholded
+        return try {
+            applyGentleTextSharpening(thresholded, amount = 0.28f)
+        } finally {
+            thresholded.recycle()
+        }
     }
 
     /**
@@ -652,8 +1221,15 @@ object DocumentImageProcessor {
             val g0 = lut[Color.green(p)]
             val b0 = lut[Color.blue(p)]
             val l = 0.299f * r0 + 0.587f * g0 + 0.114f * b0
-            // Softly brighten near-white paper pixels so shadows fade cleanly
-            val paperBoost = if (l > 175f) 1f + (l - 175f) / 80f * 0.14f * strength else 1f
+            val maxC = max(r0, max(g0, b0))
+            val minC = min(r0, min(g0, b0))
+            val chroma = maxC - minC
+            // Softly brighten near-white neutral paper while preserving colored stamps/signatures
+            val paperBoost = if (l > 172f && chroma < 42) {
+                1f + (l - 172f) / 83f * 0.15f * strength
+            } else {
+                1f
+            }
             val r = ((l + (r0 - l) * satBoost) * paperBoost).roundToInt().coerceIn(0, 255)
             val g = ((l + (g0 - l) * satBoost) * paperBoost).roundToInt().coerceIn(0, 255)
             val b = ((l + (b0 - l) * satBoost) * paperBoost).roundToInt().coerceIn(0, 255)
@@ -666,9 +1242,182 @@ object DocumentImageProcessor {
     }
 
     /**
+     * Magic Color preset: flattens uneven lighting when needed, lifts paper white while keeping
+     * stamps/signatures vibrant, and gently sharpens ink edges for print-ready clarity.
+     */
+    private fun applyMagicColorPreset(
+        source: Bitmap,
+        alreadyShadowCleaned: Boolean,
+        shadowStrength: Float = 0.9f
+    ): Bitmap {
+        val balanced = if (!alreadyShadowCleaned && source.width >= 32 && source.height >= 32) {
+            val s = if (detectUnevenLighting(source)) max(0.92f, shadowStrength) else min(0.65f, shadowStrength.coerceAtLeast(0.55f))
+            removeShadowsAndCreases(source, strength = s)
+        } else {
+            source
+        }
+        val colored = try {
+            applyAutoMagicColor(balanced, strength = 1.12f)
+        } finally {
+            if (balanced !== source) balanced.recycle()
+        }
+        if (source.width < 64 || source.height < 64) return colored
+        return try {
+            applyGentleTextSharpening(colored, amount = 0.34f)
+        } finally {
+            colored.recycle()
+        }
+    }
+
+    /**
+     * Pure-Kotlin pixel classifier for B&W Magic Color: combines Sauvola variance-aware
+     * adaptive thresholding with smooth anti-aliased edge transition and flat-paper noise suppression.
+     * Returns grayscale luminance (10..255).
+     */
+    fun computeBwMagicColorPixel(
+        luma: Int,
+        localMean: Float,
+        localStdDev: Float,
+        thresholdBias: Float = 0f
+    ): Int {
+        val g = luma.coerceIn(0, 255).toFloat()
+        val bias = thresholdBias.coerceIn(-0.25f, 0.25f)
+        // Suppress smooth textureless background smudges before thresholding
+        if (localStdDev < 4.5f && g > localMean * (0.78f - bias * 0.25f) && g > 85f) {
+            return 255
+        }
+        val sauvola = computeSauvolaThreshold(localMean = localMean, localStdDev = localStdDev, k = 0.22f)
+        val effThreshold = (sauvola + bias * 60f).coerceIn(28f, 238f)
+        val softBand = (localStdDev * 0.34f).coerceIn(6f, 18f)
+        val whiteCutoff = (effThreshold + softBand * 0.45f).coerceAtMost(250f)
+        val blackCutoff = (effThreshold - softBand * 0.85f).coerceAtLeast(8f)
+
+        if (g >= whiteCutoff) return 255
+        if (g <= blackCutoff) return 12
+        val t = ((g - blackCutoff) / max(1f, whiteCutoff - blackCutoff)).coerceIn(0f, 1f)
+        val smooth = t * t * (3f - 2f * t)
+        return (12f + smooth * 243f).roundToInt().coerceIn(12, 255)
+    }
+
+    /**
+     * B&W Magic Color preset: flattens shadows and paper gradients, applies Sauvola variance-aware
+     * adaptive thresholding with soft anti-aliased glyph edges so letters never appear jagged,
+     * and sharpens strokes for razor-sharp print-grade monochrome clarity.
+     */
+    private fun applyBwMagicColor(
+        source: Bitmap,
+        alreadyShadowCleaned: Boolean,
+        shadowStrength: Float = 1f,
+        thresholdBias: Float = 0f
+    ): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 8 || h < 8) return applyAdaptiveThresholdBw(source, highContrast = true, thresholdBias = thresholdBias)
+
+        val effectiveStrength = if (shadowStrength > 0.05f) max(0.85f, shadowStrength) else 0.9f
+        val balanced = if (!alreadyShadowCleaned && w >= 16 && h >= 16) {
+            removeShadowsAndCreases(source, strength = effectiveStrength)
+        } else {
+            source
+        }
+
+        val magicBw = try {
+            val pixels = IntArray(w * h)
+            balanced.getPixels(pixels, 0, w, 0, 0, w, h)
+            val gray = IntArray(w * h) { i ->
+                val p = pixels[i]
+                (Color.red(p) * 77 + Color.green(p) * 150 + Color.blue(p) * 29) shr 8
+            }
+
+            val integral = LongArray(w * h)
+            val integralSq = DoubleArray(w * h)
+            for (y in 0 until h) {
+                var rowSum = 0L
+                var rowSqSum = 0.0
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val g = gray[rowOff + x]
+                    rowSum += g
+                    rowSqSum += g.toDouble() * g.toDouble()
+                    val up = if (y > 0) integral[rowOff - w + x] else 0L
+                    val upSq = if (y > 0) integralSq[rowOff - w + x] else 0.0
+                    integral[rowOff + x] = rowSum + up
+                    integralSq[rowOff + x] = rowSqSum + upSq
+                }
+            }
+
+            val radius = max(12, min(w, h) / 24)
+            for (y in 0 until h) {
+                val y1 = max(0, y - radius)
+                val y2 = min(h - 1, y + radius)
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val x1 = max(0, x - radius)
+                    val x2 = min(w - 1, x + radius)
+                    val count = ((x2 - x1 + 1) * (y2 - y1 + 1)).toFloat()
+
+                    val a = integral[y2 * w + x2]
+                    val b = if (y1 > 0) integral[(y1 - 1) * w + x2] else 0L
+                    val c = if (x1 > 0) integral[y2 * w + (x1 - 1)] else 0L
+                    val d = if (y1 > 0 && x1 > 0) integral[(y1 - 1) * w + (x1 - 1)] else 0L
+                    val mean = (a - b - c + d).toFloat() / count
+
+                    val aSq = integralSq[y2 * w + x2]
+                    val bSq = if (y1 > 0) integralSq[(y1 - 1) * w + x2] else 0.0
+                    val cSq = if (x1 > 0) integralSq[y2 * w + (x1 - 1)] else 0.0
+                    val dSq = if (y1 > 0 && x1 > 0) integralSq[(y1 - 1) * w + (x1 - 1)] else 0.0
+                    val meanSq = (aSq - bSq - cSq + dSq) / count.toDouble()
+                    val variance = (meanSq - mean.toDouble() * mean.toDouble()).coerceAtLeast(0.0)
+                    val stdDev = kotlin.math.sqrt(variance).toFloat()
+
+                    val pxGray = computeBwMagicColorPixel(
+                        luma = gray[rowOff + x],
+                        localMean = mean,
+                        localStdDev = stdDev,
+                        thresholdBias = thresholdBias
+                    )
+                    pixels[rowOff + x] = Color.rgb(pxGray, pxGray, pxGray)
+                }
+            }
+
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            out
+        } finally {
+            if (balanced !== source) balanced.recycle()
+        }
+
+        if (w < 32 || h < 32) return magicBw
+        return try {
+            applyGentleTextSharpening(magicBw, amount = 0.25f)
+        } finally {
+            magicBw.recycle()
+        }
+    }
+
+    /**
+     * Pure threshold decision used by adaptive B&W presets (standard and high-contrast).
+     */
+    fun computeBwInkDecision(
+        luma: Int,
+        localMean: Float,
+        highContrast: Boolean,
+        thresholdBias: Float = 0f
+    ): Boolean {
+        val bias = thresholdBias.coerceIn(-0.25f, 0.25f)
+        val tFactor = ((if (highContrast) 0.90f else 0.86f) + bias * 0.24f).coerceIn(0.72f, 0.98f)
+        val maxInkLuma = ((if (highContrast) 205 else 185) + (bias * 60f).roundToInt()).coerceIn(130, 235)
+        return luma < localMean * tFactor && luma < maxInkLuma
+    }
+
+    /**
      * Bradley-Roth integral-image local adaptive threshold for crisp shadow-free B&W documents.
      */
-    private fun applyAdaptiveThresholdBw(source: Bitmap): Bitmap {
+    private fun applyAdaptiveThresholdBw(
+        source: Bitmap,
+        highContrast: Boolean = false,
+        thresholdBias: Float = 0f
+    ): Bitmap {
         val w = source.width
         val h = source.height
         val pixels = IntArray(w * h)
@@ -689,8 +1438,8 @@ object DocumentImageProcessor {
             }
         }
 
-        val radius = max(12, min(w, h) / 28)
-        val tFactor = 0.86f // Pixels < 86% of local mean become crisp dark ink
+        val radius = max(12, min(w, h) / (if (highContrast) 24 else 28))
+        val inkColor = if (highContrast) Color.BLACK else Color.rgb(18, 22, 28)
 
         for (y in 0 until h) {
             val y1 = max(0, y - radius)
@@ -707,8 +1456,8 @@ object DocumentImageProcessor {
                 val sum = a - b - c + d
                 val localMean = sum.toFloat() / count.toFloat()
                 val valG = gray[rowOff + x]
-                pixels[rowOff + x] = if (valG < localMean * tFactor && valG < 185) {
-                    Color.rgb(18, 22, 28)
+                pixels[rowOff + x] = if (computeBwInkDecision(valG, localMean, highContrast, thresholdBias)) {
+                    inkColor
                 } else {
                     Color.WHITE
                 }
@@ -720,11 +1469,298 @@ object DocumentImageProcessor {
         return out
     }
 
+    /**
+     * Pure-Kotlin Sauvola local adaptive threshold calculation:
+     * T = mean * (1 + k * ((stdDev / R) - 1)).
+     * Ideal for separating faint ink from grainy, shadowed, low-light paper backgrounds.
+     */
+    fun computeSauvolaThreshold(
+        localMean: Float,
+        localStdDev: Float,
+        k: Float = 0.24f,
+        r: Float = 128f
+    ): Float {
+        val safeR = r.coerceAtLeast(1f)
+        return (localMean * (1f + k * ((localStdDev / safeR) - 1f))).coerceIn(0f, 255f)
+    }
+
+    /**
+     * Pure-Kotlin gamma exponent tailored for rescuing under-exposed document photos
+     * without clipping bright paper highlights.
+     */
+    fun computeLowLightGamma(meanLuma: Float): Float {
+        val m = meanLuma.coerceIn(0f, 255f)
+        return when {
+            m < 75f -> 0.54f
+            m < 110f -> 0.66f
+            m < 145f -> 0.78f
+            m < 175f -> 0.88f
+            else -> 0.96f
+        }
+    }
+
+    /**
+     * Pure-Kotlin recommendation for EnhanceScreen's brightness and contrast sliders based on
+     * measured scene luminance. Output stays strictly within EnhancePresetHelpers bounds.
+     */
+    fun computeRecommendedLowLightSliders(meanLuma: Float): Pair<Float, Float> {
+        val m = meanLuma.coerceIn(0f, 255f)
+        val brightness = ((178f - m) / 360f).coerceIn(0f, 0.32f)
+        val contrast = when {
+            m < 85f -> 1.38f
+            m < 120f -> 1.30f
+            m < 155f -> 1.22f
+            else -> 1.12f
+        }.coerceIn(0.65f, 1.55f)
+        return brightness to contrast
+    }
+
+    /**
+     * Samples the bitmap on a fast grid to return average perceptual luminance (0..255).
+     */
+    fun measureMeanLuminance(source: Bitmap): Float {
+        return analyzeDocumentImageMetrics(source).meanLuma
+    }
+
+    /**
+     * Samples the bitmap in a single fast grid pass to estimate luminance, contrast spread,
+     * border-to-center shadow gradient, and colorful pixel coverage for auto filter suggestion.
+     */
+    fun analyzeDocumentImageMetrics(source: Bitmap): DocumentImageMetrics {
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) {
+            return DocumentImageMetrics(meanLuma = 200f, lumaStdDev = 55f, shadowGradient = 6f, colorfulRatio = 0.05f)
+        }
+        val step = max(1, min(w, h) / 36)
+        var sum = 0.0
+        var sumSq = 0.0
+        var count = 0
+        var colorfulCount = 0
+        var centerSum = 0.0
+        var centerCount = 0
+        var borderSum = 0.0
+        var borderCount = 0
+
+        val centerLeft = w * 0.25f
+        val centerRight = w * 0.75f
+        val centerTop = h * 0.25f
+        val centerBottom = h * 0.75f
+
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val p = source.getPixel(x, y)
+                val r = Color.red(p)
+                val g = Color.green(p)
+                val b = Color.blue(p)
+                val luma = 0.299 * r + 0.587 * g + 0.114 * b
+                sum += luma
+                sumSq += luma * luma
+                count++
+
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                if (maxC - minC >= 28 && maxC >= 45) {
+                    colorfulCount++
+                }
+
+                if (x >= centerLeft && x <= centerRight && y >= centerTop && y <= centerBottom) {
+                    centerSum += luma
+                    centerCount++
+                } else {
+                    borderSum += luma
+                    borderCount++
+                }
+                x += step
+            }
+            y += step
+        }
+        if (count == 0) {
+            return DocumentImageMetrics(meanLuma = 200f, lumaStdDev = 55f, shadowGradient = 6f, colorfulRatio = 0.05f)
+        }
+        val mean = (sum / count).toFloat()
+        val variance = ((sumSq / count) - (mean.toDouble() * mean.toDouble())).coerceAtLeast(0.0)
+        val stdDev = sqrt(variance).toFloat()
+        val centerMean = if (centerCount > 0) (centerSum / centerCount).toFloat() else mean
+        val borderMean = if (borderCount > 0) (borderSum / borderCount).toFloat() else mean
+        val shadowGradient = abs(centerMean - borderMean)
+        val colorfulRatio = colorfulCount.toFloat() / count.toFloat()
+        return DocumentImageMetrics(
+            meanLuma = mean,
+            lumaStdDev = stdDev,
+            shadowGradient = shadowGradient,
+            colorfulRatio = colorfulRatio
+        )
+    }
+
+    /**
+     * Mild 3x3 luminance-preserving box smoothing to suppress low-light ISO speckles before binarizing.
+     */
+    private fun smoothGrayForLowLight(gray: IntArray, w: Int, h: Int): IntArray {
+        if (w < 4 || h < 4) return gray
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+            val y0 = max(0, y - 1)
+            val y1 = min(h - 1, y + 1)
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val x0 = max(0, x - 1)
+                val x1 = min(w - 1, x + 1)
+                var sum = 0
+                var cnt = 0
+                for (ny in y0..y1) {
+                    val nr = ny * w
+                    for (nx in x0..x1) {
+                        sum += gray[nr + nx]
+                        cnt++
+                    }
+                }
+                // Weighted blend keeps crisp letter edges while calming single-pixel sensor grain
+                out[rowOff + x] = (gray[rowOff + x] * 2 + (sum / max(1, cnt))) / 3
+            }
+        }
+        return out
+    }
+
+    /**
+     * Low-light adaptive Sauvola binarization using integral mean & variance images.
+     * Flattens uneven shadow falloff first, suppresses ISO grain, then applies Sauvola thresholding
+     * so dim, noisy document photos render razor-sharp black ink on crisp white paper.
+     */
+    private fun applyLowLightSauvolaThreshold(
+        source: Bitmap,
+        alreadyShadowCleaned: Boolean,
+        thresholdBias: Float = 0f
+    ): Bitmap {
+        val balanced = if (!alreadyShadowCleaned && source.width >= 32 && source.height >= 32) {
+            removeShadowsAndCreases(source)
+        } else {
+            source
+        }
+        return try {
+            val w = balanced.width
+            val h = balanced.height
+            val pixels = IntArray(w * h)
+            balanced.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            val rawGray = IntArray(w * h) { i ->
+                val p = pixels[i]
+                (Color.red(p) * 77 + Color.green(p) * 150 + Color.blue(p) * 29) shr 8
+            }
+            val gray = smoothGrayForLowLight(rawGray, w, h)
+
+            val integral = LongArray(w * h)
+            val integralSq = DoubleArray(w * h)
+            for (y in 0 until h) {
+                var rowSum = 0L
+                var rowSqSum = 0.0
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val g = gray[rowOff + x]
+                    rowSum += g
+                    rowSqSum += g.toDouble() * g.toDouble()
+                    val up = if (y > 0) integral[rowOff - w + x] else 0L
+                    val upSq = if (y > 0) integralSq[rowOff - w + x] else 0.0
+                    integral[rowOff + x] = rowSum + up
+                    integralSq[rowOff + x] = rowSqSum + upSq
+                }
+            }
+
+            val bias = thresholdBias.coerceIn(-0.25f, 0.25f)
+            val radius = max(14, min(w, h) / 22)
+            for (y in 0 until h) {
+                val y1 = max(0, y - radius)
+                val y2 = min(h - 1, y + radius)
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val x1 = max(0, x - radius)
+                    val x2 = min(w - 1, x + radius)
+                    val count = ((x2 - x1 + 1) * (y2 - y1 + 1)).toFloat()
+
+                    val a = integral[y2 * w + x2]
+                    val b = if (y1 > 0) integral[(y1 - 1) * w + x2] else 0L
+                    val c = if (x1 > 0) integral[y2 * w + (x1 - 1)] else 0L
+                    val d = if (y1 > 0 && x1 > 0) integral[(y1 - 1) * w + (x1 - 1)] else 0L
+                    val mean = (a - b - c + d).toFloat() / count
+
+                    val aSq = integralSq[y2 * w + x2]
+                    val bSq = if (y1 > 0) integralSq[(y1 - 1) * w + x2] else 0.0
+                    val cSq = if (x1 > 0) integralSq[y2 * w + (x1 - 1)] else 0.0
+                    val dSq = if (y1 > 0 && x1 > 0) integralSq[(y1 - 1) * w + (x1 - 1)] else 0.0
+                    val meanSq = (aSq - bSq - cSq + dSq) / count.toDouble()
+                    val variance = (meanSq - mean.toDouble() * mean.toDouble()).coerceAtLeast(0.0)
+                    val stdDev = kotlin.math.sqrt(variance).toFloat()
+
+                    val thresh = (computeSauvolaThreshold(localMean = mean, localStdDev = stdDev, k = 0.24f) + bias * 55f)
+                        .coerceIn(15f, 240f)
+                    val g = gray[rowOff + x]
+                    // Ignore flat featureless noise patches where stdDev is tiny
+                    val isInk = stdDev > 6.5f && g < thresh && g < (210 + (bias * 40f).roundToInt())
+                    pixels[rowOff + x] = if (isInk) Color.rgb(12, 16, 22) else Color.WHITE
+                }
+            }
+
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            out
+        } finally {
+            if (balanced !== source) balanced.recycle()
+        }
+    }
+
+    /**
+     * Low-light color enhancement: flattens dark lighting gradients, applies an adaptive shadow-lifting
+     * gamma curve that preserves ink and colored stamps, and finishes with gentle unsharp clarity.
+     */
+    private fun applyNightEnhanceColor(source: Bitmap, alreadyShadowCleaned: Boolean): Bitmap {
+        val balanced = if (!alreadyShadowCleaned && source.width >= 32 && source.height >= 32) {
+            removeShadowsAndCreases(source)
+        } else {
+            source
+        }
+        val lifted = try {
+            val w = balanced.width
+            val h = balanced.height
+            val meanLuma = measureMeanLuminance(balanced)
+            val gamma = computeLowLightGamma(meanLuma)
+            val lut = IntArray(256) { v ->
+                val norm = (v / 255.0)
+                val curved = Math.pow(norm, gamma.toDouble()).toFloat()
+                // Soft highlight-preserving S-contrast
+                val polished = (curved * 0.85f) + (curved * curved * (3f - 2f * curved) * 0.15f)
+                (polished * 255f).roundToInt().coerceIn(0, 255)
+            }
+            val pixels = IntArray(w * h)
+            balanced.getPixels(pixels, 0, w, 0, 0, w, h)
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                pixels[i] = Color.rgb(
+                    lut[Color.red(p)],
+                    lut[Color.green(p)],
+                    lut[Color.blue(p)]
+                )
+            }
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            out
+        } finally {
+            if (balanced !== source) balanced.recycle()
+        }
+        if (lifted.width < 32 || lifted.height < 32) return lifted
+        return try {
+            applyGentleTextSharpening(lifted, amount = 0.34f)
+        } finally {
+            lifted.recycle()
+        }
+    }
+
     fun saveBitmapAsJpeg(
         bitmap: Bitmap,
         directory: File,
         prefix: String = "scan",
-        quality: Int = 90
+        quality: Int = 95
     ): File {
         directory.mkdirs()
         val file = File(directory, "${prefix}_${UUID.randomUUID()}.jpg")
@@ -751,7 +1787,8 @@ object DocumentImageProcessor {
         if (path.isNullOrBlank()) return
         try {
             File(path).delete()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("DocumentImageProcessor", "Failed to delete file safely: $path", e)
         }
     }
 }

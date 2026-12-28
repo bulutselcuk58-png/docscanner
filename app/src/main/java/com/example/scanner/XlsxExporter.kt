@@ -1,6 +1,7 @@
 package com.example.scanner
 
 import android.content.Context
+import com.example.core.CrashGuard
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -44,21 +45,27 @@ object XlsxExporter {
             .take(31)
             .ifBlank { "Tablo" }
 
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zos ->
-            writeZipString(zos, "[Content_Types].xml", buildContentTypesXml())
-            writeZipString(zos, "_rels/.rels", buildRootRelsXml())
-            writeZipString(zos, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml())
-            writeZipString(zos, "xl/workbook.xml", buildWorkbookXml(sheetName))
-            writeZipString(zos, "xl/styles.xml", buildStylesXml())
-            writeZipString(
-                zos,
-                "xl/worksheets/sheet1.xml",
-                buildWorksheetXml(
-                    headers = if (hasHeaders) normalizedHeaders else emptyList(),
-                    rows = normalizedRows,
-                    colCount = colCount
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zos ->
+                writeZipString(zos, "[Content_Types].xml", buildContentTypesXml())
+                writeZipString(zos, "_rels/.rels", buildRootRelsXml())
+                writeZipString(zos, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml())
+                writeZipString(zos, "xl/workbook.xml", buildWorkbookXml(sheetName))
+                writeZipString(zos, "xl/styles.xml", buildStylesXml())
+                writeZipString(
+                    zos,
+                    "xl/worksheets/sheet1.xml",
+                    buildWorksheetXml(
+                        headers = if (hasHeaders) normalizedHeaders else emptyList(),
+                        rows = normalizedRows,
+                        colCount = colCount
+                    )
                 )
-            )
+            }
+        } catch (e: Throwable) {
+            runCatching { outFile.delete() }
+            CrashGuard.recordException(context, "XLSX Dışa Aktarma", e)
+            throw e
         }
 
         return outFile

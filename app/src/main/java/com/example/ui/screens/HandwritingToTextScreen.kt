@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +30,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckBox
@@ -39,12 +42,10 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.EventAvailable
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.TextSnippet
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,21 +63,38 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Close
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.scanner.HandwritingTaskItem
 import com.example.scanner.TaskPriority
+import com.example.ui.components.computeTextStats
+import com.example.ui.components.countTurkishSearchMatches
+import com.example.ui.components.filterMatchingLinesTurkish
+import com.example.ui.components.formatTextStatsChip
 import com.example.viewmodel.HandwritingUiState
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -101,11 +119,25 @@ fun HandwritingToTextScreen(
     onSaveChecklistToDocument: () -> Unit = {},
     onBuildSummaryText: () -> String = { "" }
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
+    var lastPickedUri by remember { mutableStateOf<Uri?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    val textStats = remember(state.cleanText) { computeTextStats(state.cleanText) }
+    val searchMatchCount = remember(state.cleanText, searchQuery) {
+        countTurkishSearchMatches(state.cleanText, searchQuery)
+    }
+    val matchingLines = remember(state.cleanText, searchQuery) {
+        filterMatchingLinesTurkish(state.cleanText, searchQuery)
+    }
     val pickMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) onPickImageUri(uri)
+        if (uri != null) {
+            lastPickedUri = uri
+            onPickImageUri(uri)
+        }
     }
 
     BackHandler { onBack() }
@@ -149,7 +181,9 @@ fun HandwritingToTextScreen(
                                 } else {
                                     state.cleanText
                                 }
-                                clipboard.setText(AnnotatedString(text))
+                                clipboardScope.launch {
+                                    safeCopyPlainText(context, clipboard, "El yazısı metni", text, "El Yazısı Kopyalama")
+                                }
                                 onNotifyCopied()
                             },
                             modifier = Modifier.testTag("handwriting_copy_action")
@@ -233,8 +267,11 @@ fun HandwritingToTextScreen(
 
                             OutlinedButton(
                                 onClick = {
-                                    pickMediaLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = pickMediaLauncher,
+                                        input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        source = "El Yazısı Görsel Seç"
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -295,21 +332,58 @@ fun HandwritingToTextScreen(
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                Text(
-                                    text = state.errorMessage,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        text = state.errorMessage,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val retryUri = lastPickedUri
+                                            if (retryUri != null) {
+                                                onPickImageUri(retryUri)
+                                            } else {
+                                                safeLaunchActivityResult(
+                                                    context = context,
+                                                    launcher = pickMediaLauncher,
+                                                    input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                    source = "El Yazısı Görsel Değiştir"
+                                                )
+                                            }
+                                        },
+                                        enabled = !state.isLoading,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("handwriting_retry_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (lastPickedUri != null) "Tekrar Dene" else "Görsel Seç")
+                                    }
+                                }
                             }
                         }
                     }
@@ -365,6 +439,91 @@ fun HandwritingToTextScreen(
                                         .fillMaxWidth()
                                         .testTag("handwriting_title_input")
                                 )
+
+                                // Word / character / line stats chip
+                                if (textStats.charCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                        modifier = Modifier.testTag("handwriting_text_stats_chip")
+                                    ) {
+                                        Text(
+                                            text = formatTextStatsChip(textStats),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+
+                                // Turkish-aware in-text search
+                                if (state.cleanText.isNotBlank()) {
+                                    OutlinedTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        placeholder = { Text("Metin içinde ara...") },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Search, contentDescription = null)
+                                        },
+                                        trailingIcon = {
+                                            if (searchQuery.isNotEmpty()) {
+                                                IconButton(
+                                                    onClick = { searchQuery = "" },
+                                                    modifier = Modifier.testTag("handwriting_search_clear_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                                }
+                                            }
+                                        },
+                                        supportingText = if (searchQuery.isNotBlank()) {
+                                            {
+                                                Text(
+                                                    if (searchMatchCount > 0) {
+                                                        "$searchMatchCount eşleşme • ${matchingLines.size} satır"
+                                                    } else {
+                                                        "Eşleşme bulunamadı"
+                                                    }
+                                                )
+                                            }
+                                        } else null,
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("handwriting_search_input")
+                                    )
+
+                                    if (searchQuery.isNotBlank() && matchingLines.isNotEmpty()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Eşleşen Satırlar (${matchingLines.size})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                matchingLines.take(5).forEach { line ->
+                                                    Text(
+                                                        text = "• $line",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 OutlinedTextField(
                                     value = state.cleanText,
                                     onValueChange = onTextChange,
@@ -419,7 +578,9 @@ fun HandwritingToTextScreen(
                                             onClick = {
                                                 val txt = onBuildSummaryText()
                                                 if (txt.isNotBlank()) {
-                                                    clipboard.setText(AnnotatedString(txt))
+                                                    clipboardScope.launch {
+                                                        safeCopyPlainText(context, clipboard, "Özet", txt, "El Yazısı Özet Kopyalama")
+                                                    }
                                                     onNotifyCopied()
                                                 }
                                             },
@@ -885,7 +1046,7 @@ fun HandwritingToTextScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.HelpOutline,
+                                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.tertiary,
                                             modifier = Modifier.size(18.dp)
@@ -903,8 +1064,26 @@ fun HandwritingToTextScreen(
                                     ) {
                                         state.uncertainWords.forEach { word ->
                                             SuggestionChip(
-                                                onClick = {},
-                                                label = { Text(word) }
+                                                onClick = {
+                                                    clipboardScope.launch {
+                                                        safeCopyPlainText(
+                                                            context = context,
+                                                            clipboard = clipboard,
+                                                            label = "El Yazısı Kelime",
+                                                            text = word,
+                                                            source = "El Yazısı Belirsiz Kelime Kopyalama",
+                                                            onSuccess = {
+                                                                android.widget.Toast.makeText(
+                                                                    context,
+                                                                    "\"$word\" kopyalandı",
+                                                                    android.widget.Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
+                                                        )
+                                                    }
+                                                },
+                                                label = { Text(word) },
+                                                modifier = Modifier.testTag("handwriting_uncertain_word_chip")
                                             )
                                         }
                                     }
@@ -947,7 +1126,7 @@ fun HandwritingToTextScreen(
                                         .testTag("handwriting_share_txt_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.TextSnippet,
+                                        imageVector = Icons.AutoMirrored.Rounded.TextSnippet,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )

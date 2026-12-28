@@ -211,3 +211,127 @@ fun matchesDocumentTurkishQuery(
         normalizeTurkishSearch(merchant).contains(foldedQuery)
 }
 
+/**
+ * Highlights all Turkish case- and diacritic-insensitive matches of [query] inside [title].
+ */
+fun buildHighlightedTitleAnnotatedString(
+    title: String,
+    query: String,
+    highlightColor: Color,
+    highlightBg: Color
+): AnnotatedString {
+    val cleanQuery = query.trim()
+    if (cleanQuery.isEmpty() || title.isEmpty()) {
+        return AnnotatedString(title)
+    }
+    val ranges = findTurkishMatchRanges(sourceText = title, query = cleanQuery, maxMatches = 20)
+    if (ranges.isEmpty()) {
+        return AnnotatedString(title)
+    }
+    return buildAnnotatedString {
+        append(title)
+        ranges.forEach { range ->
+            val s = range.first.coerceIn(0, length)
+            val e = (range.last + 1).coerceIn(0, length)
+            if (s < e) {
+                addStyle(
+                    style = SpanStyle(
+                        fontWeight = FontWeight.Bold,
+                        color = highlightColor,
+                        background = highlightBg
+                    ),
+                    start = s,
+                    end = e
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Resolves the best highlighted search match snippet for a document card:
+ * 1) OCR extracted text window if matched,
+ * 2) Receipt merchant if matched,
+ * 3) First matching tag if matched.
+ */
+fun resolveGridSearchSnippet(
+    extractedText: String,
+    tags: String,
+    merchant: String,
+    query: String,
+    highlightColor: Color,
+    highlightBg: Color,
+    ocrOnly: Boolean = false
+): AnnotatedString? {
+    val cleanQuery = query.trim()
+    if (cleanQuery.isEmpty()) return null
+
+    buildTurkishOcrSearchSnippet(
+        extractedText = extractedText,
+        query = cleanQuery,
+        highlightColor = highlightColor,
+        highlightBg = highlightBg
+    )?.let { return it }
+
+    if (ocrOnly) return null
+
+    val cleanMerchant = merchant.trim()
+    if (cleanMerchant.isNotEmpty() && findTurkishMatchRanges(cleanMerchant, cleanQuery, maxMatches = 1).isNotEmpty()) {
+        return buildHighlightedFieldSnippet(
+            prefix = "Firma • ",
+            value = cleanMerchant,
+            query = cleanQuery,
+            highlightColor = highlightColor,
+            highlightBg = highlightBg
+        )
+    }
+
+    val matchingTag = tags.split(",")
+        .map { it.trim() }
+        .firstOrNull { it.isNotEmpty() && findTurkishMatchRanges(it, cleanQuery, maxMatches = 1).isNotEmpty() }
+    if (matchingTag != null) {
+        return buildHighlightedFieldSnippet(
+            prefix = "Etiket • #",
+            value = matchingTag,
+            query = cleanQuery,
+            highlightColor = highlightColor,
+            highlightBg = highlightBg
+        )
+    }
+
+    return null
+}
+
+private fun buildHighlightedFieldSnippet(
+    prefix: String,
+    value: String,
+    query: String,
+    highlightColor: Color,
+    highlightBg: Color
+): AnnotatedString = buildAnnotatedString {
+    append(prefix)
+    addStyle(
+        style = SpanStyle(fontWeight = FontWeight.SemiBold, color = highlightColor),
+        start = 0,
+        end = prefix.length
+    )
+    append(value)
+    val ranges = findTurkishMatchRanges(value, query, maxMatches = 10)
+    ranges.forEach { range ->
+        val s = (prefix.length + range.first).coerceIn(prefix.length, length)
+        val e = (prefix.length + range.last + 1).coerceIn(prefix.length, length)
+        if (s < e) {
+            addStyle(
+                style = SpanStyle(
+                    fontWeight = FontWeight.Bold,
+                    color = highlightColor,
+                    background = highlightBg
+                ),
+                start = s,
+                end = e
+            )
+        }
+    }
+}
+
+

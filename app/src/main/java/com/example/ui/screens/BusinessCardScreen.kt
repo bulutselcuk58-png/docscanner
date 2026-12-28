@@ -6,16 +6,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -25,13 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Business
 import android.net.Uri
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ContactPhone
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
@@ -39,8 +44,11 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,20 +65,33 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.CrashGuard
+import com.example.core.safeCopyPlainText
+import com.example.core.safeStartActivity
 import com.example.scanner.AiBusinessCardData
+import com.example.ui.components.formatBusinessCardForCopy
+import com.example.ui.components.validateBusinessCardDraft
 import com.example.viewmodel.BusinessCardUiState
+import kotlinx.coroutines.launch
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BusinessCardScreen(
     state: BusinessCardUiState,
@@ -78,18 +99,26 @@ fun BusinessCardScreen(
     onPickImageUri: (android.net.Uri) -> Unit,
     onUpdateDraft: (AiBusinessCardData) -> Unit,
     onShareVcf: (AiBusinessCardData) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    onRetry: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    var lastPickedUri by remember { mutableStateOf<Uri?>(null) }
 
     val pickMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) onPickImageUri(uri)
+        if (uri != null) {
+            lastPickedUri = uri
+            onPickImageUri(uri)
+        }
     }
 
     val draft = state.data
+    val validationWarnings = remember(draft) { validateBusinessCardDraft(draft) }
 
     BackHandler { onBack() }
 
@@ -192,8 +221,11 @@ fun BusinessCardScreen(
 
                     Button(
                         onClick = {
-                            pickMediaLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = pickMediaLauncher,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Kartvizit Görsel Seç"
                             )
                         },
                         enabled = !state.isLoading,
@@ -228,12 +260,8 @@ fun BusinessCardScreen(
                         icon = Icons.Rounded.Call,
                         enabled = primaryPhone.isNotBlank(),
                         onClick = {
-                            try {
-                                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(primaryPhone)}"))
-                                context.startActivity(dialIntent)
-                            } catch (_: Exception) {
-                                onNotify("Arama uygulaması açılamadı.")
-                            }
+                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(primaryPhone)}"))
+                            safeStartActivity(context, dialIntent, "Kartvizit Arama", "Arama uygulaması açılamadı.")
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -244,12 +272,8 @@ fun BusinessCardScreen(
                         icon = Icons.Rounded.Email,
                         enabled = cleanEmail.isNotBlank(),
                         onClick = {
-                            try {
-                                val mailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(cleanEmail)}"))
-                                context.startActivity(mailIntent)
-                            } catch (_: Exception) {
-                                onNotify("E-posta uygulaması açılamadı.")
-                            }
+                            val mailIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(cleanEmail)}"))
+                            safeStartActivity(context, mailIntent, "Kartvizit E-posta", "E-posta uygulaması açılamadı.")
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -257,7 +281,7 @@ fun BusinessCardScreen(
                     )
                     QuickContactActionButton(
                         label = "WhatsApp",
-                        icon = Icons.Rounded.Chat,
+                        icon = Icons.AutoMirrored.Rounded.Chat,
                         enabled = primaryPhone.isNotBlank(),
                         onClick = {
                             val digits = primaryPhone.filter { it.isDigit() }
@@ -268,12 +292,8 @@ fun BusinessCardScreen(
                                 digits.length == 10 && digits.startsWith("5") -> "90$digits"
                                 else -> digits
                             }
-                            try {
-                                val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waNumber"))
-                                context.startActivity(waIntent)
-                            } catch (_: Exception) {
-                                onNotify("WhatsApp açılamadı.")
-                            }
+                            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waNumber"))
+                            safeStartActivity(context, waIntent, "Kartvizit WhatsApp", "WhatsApp açılamadı.")
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -284,17 +304,106 @@ fun BusinessCardScreen(
                         icon = Icons.Rounded.Map,
                         enabled = cleanAddress.isNotBlank(),
                         onClick = {
-                            try {
-                                val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(cleanAddress)}"))
-                                context.startActivity(geoIntent)
-                            } catch (_: Exception) {
-                                onNotify("Harita uygulaması açılamadı.")
-                            }
+                            val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(cleanAddress)}"))
+                            safeStartActivity(context, geoIntent, "Kartvizit Harita", "Harita uygulaması açılamadı.")
                         },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("business_card_quick_map")
                     )
+                }
+            }
+
+            if (primaryPhone.isNotBlank() || cleanEmail.isNotBlank() || draft.hasAnyContent) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (primaryPhone.isNotBlank()) {
+                        AssistChip(
+                            onClick = {
+                                coroutineScope.launch {
+                                    safeCopyPlainText(
+                                        context = context,
+                                        clipboard = clipboard,
+                                        label = "Telefon",
+                                        text = primaryPhone,
+                                        source = "Kartvizit Telefon Kopyala",
+                                        onSuccess = { onNotify("Telefon kopyalandı.") }
+                                    )
+                                }
+                            },
+                            label = { Text("Telefonu Kopyala") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("business_card_copy_phone")
+                        )
+                    }
+                    if (cleanEmail.isNotBlank()) {
+                        AssistChip(
+                            onClick = {
+                                coroutineScope.launch {
+                                    safeCopyPlainText(
+                                        context = context,
+                                        clipboard = clipboard,
+                                        label = "E-posta",
+                                        text = cleanEmail,
+                                        source = "Kartvizit E-posta Kopyala",
+                                        onSuccess = { onNotify("E-posta kopyalandı.") }
+                                    )
+                                }
+                            },
+                            label = { Text("E-postayı Kopyala") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("business_card_copy_email")
+                        )
+                    }
+                    if (draft.hasAnyContent) {
+                        AssistChip(
+                            onClick = {
+                                val text = formatBusinessCardForCopy(draft)
+                                if (text.isNotBlank()) {
+                                    coroutineScope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Kartvizit Bilgileri",
+                                            text = text,
+                                            source = "Kartvizit Tümünü Kopyala",
+                                            onSuccess = { onNotify("Tüm kartvizit bilgileri kopyalandı.") }
+                                        )
+                                    }
+                                }
+                            },
+                            label = { Text("Tümünü Kopyala") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("business_card_copy_all")
+                        )
+                    }
                 }
             }
 
@@ -331,17 +440,115 @@ fun BusinessCardScreen(
             }
 
             if (!state.errorMessage.isNullOrBlank()) {
+                val canRetry = onRetry != null || lastPickedUri != null
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("business_card_error_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = state.errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (canRetry) {
+                                Button(
+                                    onClick = {
+                                        if (onRetry != null) {
+                                            onRetry()
+                                        } else {
+                                            lastPickedUri?.let(onPickImageUri)
+                                        }
+                                    },
+                                    enabled = !state.isLoading,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("business_card_retry_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Tekrar Dene")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = pickMediaLauncher,
+                                        input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        source = "Kartvizit Görsel Değiştir"
+                                    )
+                                },
+                                enabled = !state.isLoading,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("business_card_error_gallery_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Galeri")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ((state.sourcePreviewPath != null || draft.hasAnyContent) && validationWarnings.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("business_card_validation_card")
                 ) {
-                    Text(
-                        text = state.errorMessage,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(14.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "Doğrulama uyarısı",
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Kontrol Önerisi",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            validationWarnings.forEach { warning ->
+                                Text(
+                                    text = "• $warning",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -514,8 +721,9 @@ fun BusinessCardScreen(
                                     )
                                 }
                             }
-                            context.startActivity(insertIntent)
-                        } catch (_: Exception) {
+                            safeStartActivity(context, insertIntent, "Kartvizit Rehber Ekleme", "Cihazda rehber uygulaması açılamadı.")
+                        } catch (e: Exception) {
+                            CrashGuard.recordException(context, "Kartvizit Rehber Intent Oluşturma", e)
                             onNotify("Cihazda rehber uygulaması açılamadı.")
                         }
                     },

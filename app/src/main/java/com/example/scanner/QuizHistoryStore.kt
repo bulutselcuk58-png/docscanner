@@ -2,6 +2,7 @@ package com.example.scanner
 
 import android.content.Context
 import android.util.Log
+import com.example.core.CrashGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -103,6 +104,7 @@ object QuizHistoryStore {
             }.sortedByDescending { it.createdAt }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load quiz history", e)
+            CrashGuard.recordException(context, "Quiz Geçmişi Okuma", e)
             emptyList()
         }
     }
@@ -138,6 +140,7 @@ object QuizHistoryStore {
             storeFile(context).writeText(arr.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save quiz history", e)
+            CrashGuard.recordException(context, "Quiz Geçmişi Kaydetme", e)
         }
     }
 }

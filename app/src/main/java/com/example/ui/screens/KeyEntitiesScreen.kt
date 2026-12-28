@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,12 +28,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -53,20 +54,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.AiLabeledValue
+import com.example.ui.components.filterLabeledEntitiesTurkish
+import com.example.ui.components.filterTextEntitiesTurkish
 import com.example.viewmodel.KeyEntitiesUiState
 import java.io.File
 
@@ -82,7 +97,10 @@ fun KeyEntitiesScreen(
 ) {
     BackHandler { onBack() }
 
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
+    var entitySearchQuery by remember { mutableStateOf("") }
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -122,7 +140,11 @@ fun KeyEntitiesScreen(
                         IconButton(
                             onClick = {
                                 val text = onBuildExportText()
-                                if (text.isNotBlank()) clipboard.setText(AnnotatedString(text))
+                                if (text.isNotBlank()) {
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Anahtar bilgiler", text, "Anahtar Bilgi Kopyalama")
+                                    }
+                                }
                             },
                             modifier = Modifier.testTag("key_entities_copy_all_button")
                         ) {
@@ -170,13 +192,13 @@ fun KeyEntitiesScreen(
                                     modifier = Modifier
                                         .size(64.dp)
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(Color(0xFF0D9488).copy(alpha = 0.14f)),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ManageSearch,
+                                        imageVector = Icons.AutoMirrored.Rounded.ManageSearch,
                                         contentDescription = null,
-                                        tint = Color(0xFF0D9488),
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(32.dp)
                                     )
                                 }
@@ -192,8 +214,11 @@ fun KeyEntitiesScreen(
                                 )
                                 Button(
                                     onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = galleryPicker,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Varlık Çıkarma Görsel Seç"
                                         )
                                     },
                                     modifier = Modifier
@@ -246,8 +271,11 @@ fun KeyEntitiesScreen(
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            galleryPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = galleryPicker,
+                                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                source = "Varlık Çıkarma Görsel Değiştir"
                                             )
                                         },
                                         modifier = Modifier.testTag("key_entities_change_image")
@@ -306,69 +334,150 @@ fun KeyEntitiesScreen(
 
                     val res = state.result
                     if (!state.isLoading && res != null) {
-                        if (res.amounts.isNotEmpty()) {
+                        val filteredAmounts = filterLabeledEntitiesTurkish(res.amounts, entitySearchQuery)
+                        val filteredDates = filterLabeledEntitiesTurkish(res.dates, entitySearchQuery)
+                        val filteredPeople = filterTextEntitiesTurkish(res.people, entitySearchQuery)
+                        val filteredOrgs = filterTextEntitiesTurkish(res.organizations, entitySearchQuery)
+                        val filteredIds = filterLabeledEntitiesTurkish(res.identifiers, entitySearchQuery)
+                        val filteredLocations = filterTextEntitiesTurkish(res.locations, entitySearchQuery)
+                        val totalMatches = filteredAmounts.size + filteredDates.size + filteredPeople.size +
+                            filteredOrgs.size + filteredIds.size + filteredLocations.size
+                        val totalAll = res.amounts.size + res.dates.size + res.people.size +
+                            res.organizations.size + res.identifiers.size + res.locations.size
+
+                        if (totalAll > 0) {
+                            item(key = "entities_search_bar") {
+                                OutlinedTextField(
+                                    value = entitySearchQuery,
+                                    onValueChange = { entitySearchQuery = it },
+                                    placeholder = { Text("Kişi, kurum, tutar veya IBAN ara...") },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (entitySearchQuery.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { entitySearchQuery = "" },
+                                                modifier = Modifier.testTag("key_entities_search_clear_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                            }
+                                        }
+                                    },
+                                    supportingText = if (entitySearchQuery.isNotBlank()) {
+                                        { Text("$totalMatches / $totalAll sonuç") }
+                                    } else null,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("key_entities_search_input")
+                                )
+                            }
+                        }
+
+                        if (entitySearchQuery.isNotBlank() && totalMatches == 0) {
+                            item(key = "entities_no_match") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Aramayla eşleşen bilgi bulunamadı.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (filteredAmounts.isNotEmpty()) {
                             item(key = "entities_amounts") {
                                 LabeledEntityCard(
                                     title = "Tutarlar",
                                     icon = Icons.Rounded.Payments,
-                                    tint = Color(0xFF0F766E),
-                                    items = res.amounts,
-                                    onCopy = { clipboard.setText(AnnotatedString(it)) }
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    items = filteredAmounts,
+                                    onCopy = { value ->
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(context, clipboard, "Bilgi", value, "Anahtar Bilgi Alan Kopyalama")
+                                        }
+                                    }
                                 )
                             }
                         }
-                        if (res.dates.isNotEmpty()) {
+                        if (filteredDates.isNotEmpty()) {
                             item(key = "entities_dates") {
                                 LabeledEntityCard(
                                     title = "Tarihler",
                                     icon = Icons.Rounded.CalendarMonth,
-                                    tint = Color(0xFFB45309),
-                                    items = res.dates,
-                                    onCopy = { clipboard.setText(AnnotatedString(it)) }
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    items = filteredDates,
+                                    onCopy = { value ->
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(context, clipboard, "Bilgi", value, "Anahtar Bilgi Alan Kopyalama")
+                                        }
+                                    }
                                 )
                             }
                         }
-                        if (res.people.isNotEmpty()) {
+                        if (filteredPeople.isNotEmpty()) {
                             item(key = "entities_people") {
                                 ChipEntityCard(
                                     title = "Kişiler",
                                     icon = Icons.Rounded.Person,
-                                    tint = Color(0xFF2563EB),
-                                    items = res.people,
-                                    onCopy = { clipboard.setText(AnnotatedString(it)) }
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    items = filteredPeople,
+                                    onCopy = { value ->
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(context, clipboard, "Bilgi", value, "Anahtar Bilgi Alan Kopyalama")
+                                        }
+                                    }
                                 )
                             }
                         }
-                        if (res.organizations.isNotEmpty()) {
+                        if (filteredOrgs.isNotEmpty()) {
                             item(key = "entities_orgs") {
                                 ChipEntityCard(
                                     title = "Kurumlar & Firmalar",
                                     icon = Icons.Rounded.Business,
-                                    tint = Color(0xFF7C3AED),
-                                    items = res.organizations,
-                                    onCopy = { clipboard.setText(AnnotatedString(it)) }
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    items = filteredOrgs,
+                                    onCopy = { value ->
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(context, clipboard, "Bilgi", value, "Anahtar Bilgi Alan Kopyalama")
+                                        }
+                                    }
                                 )
                             }
                         }
-                        if (res.identifiers.isNotEmpty()) {
+                        if (filteredIds.isNotEmpty()) {
                             item(key = "entities_ids") {
                                 LabeledEntityCard(
                                     title = "Numara, IBAN & İletişim",
                                     icon = Icons.Rounded.Badge,
-                                    tint = Color(0xFF0284C7),
-                                    items = res.identifiers,
-                                    onCopy = { clipboard.setText(AnnotatedString(it)) }
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    items = filteredIds,
+                                    onCopy = { value ->
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(context, clipboard, "Bilgi", value, "Anahtar Bilgi Alan Kopyalama")
+                                        }
+                                    }
                                 )
                             }
                         }
-                        if (res.locations.isNotEmpty()) {
+                        if (filteredLocations.isNotEmpty()) {
                             item(key = "entities_locations") {
                                 ChipEntityCard(
                                     title = "Adres & Konum",
                                     icon = Icons.Rounded.LocationOn,
-                                    tint = Color(0xFFDC2626),
-                                    items = res.locations,
-                                    onCopy = { clipboard.setText(AnnotatedString(it)) }
+                                    tint = MaterialTheme.colorScheme.error,
+                                    items = filteredLocations,
+                                    onCopy = { value ->
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(context, clipboard, "Bilgi", value, "Anahtar Bilgi Alan Kopyalama")
+                                        }
+                                    }
                                 )
                             }
                         }

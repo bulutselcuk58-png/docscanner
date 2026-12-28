@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -26,10 +28,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -41,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,21 +61,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeCopyPlainText
+import com.example.core.safeSharePlainText
 import com.example.data.DocumentWithPages
 import com.example.scanner.DocumentCategory
+import com.example.ui.components.filterExpiryDocuments
+import com.example.ui.components.formatExpirySummaryReport
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.launch
 
 private enum class ExpiryFilter(val label: String) {
     ALL("Tümü"),
@@ -84,25 +101,32 @@ fun ExpiryDashboardScreen(
     onOpenDocument: (Long) -> Unit,
     onScanDeadlinesWithAi: (DocumentWithPages) -> Unit,
     onAddToCalendar: (DocumentWithPages) -> Unit,
-    onUpdateExpiryDate: (DocumentWithPages, Long) -> Unit
+    onUpdateExpiryDate: (DocumentWithPages, Long) -> Unit,
+    onOpenQuickCommand: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+
     var selectedFilter by remember { mutableStateOf(ExpiryFilter.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
     var editingDoc by remember { mutableStateOf<DocumentWithPages?>(null) }
 
     val nowMs = remember { System.currentTimeMillis() }
-    val trDateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale("tr", "TR")) }
+    val trLocale = remember { Locale.forLanguageTag("tr-TR") }
+    val trDateFmt = remember(trLocale) { SimpleDateFormat("d MMM yyyy", trLocale) }
 
     val trackedDocs = remember(allDocuments) {
         allDocuments.filter { it.document.reminderAt != null }
             .sortedBy { it.document.reminderAt ?: Long.MAX_VALUE }
     }
 
-    val untrackedPriorityDocs = remember(allDocuments) {
+    val untrackedPriorityDocs = remember(allDocuments, trLocale) {
         val keywords = listOf("pasaport", "sigorta", "kasko", "poliçe", "police", "garanti", "kimlik", "ehliyet", "sözleşme", "sozlesme", "fatura")
         allDocuments.filter { d ->
             if (d.document.reminderAt != null) return@filter false
             val cat = DocumentCategory.fromKey(d.document.categoryKey)
-            val titleLower = d.document.title.lowercase(Locale("tr", "TR"))
+            val titleLower = d.document.title.lowercase(trLocale)
             cat == DocumentCategory.ID || cat == DocumentCategory.CONTRACT || cat == DocumentCategory.INVOICE ||
                 keywords.any { it in titleLower }
         }
@@ -118,7 +142,7 @@ fun ExpiryDashboardScreen(
         }
     }
 
-    val displayedTracked = remember(trackedDocs, selectedFilter, nowMs) {
+    val filteredByStatus = remember(trackedDocs, selectedFilter, nowMs) {
         when (selectedFilter) {
             ExpiryFilter.ALL -> trackedDocs
             ExpiryFilter.EXPIRED -> trackedDocs.filter { (it.document.reminderAt ?: Long.MAX_VALUE) < nowMs }
@@ -133,8 +157,23 @@ fun ExpiryDashboardScreen(
             ExpiryFilter.UNTRACKED -> emptyList()
         }
     }
+    val displayedTracked = remember(filteredByStatus, searchQuery) {
+        filterExpiryDocuments(filteredByStatus, searchQuery)
+    }
+    val displayedUntracked = remember(untrackedPriorityDocs, searchQuery) {
+        filterExpiryDocuments(untrackedPriorityDocs, searchQuery)
+    }
+    val summaryReportText = remember(trackedDocs, untrackedPriorityDocs.size, nowMs, trLocale) {
+        formatExpirySummaryReport(
+            trackedDocs = trackedDocs,
+            untrackedCount = untrackedPriorityDocs.size,
+            nowMs = nowMs,
+            locale = trLocale
+        )
+    }
 
     val showUntracked = selectedFilter == ExpiryFilter.ALL || selectedFilter == ExpiryFilter.UNTRACKED
+    val hasActiveFilters = searchQuery.isNotBlank() || selectedFilter != ExpiryFilter.ALL
 
     BackHandler { onBack() }
 
@@ -165,6 +204,28 @@ fun ExpiryDashboardScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
                     }
                 },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            safeSharePlainText(
+                                context = context,
+                                subject = "docscanner Son Kullanma Özeti",
+                                text = summaryReportText,
+                                chooserTitle = "Süre Özetini Paylaş",
+                                source = "Son Kullanma Özeti Paylaşımı"
+                            )
+                        },
+                        modifier = Modifier.testTag("expiry_topbar_share_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Özeti paylaş")
+                    }
+                    IconButton(
+                        onClick = onOpenQuickCommand,
+                        modifier = Modifier.testTag("expiry_dashboard_quick_command_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Hızlı komut ve arama")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -193,22 +254,109 @@ fun ExpiryDashboardScreen(
                         ExpiryStatCard(
                             label = "Süresi Doldu",
                             count = expiredCount,
-                            color = Color(0xFFDC2626),
+                            color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.weight(1f)
                         )
                         ExpiryStatCard(
                             label = "≤ 30 Gün",
                             count = criticalCount,
-                            color = Color(0xFFB45309),
+                            color = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.weight(1f)
                         )
                         ExpiryStatCard(
                             label = "Takipte",
                             count = trackedDocs.size,
-                            color = Color(0xFF0F766E),
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+
+                // Report actions strip
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    safeCopyPlainText(
+                                        context = context,
+                                        clipboard = clipboard,
+                                        label = "Son Kullanma Özeti",
+                                        text = summaryReportText,
+                                        source = "Son Kullanma Özeti Kopyalama",
+                                        onSuccess = {
+                                            Toast.makeText(context, "Süre özeti panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("expiry_copy_report_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Özeti Kopyala")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                safeSharePlainText(
+                                    context = context,
+                                    subject = "docscanner Son Kullanma Özeti",
+                                    text = summaryReportText,
+                                    chooserTitle = "Süre Özetini Paylaş",
+                                    source = "Son Kullanma Özeti Paylaşımı"
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("expiry_share_report_button")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Özeti Paylaş")
+                        }
+                    }
+                }
+
+                // Search bar
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text("Belgelerde ara…", style = MaterialTheme.typography.bodyMedium)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("expiry_search_clear")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("expiry_search_input")
+                    )
                 }
 
                 // Filters
@@ -222,7 +370,9 @@ fun ExpiryDashboardScreen(
                                 selected = selectedFilter == filter,
                                 onClick = { selectedFilter = filter },
                                 label = { Text(filter.label) },
-                                modifier = Modifier.testTag("expiry_filter_${filter.name.lowercase()}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("expiry_filter_${filter.name.lowercase()}")
                             )
                         }
                     }
@@ -241,11 +391,11 @@ fun ExpiryDashboardScreen(
                         val diffDays = TimeUnit.MILLISECONDS.toDays(at - nowMs)
                         val isOverdue = at < nowMs
                         val (accent, badgeText, progress) = when {
-                            isOverdue -> Triple(Color(0xFFDC2626), "${(-diffDays).coerceAtLeast(1)} gün geçti", 1f)
-                            diffDays == 0L -> Triple(Color(0xFFDC2626), "Bugün!", 0.98f)
-                            diffDays <= 30L -> Triple(Color(0xFFB45309), "$diffDays gün kaldı", (1f - diffDays / 30f).coerceIn(0.25f, 0.95f))
-                            diffDays <= 90L -> Triple(Color(0xFF2563EB), "$diffDays gün kaldı", (1f - diffDays / 120f).coerceIn(0.15f, 0.65f))
-                            else -> Triple(Color(0xFF0F766E), "$diffDays gün kaldı", 0.12f)
+                            isOverdue -> Triple(MaterialTheme.colorScheme.error, "${(-diffDays).coerceAtLeast(1)} gün geçti", 1f)
+                            diffDays == 0L -> Triple(MaterialTheme.colorScheme.error, "Bugün!", 0.98f)
+                            diffDays <= 30L -> Triple(MaterialTheme.colorScheme.tertiary, "$diffDays gün kaldı", (1f - diffDays / 30f).coerceIn(0.25f, 0.95f))
+                            diffDays <= 90L -> Triple(MaterialTheme.colorScheme.secondary, "$diffDays gün kaldı", (1f - diffDays / 120f).coerceIn(0.15f, 0.65f))
+                            else -> Triple(MaterialTheme.colorScheme.primary, "$diffDays gün kaldı", 0.12f)
                         }
                         val cat = DocumentCategory.fromKey(dwp.document.categoryKey)
 
@@ -358,15 +508,15 @@ fun ExpiryDashboardScreen(
                     }
                 }
 
-                if (showUntracked && untrackedPriorityDocs.isNotEmpty()) {
+                if (showUntracked && displayedUntracked.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Tarih Eklenmesi Önerilenler (${untrackedPriorityDocs.size})",
+                            text = "Tarih Eklenmesi Önerilenler (${displayedUntracked.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    items(untrackedPriorityDocs, key = { "untracked_${it.document.id}" }) { dwp ->
+                    items(displayedUntracked, key = { "untracked_${it.document.id}" }) { dwp ->
                         val cat = DocumentCategory.fromKey(dwp.document.categoryKey)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -409,7 +559,9 @@ fun ExpiryDashboardScreen(
                                     Button(
                                         onClick = { onScanDeadlinesWithAi(dwp) },
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -418,17 +570,38 @@ fun ExpiryDashboardScreen(
                                     OutlinedButton(
                                         onClick = { editingDoc = dwp },
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
                                     ) {
                                         Text("Manuel Ekle")
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val thirtyDaysMs = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30)
+                                        onUpdateExpiryDate(dwp, thirtyDaysMs)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("expiry_quick_remind_${dwp.document.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Hızlı Hatırlatıcı (+30 Gün)")
                                 }
                             }
                         }
                     }
                 }
 
-                if (displayedTracked.isEmpty() && (!showUntracked || untrackedPriorityDocs.isEmpty())) {
+                if (displayedTracked.isEmpty() && (!showUntracked || displayedUntracked.isEmpty())) {
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -457,6 +630,17 @@ fun ExpiryDashboardScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (hasActiveFilters) {
+                                    TextButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            selectedFilter = ExpiryFilter.ALL
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Filtreleri temizle")
+                                    }
+                                }
                             }
                         }
                     }

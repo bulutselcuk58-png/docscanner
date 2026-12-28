@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.ToolAccentSky
+
+import android.content.ClipData
 import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -70,25 +73,29 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.viewmodel.AudioReaderUiState
 import java.io.File
 import java.util.Locale
 
 import kotlinx.coroutines.delay
+import com.example.core.safeLaunchActivityResult
+import kotlinx.coroutines.launch
 
 private val SpeechRates = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 private val SleepTimerMinutes = listOf(0, 5, 15, 30)
@@ -128,7 +135,8 @@ fun AudioReaderScreen(
     onSavePdfToUri: (Uri, List<String>, List<String>, Int?, Boolean) -> Unit = { _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
 
     var useAiSummary by remember { mutableStateOf(true) }
     var speechRate by remember { mutableFloatStateOf(1.0f) }
@@ -153,7 +161,7 @@ fun AudioReaderScreen(
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val tr = Locale("tr", "TR")
+                val tr = Locale.forLanguageTag("tr-TR")
                 val res = engine?.setLanguage(tr)
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     engine?.language = Locale.getDefault()
@@ -185,8 +193,8 @@ fun AudioReaderScreen(
         ttsRef = engine
         onDispose {
             runCatching {
-                engine?.stop()
-                engine?.shutdown()
+                engine.stop()
+                engine.shutdown()
             }
             ttsRef = null
         }
@@ -316,7 +324,11 @@ fun AudioReaderScreen(
                 actions = {
                     if (activeText.isNotBlank()) {
                         IconButton(
-                            onClick = { clipboard.setText(AnnotatedString(activeText)) },
+                            onClick = {
+                                clipboardScope.launch {
+                                    safeCopyPlainText(context, clipboard, "Sesli okuma metni", activeText, "Sesli Okuma Kopyalama")
+                                }
+                            },
                             modifier = Modifier.testTag("audio_reader_copy_button")
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Metni kopyala")
@@ -366,13 +378,13 @@ fun AudioReaderScreen(
                                     modifier = Modifier
                                         .size(64.dp)
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                                        .background(ToolAccentSky.copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.GraphicEq,
                                         contentDescription = null,
-                                        tint = Color(0xFF0284C7),
+                                        tint = ToolAccentSky,
                                         modifier = Modifier.size(32.dp)
                                     )
                                 }
@@ -388,8 +400,11 @@ fun AudioReaderScreen(
                                 )
                                 Button(
                                     onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = galleryPicker,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Sesli Okuyucu Görsel Seç"
                                         )
                                     },
                                     modifier = Modifier
@@ -446,8 +461,11 @@ fun AudioReaderScreen(
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            galleryPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = galleryPicker,
+                                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                source = "Sesli Okuyucu Görsel Değiştir"
                                             )
                                         },
                                         modifier = Modifier.testTag("audio_reader_change_image")
@@ -681,7 +699,12 @@ fun AudioReaderScreen(
                                                     .ifBlank { "Sesli_Okuma" }
                                                     .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]"), "_")
                                                     .take(36)
-                                                pdfSaveLauncher.launch("${baseName}_Bolumlu_Okuma.pdf")
+                                                safeLaunchActivityResult(
+                                                    context = context,
+                                                    launcher = pdfSaveLauncher,
+                                                    input = "${baseName}_Bolumlu_Okuma.pdf",
+                                                    source = "Sesli Okuyucu PDF Kaydet"
+                                                )
                                             },
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier

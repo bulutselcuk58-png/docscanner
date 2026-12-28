@@ -2,6 +2,7 @@ package com.example.scanner
 
 import android.content.Context
 import android.util.Log
+import com.example.core.CrashGuard
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -56,6 +57,7 @@ object InventoryStore {
             }.sortedByDescending { it.createdAt }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load inventory", e)
+            CrashGuard.recordException(context, "Envanter Kayıtları Okuma", e)
             emptyList()
         }
     }
@@ -81,6 +83,7 @@ object InventoryStore {
             storeFile(context).writeText(arr.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save inventory", e)
+            CrashGuard.recordException(context, "Envanter Kayıtları Kaydetme", e)
         }
     }
 }

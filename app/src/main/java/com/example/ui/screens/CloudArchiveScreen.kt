@@ -31,8 +31,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
@@ -42,20 +47,16 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -256,7 +257,7 @@ internal fun matchesCloudQuickSearch(
     query: String,
     folderName: String,
     formattedDate: String,
-    locale: Locale = Locale("tr", "TR")
+    locale: Locale = Locale.forLanguageTag("tr-TR")
 ): Boolean {
     val cleanQuery = query.trim().lowercase(locale)
     if (cleanQuery.isEmpty()) return true
@@ -310,9 +311,10 @@ fun CloudArchiveScreen(
     localDocuments: List<DocumentWithPages> = emptyList(),
     localSyncMap: Map<Long, String> = emptyMap(),
     onPushLocalToCloud: (DocumentWithPages) -> Unit = {},
+    onOpenQuickCommand: () -> Unit = {},
     onBack: () -> Unit
 ) {
-    val localeTr = remember { Locale("tr", "TR") }
+    val localeTr = remember { Locale.forLanguageTag("tr-TR") }
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", localeTr) }
     val shortDateFormatter = remember { SimpleDateFormat("dd MMM", localeTr) }
     val searchableDateFormatter = remember { SimpleDateFormat("dd.MM.yyyy dd MMM yyyy", localeTr) }
@@ -617,6 +619,14 @@ fun CloudArchiveScreen(
                             }
                         }
                     }
+                    if (!isSelectionMode) {
+                        IconButton(
+                            onClick = onOpenQuickCommand,
+                            modifier = Modifier.testTag("cloud_archive_quick_command_button")
+                        ) {
+                            Icon(Icons.Rounded.Bolt, contentDescription = "Hızlı komut ve arama")
+                        }
+                    }
                 }
             )
         },
@@ -651,7 +661,7 @@ fun CloudArchiveScreen(
                                 .height(48.dp)
                                 .testTag("cloud_archive_batch_tag_button")
                         ) {
-                            Icon(Icons.Rounded.Label, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(5.dp))
                             Text("Etiketle", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -867,9 +877,9 @@ fun CloudArchiveScreen(
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (unsyncedLocalCount > 0) {
-                                        androidx.compose.ui.graphics.Color(0xFFD97706).copy(alpha = 0.14f)
+                                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
                                     } else {
-                                        androidx.compose.ui.graphics.Color(0xFF15803D).copy(alpha = 0.12f)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -884,9 +894,9 @@ fun CloudArchiveScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (unsyncedLocalCount > 0) {
-                                            androidx.compose.ui.graphics.Color(0xFFB45309)
+                                            MaterialTheme.colorScheme.onTertiaryContainer
                                         } else {
-                                            androidx.compose.ui.graphics.Color(0xFF15803D)
+                                            MaterialTheme.colorScheme.onPrimaryContainer
                                         },
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -944,7 +954,7 @@ fun CloudArchiveScreen(
 
                     if (conflictsByCloudId.isNotEmpty()) {
                         item {
-                            val amber = androidx.compose.ui.graphics.Color(0xFFD97706)
+                            val amber = MaterialTheme.colorScheme.tertiary
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = amber.copy(alpha = 0.12f),
@@ -995,7 +1005,7 @@ fun CloudArchiveScreen(
                                                 .height(48.dp)
                                                 .testTag("cloud_archive_review_conflict_button")
                                         ) {
-                                            Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("Karşılaştır")
                                         }
@@ -1192,7 +1202,7 @@ fun CloudArchiveScreen(
                                             },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Label,
+                                                    imageVector = Icons.AutoMirrored.Rounded.Label,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(16.dp)
                                                 )
@@ -1634,7 +1644,7 @@ private fun CloudTagEditorDialog(
     }
     var newTagInput by remember { mutableStateOf("") }
     var replaceExisting by remember { mutableStateOf(false) }
-    val localeTr = remember { Locale("tr", "TR") }
+    val localeTr = remember { Locale.forLanguageTag("tr-TR") }
 
     val availableSuggestions = remember(suggestedTags, tags, localeTr) {
         val currentLower = tags.map { it.lowercase(localeTr) }.toSet()
@@ -1827,7 +1837,7 @@ private fun CloudArchiveDocCard(
     val updatedMs = doc.updatedAt?.toDate()?.time ?: doc.clientUpdatedAt.takeIf { it > 0L }
     val dateText = remember(updatedMs) { updatedMs?.let { dateFormatter.format(Date(it)) } ?: "" }
     val cleanTags = remember(doc.tags) { doc.tags.map { it.trim() }.filter { it.isNotEmpty() } }
-    val localeTr = remember { Locale("tr", "TR") }
+    val localeTr = remember { Locale.forLanguageTag("tr-TR") }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1886,7 +1896,7 @@ private fun CloudArchiveDocCard(
                     )
                 }
                 if (conflict != null) {
-                    val amber = androidx.compose.ui.graphics.Color(0xFFD97706)
+                    val amber = MaterialTheme.colorScheme.tertiary
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = amber.copy(alpha = 0.14f),
@@ -1969,7 +1979,7 @@ private fun CloudArchiveDocCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ReceiptLong,
+                                    imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                     modifier = Modifier.size(14.dp)
@@ -2003,7 +2013,7 @@ private fun CloudArchiveDocCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.TextSnippet,
+                            imageVector = Icons.AutoMirrored.Rounded.TextSnippet,
                             contentDescription = "OCR metnini önizle",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -2105,7 +2115,7 @@ private fun CloudArchiveDocCard(
                                     .height(48.dp)
                                     .testTag("cloud_archive_compare_${doc.id}")
                             ) {
-                                Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Karşılaştır")
                             }
@@ -2131,7 +2141,7 @@ private fun CloudArchiveDocCard(
                             modifier = Modifier.testTag("cloud_archive_edit_tags_${doc.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Label,
+                                imageVector = Icons.AutoMirrored.Rounded.Label,
                                 contentDescription = "Etiketleri düzenle",
                                 tint = MaterialTheme.colorScheme.primary
                             )

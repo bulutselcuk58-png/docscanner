@@ -13,6 +13,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.core.CrashGuard
+import com.example.core.safeStartActivity
 import androidx.core.content.FileProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -38,11 +40,11 @@ object PdfHighResImageHelper {
         File(context.cacheDir, "pdf_hires_exports").apply { mkdirs() }
 
     fun loadExternalPdf(context: Context, uri: Uri): Result<HighResPdfSourceInfo> {
-        return runCatching {
+        val dir = cacheWorkingDir(context)
+        val tempFile = File(dir, "src_${UUID.randomUUID().toString().take(8)}.pdf")
+        return try {
             PDFBoxResourceLoader.init(context.applicationContext)
             val displayName = resolveDisplayName(context, uri)
-            val dir = cacheWorkingDir(context)
-            val tempFile = File(dir, "src_${UUID.randomUUID().toString().take(8)}.pdf")
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("PDF dosyası açılamadı.")
             input.use { src ->
@@ -59,12 +61,18 @@ object PdfHighResImageHelper {
                 tempFile.delete()
                 throw IllegalStateException("PDF içinde geçerli sayfa bulunamadı.")
             }
-            HighResPdfSourceInfo(
-                tempPdfPath = tempFile.absolutePath,
-                displayName = displayName,
-                pageCount = pageCount,
-                sizeBytes = tempFile.length()
+            Result.success(
+                HighResPdfSourceInfo(
+                    tempPdfPath = tempFile.absolutePath,
+                    displayName = displayName,
+                    pageCount = pageCount,
+                    sizeBytes = tempFile.length()
+                )
             )
+        } catch (t: Throwable) {
+            tempFile.delete()
+            CrashGuard.recordException(context, "PDF HD Görsel Yükleme", t)
+            Result.failure(t)
         }
     }
 
@@ -96,6 +104,34 @@ object PdfHighResImageHelper {
         return result.toList().sorted()
     }
 
+    /**
+     * Pure-Kotlin helper that computes safe ARGB_8888 bitmap dimensions for PdfRenderer,
+     * honoring both the requested max edge and a total pixel ceiling (default 16 MP ≈ 64 MB)
+     * so large-format or landscape PDFs cannot trigger OutOfMemoryError.
+     */
+    fun computeSafePdfRenderSize(
+        pageWidthPts: Int,
+        pageHeightPts: Int,
+        targetScale: Float,
+        maxDimPx: Int,
+        maxTotalPixels: Long = 16_000_000L
+    ): Pair<Int, Int> {
+        val safeW = pageWidthPts.coerceAtLeast(1).toFloat()
+        val safeH = pageHeightPts.coerceAtLeast(1).toFloat()
+        val safeMaxDim = maxDimPx.coerceIn(64, 5000).toFloat()
+        val safeTarget = if (targetScale.isFinite()) targetScale.coerceAtLeast(0.5f) else 1f
+        val longest = maxOf(safeW, safeH)
+        var effectiveScale = minOf(safeTarget, safeMaxDim / longest).coerceAtLeast(0.1f)
+        val estPixels = (safeW * effectiveScale).toDouble() * (safeH * effectiveScale).toDouble()
+        val safePixelCap = maxTotalPixels.coerceAtLeast(64L * 64L).toDouble()
+        if (estPixels > safePixelCap) {
+            effectiveScale *= kotlin.math.sqrt(safePixelCap / estPixels).toFloat()
+        }
+        val widthPx = (safeW * effectiveScale).toInt().coerceIn(1, safeMaxDim.toInt())
+        val heightPx = (safeH * effectiveScale).toInt().coerceIn(1, safeMaxDim.toInt())
+        return widthPx to heightPx
+    }
+
     fun renderHighResPages(
         context: Context,
         pdfPath: String,
@@ -110,54 +146,65 @@ object PdfHighResImageHelper {
         val rendered = mutableListOf<HighResRenderedPage>()
         val total = pageNumbers1Based.size
 
-        ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            PdfRenderer(pfd).use { renderer ->
-                pageNumbers1Based.forEachIndexed { idx, pageNo1 ->
-                    val pageIdx = pageNo1 - 1
-                    if (pageIdx !in 0 until renderer.pageCount) return@forEachIndexed
-                    onProgress(idx + 1, total)
-                    renderer.openPage(pageIdx).use { page ->
-                        // PdfRenderer unit is 1/72 inch (points).
-                        val targetScale = dpiPreset.dpi.toFloat() / 72f
-                        val longest = maxOf(page.width, page.height).coerceAtLeast(1)
-                        val clampedMax = dpiPreset.maxDimPx.toFloat()
-                        val effectiveScale = minOf(targetScale, clampedMax / longest.toFloat()).coerceAtLeast(1f)
-                        val widthPx = (page.width * effectiveScale).toInt().coerceIn(1, 5000)
-                        val heightPx = (page.height * effectiveScale).toInt().coerceIn(1, 5000)
-
-                        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-                        bmp.eraseColor(Color.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-
-                        val outFile = File(
-                            outDir,
-                            "hires_p${pageNo1}_${dpiPreset.dpi}dpi_${UUID.randomUUID().toString().take(5)}.${format.ext}"
-                        )
-                        try {
-                            FileOutputStream(outFile).use { fos ->
-                                when (format) {
-                                    ExportImageFormat.PNG -> bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
-                                    ExportImageFormat.JPEG -> bmp.compress(Bitmap.CompressFormat.JPEG, 95, fos)
-                                }
-                            }
-                            rendered.add(
-                                HighResRenderedPage(
-                                    id = outFile.name,
-                                    pageNumber = pageNo1,
-                                    filePath = outFile.absolutePath,
-                                    widthPx = widthPx,
-                                    heightPx = heightPx,
-                                    sizeBytes = outFile.length(),
-                                    format = format,
-                                    isSelected = true
-                                )
+        try {
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    pageNumbers1Based.forEachIndexed { idx, pageNo1 ->
+                        val pageIdx = pageNo1 - 1
+                        if (pageIdx !in 0 until renderer.pageCount) return@forEachIndexed
+                        onProgress(idx + 1, total)
+                        renderer.openPage(pageIdx).use { page ->
+                            // PdfRenderer unit is 1/72 inch (points).
+                            val targetScale = dpiPreset.dpi.toFloat() / 72f
+                            val (widthPx, heightPx) = computeSafePdfRenderSize(
+                                pageWidthPts = page.width,
+                                pageHeightPts = page.height,
+                                targetScale = targetScale,
+                                maxDimPx = dpiPreset.maxDimPx
                             )
-                        } finally {
-                            bmp.recycle()
+
+                            val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                            val outFile = File(
+                                outDir,
+                                "hires_p${pageNo1}_${dpiPreset.dpi}dpi_${UUID.randomUUID().toString().take(5)}.${format.ext}"
+                            )
+                            try {
+                                bmp.eraseColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                FileOutputStream(outFile).use { fos ->
+                                    when (format) {
+                                        ExportImageFormat.PNG -> bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                                        ExportImageFormat.JPEG -> bmp.compress(Bitmap.CompressFormat.JPEG, 95, fos)
+                                    }
+                                }
+                                rendered.add(
+                                    HighResRenderedPage(
+                                        id = outFile.name,
+                                        pageNumber = pageNo1,
+                                        filePath = outFile.absolutePath,
+                                        widthPx = widthPx,
+                                        heightPx = heightPx,
+                                        sizeBytes = outFile.length(),
+                                        format = format,
+                                        isSelected = true
+                                    )
+                                )
+                            } catch (e: Throwable) {
+                                outFile.delete()
+                                throw e
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
                         }
                     }
                 }
             }
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "renderHighResPages OOM", oom)
+            CrashGuard.recordException(context, "PDF HD Görsel Dönüştürme OOM", oom)
+        } catch (e: Exception) {
+            Log.e(TAG, "renderHighResPages failed", e)
+            CrashGuard.recordException(context, "PDF HD Görsel Dönüştürme", e)
         }
         return rendered
     }
@@ -192,6 +239,7 @@ object PdfHighResImageHelper {
                 count++
             } catch (e: Exception) {
                 Log.e(TAG, "saveToGallery failed", e)
+                CrashGuard.recordException(context, "PDF Görsel Galeri Kaydı", e)
                 resolver.delete(uri, null, null)
             }
         }
@@ -222,6 +270,7 @@ object PdfHighResImageHelper {
             zipFile
         } catch (e: Exception) {
             Log.e(TAG, "createZipArchive failed", e)
+            CrashGuard.recordException(context, "PDF HD Görsel ZIP", e)
             null
         }
     }
@@ -232,7 +281,9 @@ object PdfHighResImageHelper {
             items.mapNotNull { item ->
                 val f = File(item.filePath)
                 if (!f.exists()) null
-                else FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                else runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                }.getOrNull()
             }
         )
         if (uris.isEmpty()) return
@@ -250,20 +301,25 @@ object PdfHighResImageHelper {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
-        context.startActivity(
-            Intent.createChooser(intent, "Yüksek Çözünürlüklü Görselleri Paylaş").apply {
+        safeStartActivity(
+            context = context,
+            intent = Intent.createChooser(intent, "Yüksek Çözünürlüklü Görselleri Paylaş").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            },
+            source = "PDF HD Görsel Paylaşım",
+            fallbackMessage = "Görselleri paylaşacak uygulama bulunamadı."
         )
     }
 
     private fun resolveDisplayName(context: Context, uri: Uri): String {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) {
-                    val name = c.getString(idx)
-                    if (!name.isNullOrBlank()) return name
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = c.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
                 }
             }
         }

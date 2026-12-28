@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -26,12 +28,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,15 +60,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeCopyPlainText
+import com.example.core.safeSharePlainText
 import com.example.data.DocumentWithPages
 import com.example.scanner.InventoryItem
+import com.example.ui.components.InventorySortOption
+import com.example.ui.components.InventoryWarrantyFilter
+import com.example.ui.components.filterAndSortInventory
+import com.example.ui.components.formatInventorySummaryReport
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,8 +98,14 @@ fun InventoryScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+
     var searchQuery by remember { mutableStateOf("") }
     var selectedLocation by remember { mutableStateOf("Tümü") }
+    var selectedWarranty by remember { mutableStateOf(InventoryWarrantyFilter.ALL) }
+    var selectedSort by remember { mutableStateOf(InventorySortOption.NEWEST) }
     var editingItem by remember { mutableStateOf<InventoryItem?>(null) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDocPicker by remember { mutableStateOf(false) }
@@ -91,18 +113,20 @@ fun InventoryScreen(
 
     val locations = listOf("Tümü", "Ev", "Ofis", "Diğer")
 
-    val filtered = remember(items, searchQuery, selectedLocation) {
-        val q = searchQuery.trim().lowercase()
-        items.filter { item ->
-            val locOk = selectedLocation == "Tümü" || item.location.equals(selectedLocation, ignoreCase = true)
-            val qOk = q.isEmpty() ||
-                item.name.lowercase().contains(q) ||
-                item.brandModel.lowercase().contains(q) ||
-                item.serialNumber.lowercase().contains(q) ||
-                item.notes.lowercase().contains(q)
-            locOk && qOk
-        }
+    val filtered = remember(items, searchQuery, selectedLocation, selectedWarranty, selectedSort) {
+        filterAndSortInventory(
+            items = items,
+            query = searchQuery,
+            location = selectedLocation,
+            warrantyFilter = selectedWarranty,
+            sortOption = selectedSort
+        )
     }
+
+    val hasActiveFilters = searchQuery.isNotBlank() ||
+        selectedLocation != "Tümü" ||
+        selectedWarranty != InventoryWarrantyFilter.ALL ||
+        selectedSort != InventorySortOption.NEWEST
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -203,6 +227,58 @@ fun InventoryScreen(
                                 Text("YZ ile Belgeden Ayıkla")
                             }
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val report = formatInventorySummaryReport(filtered)
+                                    scope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Envanter Özeti",
+                                            text = report,
+                                            source = "Envanter Özeti Kopyalama",
+                                            onSuccess = {
+                                                Toast.makeText(context, "Envanter özeti kopyalandı", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                },
+                                enabled = filtered.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inventory_copy_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Özeti Kopyala", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val report = formatInventorySummaryReport(filtered)
+                                    safeSharePlainText(
+                                        context = context,
+                                        subject = "docscanner Envanter Özeti",
+                                        text = report,
+                                        chooserTitle = "Envanter Özetini Paylaş",
+                                        source = "Envanter Özeti Paylaşımı"
+                                    )
+                                },
+                                enabled = filtered.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inventory_share_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Paylaş", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
@@ -213,6 +289,16 @@ fun InventoryScreen(
                     onValueChange = { searchQuery = it },
                     placeholder = { Text("Ürün, marka veya seri no ara...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("inventory_search_clear")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -222,14 +308,70 @@ fun InventoryScreen(
             }
 
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(locations) { loc ->
-                        FilterChip(
-                            selected = selectedLocation == loc,
-                            onClick = { selectedLocation = loc },
-                            label = { Text(loc) },
-                            modifier = Modifier.testTag("inventory_filter_${loc.lowercase()}")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(locations) { loc ->
+                            FilterChip(
+                                selected = selectedLocation == loc,
+                                onClick = { selectedLocation = loc },
+                                label = { Text(loc) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inventory_filter_${loc.lowercase()}")
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(InventoryWarrantyFilter.entries, key = { it.name }) { wf ->
+                            FilterChip(
+                                selected = selectedWarranty == wf,
+                                onClick = { selectedWarranty = wf },
+                                label = { Text(wf.label) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inventory_warranty_${wf.name.lowercase()}")
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(InventorySortOption.entries, key = { it.name }) { sortOpt ->
+                            FilterChip(
+                                selected = selectedSort == sortOpt,
+                                onClick = { selectedSort = sortOpt },
+                                label = { Text("Sırala: ${sortOpt.label}") },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inventory_sort_${sortOpt.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${filtered.size} / ${items.size} kayıt gösteriliyor",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (hasActiveFilters) {
+                            TextButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    selectedLocation = "Tümü"
+                                    selectedWarranty = InventoryWarrantyFilter.ALL
+                                    selectedSort = InventorySortOption.NEWEST
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inventory_reset_filters_button")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sıfırla")
+                            }
+                        }
                     }
                 }
             }
@@ -253,14 +395,34 @@ fun InventoryScreen(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = if (items.isEmpty()) "Envanter defteriniz henüz boş." else "Aramaya uygun kayıt bulunamadı.",
+                                text = if (items.isEmpty()) "Envanter defteriniz henüz boş." else "Filtreye uygun kayıt bulunamadı.",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Sağ alttaki + düğmesiyle veya YZ ile belgeden ayıklayarak kayıt ekleyebilirsiniz.",
+                                text = if (items.isEmpty()) {
+                                    "Sağ alttaki + düğmesiyle veya YZ ile belgeden ayıklayarak kayıt ekleyebilirsiniz."
+                                } else {
+                                    "Arama veya garanti filtresini temizleyip tekrar deneyebilirsiniz."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (items.isNotEmpty() && hasActiveFilters) {
+                                OutlinedButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedLocation = "Tümü"
+                                        selectedWarranty = InventoryWarrantyFilter.ALL
+                                        selectedSort = InventorySortOption.NEWEST
+                                    },
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("inventory_empty_reset_filters_button")
+                                ) {
+                                    Text("Filtreleri Sıfırla")
+                                }
+                            }
                         }
                     }
                 }

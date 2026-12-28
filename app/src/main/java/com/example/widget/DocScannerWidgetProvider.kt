@@ -91,6 +91,20 @@ class DocScannerWidgetProvider : AppWidgetProvider() {
             )
         )
 
+        val searchIntent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_OPEN_QUICK_SEARCH
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        views.setOnClickPendingIntent(
+            R.id.widget_btn_search,
+            PendingIntent.getActivity(
+                context,
+                103,
+                searchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        )
+
         val rowIds = listOf(
             Triple(R.id.widget_doc_row_1, R.id.widget_doc_title_1, R.id.widget_doc_meta_1),
             Triple(R.id.widget_doc_row_2, R.id.widget_doc_title_2, R.id.widget_doc_meta_2),
@@ -137,6 +151,7 @@ class DocScannerWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_QUICK_SCAN = "com.aistudio.belgetara.kmtzqr.ACTION_QUICK_SCAN"
         const val ACTION_OCR_SCAN = "com.aistudio.belgetara.kmtzqr.ACTION_OCR_SCAN"
+        const val ACTION_OPEN_QUICK_SEARCH = "com.aistudio.belgetara.kmtzqr.ACTION_OPEN_QUICK_SEARCH"
         const val ACTION_OPEN_WIDGET_DOC = "com.aistudio.belgetara.kmtzqr.ACTION_OPEN_WIDGET_DOC"
         const val EXTRA_DOC_ID = "extra_widget_doc_id"
 

@@ -11,6 +11,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.example.core.CrashGuard
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -50,6 +51,19 @@ sealed interface PdfCompressResult {
     data class Error(val message: String) : PdfCompressResult
 }
 
+fun sanitizeCompressedPdfBaseName(raw: String): String {
+    return raw
+        .trim()
+        .removeSuffix(".pdf")
+        .removeSuffix(".PDF")
+        .replace(Regex("[/\\\\]+"), " ")
+        .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
+        .trim()
+        .replace(Regex("\\s+"), "_")
+        .ifBlank { "Kucultulmus_PDF" }
+        .take(36)
+}
+
 object PdfCompressorHelper {
 
     private const val TAG = "PdfCompressorHelper"
@@ -75,8 +89,14 @@ object PdfCompressorHelper {
         } catch (e: SecurityException) {
             tempPdf.delete()
             PdfCompressLoadResult.Error("Bu PDF şifre korumalı. Önce PDF Şifre Kaldırma aracını kullanın.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "loadPdfFromUri OOM", oom)
+            CrashGuard.recordException(context, "PDF Sıkıştırma Bellek Hatası", oom)
+            tempPdf.delete()
+            PdfCompressLoadResult.Error("PDF önizlemesi için bellek yetersiz kaldı.")
         } catch (e: Exception) {
             Log.e(TAG, "loadPdfFromUri failed", e)
+            CrashGuard.recordException(context, "PDF Sıkıştırma Yükleme", e)
             tempPdf.delete()
             PdfCompressLoadResult.Error("PDF okunamadı. Dosyanın geçerli ve şifresiz olduğundan emin olun.")
         }
@@ -90,8 +110,14 @@ object PdfCompressorHelper {
                 FileOutputStream(tempPdf).use { output -> input.copyTo(output) }
             }
             inspectTempPdf(dir, tempPdf, displayName)
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "loadPdfFromFile OOM", oom)
+            CrashGuard.recordException(context, "PDF Sıkıştırma Bellek Hatası", oom)
+            tempPdf.delete()
+            PdfCompressLoadResult.Error("Belge PDF önizlemesi için bellek yetersiz kaldı.")
         } catch (e: Exception) {
             Log.e(TAG, "loadPdfFromFile failed", e)
+            CrashGuard.recordException(context, "PDF Sıkıştırma Dosya Okuma", e)
             tempPdf.delete()
             PdfCompressLoadResult.Error("Belge PDF olarak hazırlanamadı.")
         }
@@ -118,14 +144,17 @@ object PdfCompressorHelper {
                     val w = (page.width * scale).toInt().coerceAtLeast(80)
                     val h = (page.height * scale).toInt().coerceAtLeast(80)
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    val prevFile = File(dir, "before_${UUID.randomUUID().toString().take(6)}.jpg")
-                    FileOutputStream(prevFile).use { fos ->
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+                    try {
+                        bmp.eraseColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val prevFile = File(dir, "before_${UUID.randomUUID().toString().take(6)}.jpg")
+                        FileOutputStream(prevFile).use { fos ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+                        }
+                        previewPath = prevFile.absolutePath
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
                     }
-                    bmp.recycle()
-                    previewPath = prevFile.absolutePath
                 }
             }
         }
@@ -168,7 +197,11 @@ object PdfCompressorHelper {
             }
         } catch (e: SecurityException) {
             return PdfCompressResult.Error("Bu PDF şifre korumalı. Önce PDF Şifre Kaldırma aracını kullanın.")
+        } catch (oom: OutOfMemoryError) {
+            CrashGuard.recordException(context, "PDF Sıkıştırma Sayfa Sayımı (OOM)", oom)
+            return PdfCompressResult.Error("PDF okunurken bellek yetersiz kaldı.")
         } catch (e: Exception) {
+            CrashGuard.recordException(context, "PDF Sıkıştırma Sayfa Sayımı", e)
             return PdfCompressResult.Error("PDF okunamadı.")
         }
 
@@ -257,19 +290,12 @@ object PdfCompressorHelper {
         val originalSize = sourceFile.length()
         val dir = workDir(context)
 
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeName = baseName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Kucultulmus_PDF" }
-            .take(36)
+        val safeName = sanitizeCompressedPdfBaseName(baseName)
         val suffix = if (targetBytes > 0L) "hedef" else "kucultuldu"
         val outFile = File(DocumentImageProcessor.getExportDir(context), "${safeName}_${suffix}_${System.currentTimeMillis()}.pdf")
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val pfd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
             var outPageCount = 0
             var afterPreviewPath: String? = null
@@ -288,19 +314,28 @@ object PdfCompressorHelper {
                                 val renderW = (origW * scale).toInt().coerceIn(240, maxSide)
                                 val renderH = (origH * scale).toInt().coerceIn(240, maxSide)
 
-                                val rawBmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
-                                rawBmp.eraseColor(Color.WHITE)
-                                page.render(rawBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                var rawBmp: Bitmap? = null
+                                var finalBmp: Bitmap? = null
+                                val jpegBytes = try {
+                                    rawBmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
+                                    rawBmp.eraseColor(Color.WHITE)
+                                    page.render(rawBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
 
-                                val finalBmp = if (grayscale) {
-                                    toGrayscale(rawBmp).also { rawBmp.recycle() }
-                                } else {
-                                    rawBmp
-                                }
+                                    finalBmp = if (grayscale) {
+                                        toGrayscale(rawBmp).also {
+                                            if (!rawBmp.isRecycled) rawBmp.recycle()
+                                        }
+                                    } else {
+                                        rawBmp
+                                    }
 
-                                val jpegBytes = ByteArrayOutputStream().use { baos ->
-                                    finalBmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-                                    baos.toByteArray()
+                                    ByteArrayOutputStream().use { baos ->
+                                        finalBmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                                        baos.toByteArray()
+                                    }
+                                } finally {
+                                    if (finalBmp != null && !finalBmp.isRecycled) finalBmp.recycle()
+                                    if (rawBmp != null && rawBmp !== finalBmp && !rawBmp.isRecycled) rawBmp.recycle()
                                 }
 
                                 if (i == 0) {
@@ -317,8 +352,6 @@ object PdfCompressorHelper {
                                 PDPageContentStream(dstDoc, pdPage).use { cs ->
                                     cs.drawImage(pdImage, 0f, 0f, pageRect.width, pageRect.height)
                                 }
-
-                                finalBmp.recycle()
                                 outPageCount++
                             }
                         }
@@ -341,15 +374,21 @@ object PdfCompressorHelper {
         } catch (e: SecurityException) {
             outFile.delete()
             PdfCompressResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "compressPdf OOM", oom)
+            CrashGuard.recordException(context, "PDF Sıkıştırma Bellek Hatası", oom)
+            outFile.delete()
+            PdfCompressResult.Error("Sayfa işlenirken bellek yetersiz kaldı. Daha düşük bir kalite seçin.")
         } catch (e: Exception) {
             Log.e(TAG, "compressPdf failed", e)
+            CrashGuard.recordException(context, "PDF Sıkıştırma İşlemi", e)
             outFile.delete()
             PdfCompressResult.Error(e.localizedMessage ?: "PDF sıkıştırılamadı.")
         }
     }
 
     private fun toGrayscale(src: Bitmap): Bitmap {
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.RGB_565)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val cm = ColorMatrix().apply { setSaturation(0f) }

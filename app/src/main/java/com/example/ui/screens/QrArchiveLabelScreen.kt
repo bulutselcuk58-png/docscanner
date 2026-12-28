@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.ToolAccentSlate
+import com.example.ui.theme.ToolAccentTeal
+
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -63,6 +66,8 @@ import com.example.scanner.QrArchiveLabelData
 import com.example.scanner.QrArchiveLabelHelper
 import com.example.viewmodel.QrLabelUiState
 import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.safeLaunchActivityResult
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,6 +84,8 @@ fun QrArchiveLabelScreen(
     onSavePdfToUri: (Uri) -> Unit
 ) {
     BackHandler { onBack() }
+
+    val context = LocalContext.current
 
     val savePdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -120,7 +127,7 @@ fun QrArchiveLabelScreen(
         previewBitmap = rendered
     }
 
-    val accent = Color(0xFF334155)
+    val accent = ToolAccentSlate
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -263,7 +270,7 @@ fun QrArchiveLabelScreen(
                             onClick = onExportPdf,
                             enabled = !state.isExporting,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
+                            colors = ButtonDefaults.buttonColors(containerColor = ToolAccentTeal),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -281,7 +288,12 @@ fun QrArchiveLabelScreen(
                                 onClick = {
                                     val code = state.archiveCode.ifBlank { "QR_Etiket" }
                                         .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                                    savePdfLauncher.launch("Etiket_$code.pdf")
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = savePdfLauncher,
+                                        input = "Etiket_$code.pdf",
+                                        source = "QR Etiket PDF Kaydet"
+                                    )
                                 },
                                 enabled = !state.isExporting,
                                 modifier = Modifier

@@ -11,10 +11,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.util.Size
+import android.view.Display
+import android.view.Surface as AndroidSurface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -29,14 +32,22 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -69,6 +80,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.FlashOff
@@ -76,9 +88,12 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Grid3x3
 import androidx.compose.material.icons.rounded.GridOff
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,15 +107,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Color
@@ -111,6 +127,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -122,39 +140,134 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.CrashGuard
+import com.example.core.safeLaunchActivityResult
 import com.example.data.AppSettings
+import com.example.scanner.CameraFrameQuality
+import com.example.scanner.CameraFrameQualityAnalyzer
+import com.example.scanner.CameraGridGuide
 import com.example.scanner.CaptureMode
 import com.example.scanner.DocumentEdgeDetector
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.DocumentQuad
 import com.example.scanner.PendingScanPage
 import com.example.scanner.ScanFilter
+import com.example.ui.components.CameraBatchManagerSheet
+import com.example.ui.components.CameraBatchPreviewTray
+import com.example.ui.components.CameraFrameQualityMeterBadge
+import com.example.ui.components.CameraLiveGuidanceBadge
+import com.example.ui.components.ScannerHapticCue
+import com.example.ui.components.TopDownSpiritBubbleOverlay
+import com.example.ui.components.TopDownTiltState
+import com.example.ui.components.buildScanFilterMatrixValues
+import com.example.ui.components.cameraRestingGuideQuad
+import com.example.ui.components.computeAnimatedCornerFrameSpec
+import com.example.ui.components.computeGridOverlayVisibilitySpec
+import com.example.ui.components.computeTopDownTiltState
+import com.example.ui.components.drawAnimatedCornerBrackets
+import com.example.ui.components.drawLaserSweepBeam
+import com.example.ui.components.drawQuadLaserAndMesh
+import com.example.ui.components.drawViewfinderAlignmentGrid
+import com.example.ui.components.evaluateCameraCaptureGuidance
+import com.example.ui.components.performScannerHaptic
+import com.example.ui.components.rememberAnimatedDocumentQuadState
+import com.example.ui.components.shouldTriggerEdgeSnapHaptic
+import com.example.ui.theme.CameraActiveYellow
+import com.example.ui.theme.OnOpticalTealDark
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
 import com.example.ui.theme.ScannerLaserGlow
+import com.example.ui.theme.ScannerLevelGreen
 import com.example.ui.theme.ScannerMaskScrim
+import com.example.ui.theme.ScannerWarningAmber
+import com.example.ui.theme.StudioBackgroundDark
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
+
+internal fun shouldShowLowLightTorchPrompt(
+    brightnessLuma: Float?,
+    torchEnabled: Boolean,
+    isCapturing: Boolean,
+    hasError: Boolean
+): Boolean {
+    if (torchEnabled || isCapturing || hasError) return false
+    val luma = brightnessLuma ?: return false
+    if (!luma.isFinite()) return false
+    return luma < 65f
+}
+
+internal data class CameraContentRect(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float
+)
+
+/**
+ * Computes the exact displayed rectangle of a camera frame (width/height ratio = [frameAspect])
+ * inside a PreviewView of size ([viewWidth], [viewHeight]).
+ * Ensures live document quad overlays align pixel-for-pixel in both FIT_CENTER and FILL_CENTER.
+ */
+internal fun computeCameraContentRect(
+    viewWidth: Float,
+    viewHeight: Float,
+    frameAspect: Float,
+    isFitCenter: Boolean = true
+): CameraContentRect {
+    if (viewWidth <= 0f || viewHeight <= 0f || !frameAspect.isFinite() || frameAspect <= 0.05f) {
+        return CameraContentRect(0f, 0f, viewWidth.coerceAtLeast(0f), viewHeight.coerceAtLeast(0f))
+    }
+    val viewAspect = viewWidth / viewHeight
+    val (contentW, contentH) = if (isFitCenter) {
+        if (frameAspect > viewAspect) {
+            viewWidth to (viewWidth / frameAspect)
+        } else {
+            (viewHeight * frameAspect) to viewHeight
+        }
+    } else {
+        if (frameAspect > viewAspect) {
+            (viewHeight * frameAspect) to viewHeight
+        } else {
+            viewWidth to (viewWidth / frameAspect)
+        }
+    }
+    val left = (viewWidth - contentW) * 0.5f
+    val top = (viewHeight - contentH) * 0.5f
+    return CameraContentRect(left = left, top = top, width = contentW, height = contentH)
+}
+
+/**
+ * Builds ergonomic camera zoom stops including the hardware ultra-wide lens (e.g. 0.6x / 0.5x)
+ * when supported so users can hold the phone significantly closer to A4 documents.
+ */
+internal fun buildCameraZoomStops(
+    minZoomRatio: Float,
+    maxZoomRatio: Float
+): List<Float> {
+    val safeMin = if (minZoomRatio.isFinite()) minZoomRatio.coerceIn(0.4f, 1.0f) else 1.0f
+    val safeMax = if (maxZoomRatio.isFinite()) maxZoomRatio.coerceAtLeast(1.0f) else 2.0f
+    val stops = mutableListOf<Float>()
+    if (safeMin < 0.92f) {
+        val wideTarget = maxOf(safeMin, 0.6f).coerceAtMost(0.9f)
+        stops.add(wideTarget)
+    }
+    stops.add(1.0f)
+    if (safeMax >= 1.5f) stops.add(1.5f)
+    if (safeMax >= 2.0f) stops.add(2.0f)
+    return stops
+}
+
+internal fun formatZoomLabel(ratio: Float): String {
+    val safe = if (ratio.isFinite()) ratio.coerceIn(0.4f, 10f) else 1f
+    val rounded = (safe * 10f).roundToInt() / 10f
+    return String.format(java.util.Locale.US, "%.1fx", rounded)
+}
 
 private const val TAG = "CameraScannerScreen"
-
-private enum class CameraGridGuide(val label: String) {
-    THIRDS("3×3"),
-    A4_FRAME("A4"),
-    NONE("Kapalı");
-
-    fun next(): CameraGridGuide = when (this) {
-        THIRDS -> A4_FRAME
-        A4_FRAME -> NONE
-        NONE -> THIRDS
-    }
-}
 
 private enum class CameraPreviewFilter(
     val label: String,
@@ -163,50 +276,18 @@ private enum class CameraPreviewFilter(
     val icon: androidx.compose.ui.graphics.vector.ImageVector
 ) {
     NORMAL("Normal", "normal", null, Icons.Rounded.Palette),
+    MAGIC_COLOR("Sihirli Renk", "magic_color", ScanFilter.MAGIC_COLOR, Icons.Rounded.AutoAwesome),
+    BW_MAGIC_COLOR("S/B Sihirli", "bw_magic_color", ScanFilter.BW_MAGIC_COLOR, Icons.Rounded.FilterBAndW),
+    GRAY_THRESHOLD("Gri Eşik", "gray_threshold", ScanFilter.GRAY_THRESHOLD, Icons.Rounded.Gradient),
     GRAYSCALE("Gri Tonlama", "grayscale", ScanFilter.GRAY, Icons.Rounded.Gradient),
     HIGH_CONTRAST("Yüksek Kontrast", "high_contrast", ScanFilter.VIVID, Icons.Rounded.Contrast),
     BLACK_WHITE("Siyah-Beyaz", "black_white", ScanFilter.BW, Icons.Rounded.FilterBAndW)
 }
 
-private fun buildPreviewColorMatrix(filter: CameraPreviewFilter): ColorMatrix? = when (filter) {
-    CameraPreviewFilter.NORMAL -> null
-    CameraPreviewFilter.GRAYSCALE -> ColorMatrix().apply {
-        setSaturation(0f)
-    }
-    CameraPreviewFilter.HIGH_CONTRAST -> {
-        val c = 1.55f
-        val t = (-0.5f * c + 0.5f) * 255f + 12f
-        ColorMatrix().apply {
-            setSaturation(1.08f)
-            postConcat(
-                ColorMatrix(
-                    floatArrayOf(
-                        c, 0f, 0f, 0f, t,
-                        0f, c, 0f, 0f, t,
-                        0f, 0f, c, 0f, t,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-            )
-        }
-    }
-    CameraPreviewFilter.BLACK_WHITE -> {
-        val c = 3.6f
-        val t = (-0.5f * c + 0.5f) * 255f + 22f
-        ColorMatrix().apply {
-            setSaturation(0f)
-            postConcat(
-                ColorMatrix(
-                    floatArrayOf(
-                        c, 0f, 0f, 0f, t,
-                        0f, c, 0f, 0f, t,
-                        0f, 0f, c, 0f, t,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-            )
-        }
-    }
+private fun buildPreviewColorMatrix(filter: CameraPreviewFilter): ColorMatrix? {
+    val scanFilter = filter.mappedScanFilter ?: return null
+    val values = buildScanFilterMatrixValues(scanFilter) ?: return null
+    return ColorMatrix(values)
 }
 
 private fun findTextureView(view: View): TextureView? {
@@ -242,16 +323,27 @@ fun CameraScannerScreen(
     captureMode: CaptureMode,
     pendingPages: List<PendingScanPage>,
     idFrontCaptured: Boolean = false,
+    retakeTargetIndex: Int? = null,
     onChangeMode: (CaptureMode) -> Unit,
     onToggleAutoCapture: (Boolean) -> Unit,
     onToggleAutoAi: (Boolean) -> Unit,
+    onTogglePreferWideAngleA4: (Boolean) -> Unit = {},
+    onChangeGridGuide: (CameraGridGuide) -> Unit = {},
+    onToggleSpiritLevel: (Boolean) -> Unit = {},
     onCapturedFile: (File, DocumentQuad?, ScanFilter?, Boolean, Boolean) -> Unit,
     onImportGallery: (List<Uri>) -> Unit,
     onOpenBatchReview: () -> Unit,
+    onRemovePendingPage: (Int) -> Unit = {},
+    onRestorePendingPage: (Int, PendingScanPage) -> Unit = { _, _ -> },
+    onMovePendingPage: (Int, Int) -> Unit = { _, _ -> },
+    onStartRetakePendingPage: (Int) -> Unit = {},
+    onCancelRetakePendingPage: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
 
     BackHandler { onClose() }
 
@@ -276,16 +368,34 @@ fun CameraScannerScreen(
 
     LaunchedEffect(Unit) {
         if (!hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+            safeLaunchActivityResult(
+                context = context,
+                launcher = permissionLauncher,
+                input = Manifest.permission.CAMERA,
+                source = "Kamera İzni İsteme",
+                fallbackMessage = "Kamera izni ekranı açılamadı."
+            )
         }
     }
 
     if (!hasCameraPermission) {
         CameraPermissionFallback(
-            onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+            onRequestPermission = {
+                safeLaunchActivityResult(
+                    context = context,
+                    launcher = permissionLauncher,
+                    input = Manifest.permission.CAMERA,
+                    source = "Kamera İzni İsteme",
+                    fallbackMessage = "Kamera izni ekranı açılamadı."
+                )
+            },
             onPickFromGallery = {
-                galleryLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                safeLaunchActivityResult(
+                    context = context,
+                    launcher = galleryLauncher,
+                    input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    source = "Kamera Galeri Seçici",
+                    fallbackMessage = "Galeri seçici açılamadı."
                 )
             },
             onClose = onClose
@@ -294,9 +404,18 @@ fun CameraScannerScreen(
     }
 
     var torchEnabled by remember { mutableStateOf(false) }
-    var gridGuide by remember { mutableStateOf(CameraGridGuide.THIRDS) }
-    var showSpiritLevel by remember { mutableStateOf(true) }
+    var gridGuide by remember { mutableStateOf(settings.cameraGridGuide) }
+    var showSpiritLevel by remember { mutableStateOf(settings.cameraSpiritLevelEnabled) }
+    LaunchedEffect(settings.cameraGridGuide) {
+        gridGuide = settings.cameraGridGuide
+    }
+    LaunchedEffect(settings.cameraSpiritLevelEnabled) {
+        showSpiritLevel = settings.cameraSpiritLevelEnabled
+    }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var minZoomRatio by remember { mutableFloatStateOf(1f) }
+    var maxZoomRatio by remember { mutableFloatStateOf(4f) }
+    var previewFrameAspect by remember { mutableFloatStateOf(3f / 4f) }
     var exposureStep by remember { mutableIntStateOf(0) }
     var autoPerspectiveShadowFix by remember { mutableStateOf(true) }
     var previewFilter by remember { mutableStateOf(CameraPreviewFilter.NORMAL) }
@@ -304,9 +423,10 @@ fun CameraScannerScreen(
     var flashFeedback by remember { mutableStateOf(false) }
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
-    // Live accelerometer spirit-level state (degrees)
-    var rollDegrees by remember { mutableFloatStateOf(0f) }
-    var pitchDegrees by remember { mutableFloatStateOf(0f) }
+    // Live 2-axis top-down accelerometer spirit-level state
+    var tiltState by remember { mutableStateOf(TopDownTiltState()) }
+    val rollDegrees = tiltState.rollDegrees
+    val pitchDegrees = tiltState.pitchDegrees
 
     // Live edge detection state
     var detectedQuad by remember { mutableStateOf<DocumentQuad?>(null) }
@@ -315,36 +435,93 @@ fun CameraScannerScreen(
     var lastStableQuad by remember { mutableStateOf<DocumentQuad?>(null) }
     var autoCaptureProgress by remember { mutableFloatStateOf(0f) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var cameraBindAttempt by remember { mutableIntStateOf(0) }
+    var lastEdgeErrorLogMs by remember { mutableLongStateOf(0L) }
+    var frameBrightnessLuma by remember { mutableStateOf<Float?>(null) }
+    var frameQuality by remember { mutableStateOf<CameraFrameQuality?>(null) }
+    var lastRemovedPage by remember { mutableStateOf<Pair<Int, PendingScanPage>?>(null) }
+    var showBatchManagerSheet by remember { mutableStateOf(false) }
+    var wasDocDetectedForHaptic by remember { mutableStateOf(false) }
+    var lastSnappedQuadForHaptic by remember { mutableStateOf<DocumentQuad?>(null) }
+    var lastEdgeLockHapticMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(isDocDetected, detectedQuad, settings.autoEdgeDetection, isCapturing) {
+        val activeDetected = settings.autoEdgeDetection && isDocDetected && !isCapturing && detectedQuad != null
+        if (!activeDetected) {
+            wasDocDetectedForHaptic = false
+            lastSnappedQuadForHaptic = null
+            return@LaunchedEffect
+        }
+        val currentQuad = detectedQuad ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastEdgeLockHapticMs
+        if (
+            shouldTriggerEdgeSnapHaptic(
+                wasDetected = wasDocDetectedForHaptic,
+                isDetected = true,
+                lastSnappedQuad = lastSnappedQuadForHaptic,
+                currentQuad = currentQuad,
+                elapsedSinceLastHapticMs = elapsed
+            )
+        ) {
+            lastEdgeLockHapticMs = now
+            lastSnappedQuadForHaptic = currentQuad
+            performScannerHaptic(view, haptic, ScannerHapticCue.EDGE_LOCK)
+        }
+        wasDocDetectedForHaptic = true
+    }
+
+    LaunchedEffect(lastRemovedPage) {
+        if (lastRemovedPage != null) {
+            delay(5000L)
+            lastRemovedPage = null
+        }
+    }
 
     val imageCapture = remember {
+        val captureResolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .build()
         ImageCapture.Builder()
+            .setResolutionSelector(captureResolutionSelector)
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setJpegQuality(97)
             .build()
     }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(context) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val displayManager = context.getSystemService(DisplayManager::class.java)
         val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val listener = object : SensorEventListener {
-            private var smoothRoll = 0f
-            private var smoothPitch = 0f
+            private var smoothAx = 0f
+            private var smoothAy = 0f
+            private var smoothAz = 9.81f
+            private var hasSeed = false
             override fun onSensorChanged(event: SensorEvent?) {
                 val values = event?.values ?: return
                 if (values.size < 3) return
-                val ax = values[0]
-                val ay = values[1]
-                val az = values[2]
-                val rollRad = atan2(-ax.toDouble(), sqrt((ay * ay + az * az).toDouble()))
-                val pitchRad = atan2(-ay.toDouble(), sqrt((ax * ax + az * az).toDouble()))
-                val rawRoll = Math.toDegrees(rollRad).toFloat().coerceIn(-45f, 45f)
-                val rawPitch = Math.toDegrees(pitchRad).toFloat().coerceIn(-45f, 45f)
-                smoothRoll = smoothRoll * 0.78f + rawRoll * 0.22f
-                smoothPitch = smoothPitch * 0.78f + rawPitch * 0.22f
-                rollDegrees = smoothRoll
-                pitchDegrees = smoothPitch
+                if (!hasSeed) {
+                    smoothAx = values[0]
+                    smoothAy = values[1]
+                    smoothAz = values[2]
+                    hasSeed = true
+                } else {
+                    smoothAx = smoothAx * 0.76f + values[0] * 0.24f
+                    smoothAy = smoothAy * 0.76f + values[1] * 0.24f
+                    smoothAz = smoothAz * 0.76f + values[2] * 0.24f
+                }
+                val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                    ?: AndroidSurface.ROTATION_0
+                tiltState = computeTopDownTiltState(
+                    ax = smoothAx,
+                    ay = smoothAy,
+                    az = smoothAz,
+                    displayRotation = rotation
+                )
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -362,6 +539,7 @@ fun CameraScannerScreen(
         if (isCapturing) return
         isCapturing = true
         flashFeedback = true
+        performScannerHaptic(view, haptic, ScannerHapticCue.CAPTURE)
         val outputFile = File(
             DocumentImageProcessor.getTempDir(context),
             "raw_${System.currentTimeMillis()}.jpg"
@@ -389,9 +567,10 @@ fun CameraScannerScreen(
 
                 override fun onError(exception: ImageCaptureException) {
                     Log.e(TAG, "Image capture failed", exception)
+                    CrashGuard.recordException(context, "Kamera Çekim Hatası", exception)
                     isCapturing = false
                     autoCaptureProgress = 0f
-                    cameraError = "Fotoğraf çekilemedi: ${exception.localizedMessage ?: "Hata"}"
+                    cameraError = "Fotoğraf çekilemedi: ${exception.localizedMessage ?: "Bilinmeyen hata"}"
                 }
             }
         )
@@ -408,10 +587,28 @@ fun CameraScannerScreen(
         runCatching { cameraRef?.cameraControl?.enableTorch(torchEnabled) }
     }
 
-    LaunchedEffect(zoomRatio, cameraRef) {
+    var appliedPreferredWideZoom by remember { mutableStateOf(false) }
+    DisposableEffect(cameraRef, lifecycleOwner) {
+        val cam = cameraRef
+        val observer = androidx.lifecycle.Observer<androidx.camera.core.ZoomState> { state ->
+            val hwMin = state.minZoomRatio.coerceIn(0.4f, 1.0f)
+            val hwMax = state.maxZoomRatio.coerceAtLeast(1.0f)
+            minZoomRatio = hwMin
+            maxZoomRatio = hwMax
+            if (!appliedPreferredWideZoom && settings.preferWideAngleA4 && hwMin < 0.92f) {
+                appliedPreferredWideZoom = true
+                zoomRatio = maxOf(hwMin, 0.6f).coerceAtMost(0.9f)
+            }
+        }
+        cam?.cameraInfo?.zoomState?.observe(lifecycleOwner, observer)
+        onDispose {
+            cam?.cameraInfo?.zoomState?.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(zoomRatio, cameraRef, minZoomRatio, maxZoomRatio) {
         val cam = cameraRef ?: return@LaunchedEffect
-        val maxZoom = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 4f
-        runCatching { cam.cameraControl.setZoomRatio(zoomRatio.coerceIn(1f, maxZoom)) }
+        runCatching { cam.cameraControl.setZoomRatio(zoomRatio.coerceIn(minZoomRatio, maxZoomRatio)) }
     }
 
     LaunchedEffect(exposureStep, cameraRef) {
@@ -431,7 +628,7 @@ fun CameraScannerScreen(
         }
     }
 
-    val isCameraLevel = abs(rollDegrees) <= 2.5f && abs(pitchDegrees) <= 2.5f
+    val isCameraLevel = tiltState.isLevel
     val baseStatusText = when {
         cameraError != null -> cameraError!!
         isCapturing -> stringResource(R.string.camera_capturing)
@@ -460,11 +657,12 @@ fun CameraScannerScreen(
             .background(Color.Black)
     ) {
         // CameraX Preview
-        AndroidView(
-            factory = { ctx ->
+        key(cameraBindAttempt) {
+            AndroidView(
+                factory = { ctx ->
                 val previewView = PreviewView(ctx).apply {
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                    scaleType = PreviewView.ScaleType.FIT_CENTER
                 }
                 applyLivePreviewFilter(previewView, previewFilter)
 
@@ -472,14 +670,20 @@ fun CameraScannerScreen(
                 providerFuture.addListener({
                     try {
                         val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
+                        val fullSensorSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .build()
+                        val preview = Preview.Builder()
+                            .setResolutionSelector(fullSensorSelector)
+                            .build().also {
+                                it.surfaceProvider = previewView.surfaceProvider
+                            }
 
                         val resolutionSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                             .setResolutionStrategy(
                                 ResolutionStrategy(
-                                    Size(640, 480),
+                                    Size(960, 720),
                                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                                 )
                             )
@@ -500,29 +704,58 @@ fun CameraScannerScreen(
                             lastAnalyzeMs = now
                             try {
                                 val yPlane = imageProxy.planes[0]
+                                val yBuf = yPlane.buffer
+                                val frameMetrics = CameraFrameQualityAnalyzer.evaluateYPlaneQuality(
+                                    yBuffer = yBuf,
+                                    width = imageProxy.width,
+                                    height = imageProxy.height,
+                                    rowStride = yPlane.rowStride,
+                                    pixelStride = yPlane.pixelStride
+                                )
+                                val sampleLuma = frameMetrics?.averageLuma
+                                val rotDeg = imageProxy.imageInfo.rotationDegrees
                                 val res = DocumentEdgeDetector.detectFromYPlane(
-                                    yBuffer = yPlane.buffer,
+                                    yBuffer = yBuf,
                                     width = imageProxy.width,
                                     height = imageProxy.height,
                                     rowStride = yPlane.rowStride,
                                     pixelStride = yPlane.pixelStride,
-                                    rotationDegrees = imageProxy.imageInfo.rotationDegrees
+                                    rotationDegrees = rotDeg
                                 )
+                                val uprightAspect = if (rotDeg == 90 || rotDeg == 270) {
+                                    imageProxy.height.toFloat() / imageProxy.width.toFloat().coerceAtLeast(1f)
+                                } else {
+                                    imageProxy.width.toFloat() / imageProxy.height.toFloat().coerceAtLeast(1f)
+                                }
 
                                 ContextCompat.getMainExecutor(ctx).execute {
+                                    if (uprightAspect.isFinite() && uprightAspect in 0.4f..2.5f) {
+                                        previewFrameAspect = uprightAspect
+                                    }
+                                    frameBrightnessLuma = sampleLuma
+                                    frameQuality = frameMetrics
+                                    val lowLightFrame = sampleLuma != null && sampleLuma < 65f
                                     if (res.detected && settings.autoEdgeDetection) {
-                                        detectedQuad = res.quad
+                                        val smoothedQuad = DocumentEdgeDetector.smoothQuadAdaptive(
+                                            previous = detectedQuad,
+                                            current = res.quad,
+                                            isLowLight = lowLightFrame,
+                                            isLevel = isCameraLevel
+                                        )
+                                        detectedQuad = smoothedQuad
                                         isDocDetected = true
                                         val prev = lastStableQuad
-                                        if (prev != null && res.quad.isRoughlyEqual(prev, 0.055f)) {
+                                        if (prev != null && smoothedQuad.isRoughlyEqual(prev, if (lowLightFrame) 0.062f else 0.055f)) {
                                             stableFrames++
-                                            val prog = (stableFrames / 9f).coerceIn(0f, 1f)
+                                            val rawProg = (stableFrames / 9f).coerceIn(0f, 1f)
+                                            val crispReady = frameMetrics?.isReadyForCrispCapture != false
+                                            val prog = if (crispReady) rawProg else rawProg.coerceAtMost(0.65f)
                                             autoCaptureProgress = prog
-                                            if (settings.autoCapture && prog >= 1f && !isCapturing) {
+                                            if (settings.autoCapture && crispReady && prog >= 1f && !isCapturing) {
                                                 triggerCapture()
                                             }
                                         } else {
-                                            lastStableQuad = res.quad
+                                            lastStableQuad = smoothedQuad
                                             stableFrames = 1
                                             autoCaptureProgress = 0.08f
                                         }
@@ -535,6 +768,11 @@ fun CameraScannerScreen(
                                 }
                             } catch (e: Exception) {
                                 Log.w(TAG, "Frame edge analysis error", e)
+                                val errNow = System.currentTimeMillis()
+                                if (errNow - lastEdgeErrorLogMs >= 15_000L) {
+                                    lastEdgeErrorLogMs = errNow
+                                    CrashGuard.recordException(ctx, "Kamera Kenar Analizi", e)
+                                }
                             } finally {
                                 imageProxy.close()
                             }
@@ -548,9 +786,11 @@ fun CameraScannerScreen(
                             imageCapture,
                             imageAnalysis
                         )
+                        cameraError = null
                     } catch (e: Exception) {
                         Log.e(TAG, "CameraX bind failed", e)
-                        cameraError = "Kamera açılamadı. Galeriden belge seçebilirsiniz."
+                        CrashGuard.recordException(ctx, "Kamera Başlatma", e)
+                        cameraError = "Kamera açılamadı. Tekrar deneyin veya galeriden belge seçin."
                     }
                 }, ContextCompat.getMainExecutor(ctx))
 
@@ -578,7 +818,8 @@ fun CameraScannerScreen(
                         }
                     }
                 }
-        )
+            )
+        }
 
         // Tap-to-Focus Reticle Indicator
         focusTapOffset?.let { pt ->
@@ -598,26 +839,40 @@ fun CameraScannerScreen(
             }
         }
 
-        // Smooth Live Polygon & Grid Guide Overlay
+        val isLowLightFrame = frameBrightnessLuma?.let { it < 65f } ?: false
+        val perspectiveBalance = detectedQuad?.let {
+            DocumentEdgeDetector.evaluateQuadPerspectiveBalance(it)
+        } ?: 0f
+
+        // Smooth Live Polygon, Animated Corner Guides, Laser Sweep & Adaptive Grid Overlay
         LiveDocumentOverlay(
             quad = if (settings.autoEdgeDetection) detectedQuad else null,
             detected = settings.autoEdgeDetection && isDocDetected,
+            isAutoEdgeEnabled = settings.autoEdgeDetection,
+            autoCaptureProgress = autoCaptureProgress,
             gridGuide = gridGuide,
+            showSpiritLevel = showSpiritLevel,
             isIdMode = captureMode == CaptureMode.ID,
             isBookMode = captureMode == CaptureMode.BOOK,
+            isLowLight = isLowLightFrame,
+            rollDegrees = rollDegrees,
+            pitchDegrees = pitchDegrees,
+            isLevel = isCameraLevel,
+            perspectiveBalance = perspectiveBalance,
+            frameAspect = previewFrameAspect,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Spirit Level HUD Overlay
-        if (showSpiritLevel) {
-            SpiritLevelOverlay(
-                rollDegrees = rollDegrees,
-                pitchDegrees = pitchDegrees,
-                isLevel = isCameraLevel,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 110.dp)
-            )
+        // Optional 2-Axis Top-Down Spirit-Bubble HUD Overlay
+        AnimatedVisibility(
+            visible = showSpiritLevel,
+            enter = fadeIn(animationSpec = tween(180)),
+            exit = fadeOut(animationSpec = tween(160)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = 84.dp)
+        ) {
+            TopDownSpiritBubbleOverlay(tiltState = tiltState)
         }
 
         // Shutter Flash
@@ -686,38 +941,193 @@ fun CameraScannerScreen(
                 }
             }
 
-            if (showSpiritLevel) {
-                val levelColor by animateColorAsState(
-                    targetValue = if (isCameraLevel) Color(0xFF22C55E) else Color(0xFFFBBF24),
-                    label = "spiritBadgeColor"
-                )
+            val levelBadgeColor by animateColorAsState(
+                targetValue = when {
+                    !showSpiritLevel -> Color.White.copy(alpha = 0.65f)
+                    isCameraLevel -> ScannerLevelGreen
+                    else -> ScannerWarningAmber
+                },
+                label = "spiritBadgeColor"
+            )
+            Surface(
+                onClick = {
+                    val next = !showSpiritLevel
+                    showSpiritLevel = next
+                    onToggleSpiritLevel(next)
+                },
+                color = ScannerHudSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (showSpiritLevel) levelBadgeColor.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.2f)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag("camera_spirit_level_badge")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Straighten,
+                        contentDescription = if (showSpiritLevel) {
+                            "Su terazisini gizle"
+                        } else {
+                            "Su terazisini göster"
+                        },
+                        tint = levelBadgeColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = when {
+                            !showSpiritLevel -> "Terazi"
+                            !tiltState.isTopDownOrientation -> "Dik"
+                            isCameraLevel -> "Düz"
+                            else -> "${tiltState.totalTiltDegrees.roundToInt()}°"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = levelBadgeColor
+                    )
+                }
+            }
+        }
+
+        val guidanceState = evaluateCameraCaptureGuidance(
+            hasQuad = isDocDetected,
+            rollDegrees = rollDegrees,
+            pitchDegrees = pitchDegrees,
+            brightnessLuma = frameBrightnessLuma
+        )
+        val showLowLightTorchPrompt = shouldShowLowLightTorchPrompt(
+            brightnessLuma = frameBrightnessLuma,
+            torchEnabled = torchEnabled,
+            isCapturing = isCapturing,
+            hasError = cameraError != null
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 68.dp, start = 16.dp, end = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CameraLiveGuidanceBadge(state = guidanceState)
+            CameraFrameQualityMeterBadge(quality = frameQuality)
+
+            if (showLowLightTorchPrompt) {
                 Surface(
-                    color = ScannerHudSurface,
-                    border = BorderStroke(1.dp, levelColor.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.testTag("camera_spirit_level_badge")
+                    onClick = { torchEnabled = true },
+                    color = ScannerHudSurface.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, ScannerWarningAmber.copy(alpha = 0.85f)),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("camera_low_light_torch_suggestion")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Straighten,
-                            contentDescription = "Su terazisi açısı",
-                            tint = levelColor,
-                            modifier = Modifier.size(15.dp)
+                            imageVector = Icons.Rounded.FlashOn,
+                            contentDescription = "Düşük ışıkta flaşı aç",
+                            tint = ScannerWarningAmber,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (isCameraLevel) "Düz" else "${abs(rollDegrees).roundToInt()}°",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Düşük ışık algılandı • Flaşı Aç",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ScannerWarningAmber,
                             fontWeight = FontWeight.Bold,
-                            color = levelColor
+                            maxLines = 1
                         )
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.width(48.dp))
+            }
+        }
+
+        if (cameraError != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .testTag("camera_error_retry_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = cameraError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                cameraError = null
+                                isCapturing = false
+                                autoCaptureProgress = 0f
+                                stableFrames = 0
+                                cameraBindAttempt++
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("camera_retry_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tekrar Dene")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = galleryLauncher,
+                                    input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    source = "Kamera Galeri Seçici",
+                                    fallbackMessage = "Galeri seçici açılamadı."
+                                )
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("camera_error_gallery_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Galeriden Seç")
+                        }
+                    }
+                }
             }
         }
 
@@ -731,6 +1141,28 @@ fun CameraScannerScreen(
                 .padding(top = 10.dp, bottom = 16.dp, start = 14.dp, end = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            CameraBatchPreviewTray(
+                pendingPages = pendingPages,
+                onRemovePage = { index ->
+                    pendingPages.getOrNull(index)?.let { removed ->
+                        lastRemovedPage = index to removed
+                        onRemovePendingPage(index)
+                    }
+                },
+                onReviewAll = onOpenBatchReview,
+                lastRemovedLabel = lastRemovedPage?.let { "Sayfa ${it.first + 1} kaldırıldı" },
+                onUndoRemove = lastRemovedPage?.let { (idx, page) ->
+                    {
+                        onRestorePendingPage(idx, page)
+                        lastRemovedPage = null
+                    }
+                },
+                retakeTargetIndex = retakeTargetIndex,
+                onCancelRetake = onCancelRetakePendingPage,
+                onOpenBatchManager = { showBatchManagerSheet = true },
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
             // Real-time Preview Filter Modes Strip
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -789,7 +1221,7 @@ fun CameraScannerScreen(
             ) {
                 OneHandQuickControlPill(
                     selected = torchEnabled,
-                    activeColor = Color(0xFFFDE047),
+                    activeColor = CameraActiveYellow,
                     icon = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
                     label = if (torchEnabled) "Flaş Açık" else "Flaş",
                     contentDescription = "Flaş aç veya kapat",
@@ -799,51 +1231,78 @@ fun CameraScannerScreen(
 
                 OneHandQuickControlPill(
                     selected = gridGuide != CameraGridGuide.NONE,
-                    activeColor = ScannerLaserCyan,
+                    activeColor = if (isLowLightFrame && gridGuide != CameraGridGuide.NONE) ScannerWarningAmber else ScannerLaserCyan,
                     icon = when (gridGuide) {
                         CameraGridGuide.THIRDS -> Icons.Rounded.Grid3x3
+                        CameraGridGuide.PERSPECTIVE -> Icons.Rounded.GridOn
                         CameraGridGuide.A4_FRAME -> Icons.Rounded.CropFree
                         CameraGridGuide.NONE -> Icons.Rounded.GridOff
                     },
                     label = "Izgara: ${gridGuide.label}",
                     contentDescription = "Izgara kılavuzunu değiştir",
-                    onClick = { gridGuide = gridGuide.next() },
+                    onClick = {
+                        val next = gridGuide.next()
+                        gridGuide = next
+                        onChangeGridGuide(next)
+                    },
                     testTag = "camera_grid_button"
                 )
 
                 OneHandQuickControlPill(
                     selected = showSpiritLevel,
-                    activeColor = if (isCameraLevel) Color(0xFF22C55E) else ScannerLaserCyan,
+                    activeColor = if (isCameraLevel) ScannerLevelGreen else ScannerLaserCyan,
                     icon = Icons.Rounded.Straighten,
                     label = "Terazi",
                     contentDescription = "Su terazisini aç veya kapat",
-                    onClick = { showSpiritLevel = !showSpiritLevel },
+                    onClick = {
+                        val next = !showSpiritLevel
+                        showSpiritLevel = next
+                        onToggleSpiritLevel(next)
+                    },
                     testTag = "camera_level_toggle"
                 )
 
+                val zoomStops = remember(minZoomRatio, maxZoomRatio) {
+                    buildCameraZoomStops(minZoomRatio, maxZoomRatio)
+                }
+                val hasUltraWide = minZoomRatio < 0.92f
+                val wideZoomTarget = remember(minZoomRatio) {
+                    if (minZoomRatio < 0.92f) maxOf(minZoomRatio, 0.6f).coerceAtMost(0.9f) else 1f
+                }
+
+                if (hasUltraWide) {
+                    OneHandQuickControlPill(
+                        selected = zoomRatio < 0.95f,
+                        activeColor = ScannerLaserCyan,
+                        icon = Icons.Rounded.CropFree,
+                        label = "A4 Geniş",
+                        contentDescription = "Yakın A4 tarama için geniş açı lensi aç veya kapat",
+                        onClick = {
+                            val enableWide = zoomRatio >= 0.95f
+                            zoomRatio = if (enableWide) wideZoomTarget else 1.0f
+                            onTogglePreferWideAngleA4(enableWide)
+                        },
+                        testTag = "camera_wide_a4_toggle"
+                    )
+                }
+
                 OneHandQuickControlPill(
-                    selected = zoomRatio > 1.05f,
+                    selected = zoomRatio !in 0.95f..1.05f,
                     activeColor = ScannerLaserCyan,
                     icon = Icons.Rounded.ZoomIn,
-                    label = when {
-                        zoomRatio >= 1.9f -> "2.0x"
-                        zoomRatio >= 1.4f -> "1.5x"
-                        else -> "1.0x"
-                    },
+                    label = formatZoomLabel(zoomRatio),
                     contentDescription = "Yakınlaştırmayı değiştir",
                     onClick = {
-                        zoomRatio = when {
-                            zoomRatio < 1.3f -> 1.5f
-                            zoomRatio < 1.8f -> 2.0f
-                            else -> 1.0f
-                        }
+                        val currentIdx = zoomStops.indexOfFirst { kotlin.math.abs(it - zoomRatio) < 0.12f }
+                        val nextIdx = if (currentIdx < 0) 0 else (currentIdx + 1) % zoomStops.size
+                        zoomRatio = zoomStops[nextIdx]
                     },
                     testTag = "camera_zoom_button"
                 )
 
                 OneHandQuickControlPill(
                     selected = exposureStep != 0,
-                    activeColor = Color(0xFFFDE047),
+                    activeColor = CameraActiveYellow,
                     icon = Icons.Rounded.Exposure,
                     label = when (exposureStep) {
                         1 -> "+1 EV"
@@ -891,6 +1350,19 @@ fun CameraScannerScreen(
                     contentDescription = "Yapay zeka kenar düzeltmeyi aç veya kapat",
                     onClick = { onToggleAutoAi(!settings.autoAiRefine) },
                     testTag = "camera_ai_toggle"
+                )
+
+                val isQuickOcr = captureMode == CaptureMode.OCR
+                OneHandQuickControlPill(
+                    selected = isQuickOcr,
+                    activeColor = ScannerLaserCyan,
+                    icon = Icons.Rounded.TextFields,
+                    label = "Doğrudan OCR",
+                    contentDescription = "Doğrudan OCR metin tarama modunu aç veya kapat",
+                    onClick = {
+                        onChangeMode(if (isQuickOcr) CaptureMode.SINGLE else CaptureMode.OCR)
+                    },
+                    testTag = "camera_quick_ocr_toggle"
                 )
             }
 
@@ -946,8 +1418,12 @@ fun CameraScannerScreen(
                         .size(width = 72.dp, height = 68.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
-                            galleryLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = galleryLauncher,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Kamera Galeri Seçici",
+                                fallbackMessage = "Galeri seçici açılamadı."
                             )
                         }
                         .testTag("camera_gallery_button"),
@@ -1090,6 +1566,32 @@ fun CameraScannerScreen(
             }
         }
     }
+
+    if (showBatchManagerSheet && pendingPages.isNotEmpty()) {
+        CameraBatchManagerSheet(
+            pendingPages = pendingPages,
+            retakeTargetIndex = retakeTargetIndex,
+            onMovePage = onMovePendingPage,
+            onRetakePage = { idx ->
+                onStartRetakePendingPage(idx)
+                showBatchManagerSheet = false
+            },
+            onRemovePage = { idx ->
+                pendingPages.getOrNull(idx)?.let { removed ->
+                    lastRemovedPage = idx to removed
+                    onRemovePendingPage(idx)
+                }
+                if (pendingPages.size <= 1) {
+                    showBatchManagerSheet = false
+                }
+            },
+            onProceedToCrop = {
+                showBatchManagerSheet = false
+                onOpenBatchReview()
+            },
+            onDismiss = { showBatchManagerSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -1137,187 +1639,181 @@ private fun OneHandQuickControlPill(
 }
 
 @Composable
-private fun SpiritLevelOverlay(
-    rollDegrees: Float,
-    pitchDegrees: Float,
-    isLevel: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val animRoll by animateFloatAsState(
-        targetValue = rollDegrees,
-        animationSpec = spring(stiffness = 300f),
-        label = "spiritRoll"
-    )
-    val animPitch by animateFloatAsState(
-        targetValue = pitchDegrees,
-        animationSpec = spring(stiffness = 300f),
-        label = "spiritPitch"
-    )
-    val levelColor by animateColorAsState(
-        targetValue = if (isLevel) Color(0xFF22C55E) else Color.White.copy(alpha = 0.85f),
-        label = "spiritColor"
-    )
-
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Canvas(modifier = Modifier.size(width = 160.dp, height = 40.dp)) {
-            val w = size.width
-            val h = size.height
-            val cx = w / 2f
-            val cy = h / 2f
-
-            // Outer horizon track
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.42f),
-                topLeft = Offset(8.dp.toPx(), cy - 9.dp.toPx()),
-                size = ComposeSize(w - 16.dp.toPx(), 18.dp.toPx()),
-                cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-            )
-            drawRoundRect(
-                color = levelColor.copy(alpha = 0.55f),
-                topLeft = Offset(8.dp.toPx(), cy - 9.dp.toPx()),
-                size = ComposeSize(w - 16.dp.toPx(), 18.dp.toPx()),
-                cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx()),
-                style = Stroke(width = 1.2.dp.toPx())
-            )
-
-            // Center alignment ticks
-            val tickGap = 11.dp.toPx()
-            drawLine(
-                color = levelColor,
-                start = Offset(cx - tickGap, cy - 11.dp.toPx()),
-                end = Offset(cx - tickGap, cy + 11.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx()
-            )
-            drawLine(
-                color = levelColor,
-                start = Offset(cx + tickGap, cy - 11.dp.toPx()),
-                end = Offset(cx + tickGap, cy + 11.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx()
-            )
-
-            // Moving bubble driven by lateral roll & slight pitch
-            val maxShiftX = (w / 2f) - 20.dp.toPx()
-            val bubbleX = (cx + (animRoll / 20f).coerceIn(-1f, 1f) * maxShiftX)
-            val bubbleY = (cy + (animPitch / 25f).coerceIn(-1f, 1f) * 4.dp.toPx())
-            drawCircle(
-                color = levelColor,
-                radius = 6.5.dp.toPx(),
-                center = Offset(bubbleX, bubbleY)
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.7f),
-                radius = 2.5.dp.toPx(),
-                center = Offset(bubbleX - 1.5.dp.toPx(), bubbleY - 1.5.dp.toPx())
-            )
-        }
-    }
-}
-
-@Composable
 private fun LiveDocumentOverlay(
     quad: DocumentQuad?,
     detected: Boolean,
+    isAutoEdgeEnabled: Boolean,
+    autoCaptureProgress: Float,
     gridGuide: CameraGridGuide,
+    showSpiritLevel: Boolean,
     isIdMode: Boolean,
     isBookMode: Boolean,
+    isLowLight: Boolean,
+    rollDegrees: Float,
+    pitchDegrees: Float,
+    isLevel: Boolean,
+    perspectiveBalance: Float,
+    frameAspect: Float,
     modifier: Modifier = Modifier
 ) {
-    val tlx by animateFloatAsState(quad?.topLeft?.x ?: 0.1f, spring(stiffness = 380f), label = "tlx")
-    val tly by animateFloatAsState(quad?.topLeft?.y ?: 0.18f, spring(stiffness = 380f), label = "tly")
-    val trx by animateFloatAsState(quad?.topRight?.x ?: 0.9f, spring(stiffness = 380f), label = "trx")
-    val tryY by animateFloatAsState(quad?.topRight?.y ?: 0.18f, spring(stiffness = 380f), label = "try")
-    val brx by animateFloatAsState(quad?.bottomRight?.x ?: 0.9f, spring(stiffness = 380f), label = "brx")
-    val bry by animateFloatAsState(quad?.bottomRight?.y ?: 0.78f, spring(stiffness = 380f), label = "bry")
-    val blx by animateFloatAsState(quad?.bottomLeft?.x ?: 0.1f, spring(stiffness = 380f), label = "blx")
-    val bly by animateFloatAsState(quad?.bottomLeft?.y ?: 0.78f, spring(stiffness = 380f), label = "bly")
+    val restingQuad = remember { cameraRestingGuideQuad() }
+    val isDetectedVisible = detected && quad != null
+    val targetQuad = if (isDetectedVisible) quad!! else restingQuad
+    var snapPulseTrigger by remember { mutableIntStateOf(0) }
+    var wasDetected by remember { mutableStateOf(false) }
+    LaunchedEffect(isDetectedVisible) {
+        if (isDetectedVisible && !wasDetected) {
+            snapPulseTrigger++
+        }
+        wasDetected = isDetectedVisible
+    }
+    val animatedQuadState = rememberAnimatedDocumentQuadState(
+        targetQuad = targetQuad,
+        isLiveCamera = true,
+        instant = false,
+        pulseTrigger = snapPulseTrigger
+    )
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (isDetectedVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isDetectedVisible) 150 else 220),
+        label = "detectedQuadAlpha"
+    )
+
+    val laserTransition = rememberInfiniteTransition(label = "cameraLaserSweep")
+    val sweepFraction by laserTransition.animateFloat(
+        initialValue = 0.04f,
+        targetValue = 0.96f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cameraSweepFraction"
+    )
+    val cornerBreathFraction by laserTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cornerBreathFraction"
+    )
+    val isStrongLock = detected && isLevel && perspectiveBalance >= 0.72f && autoCaptureProgress >= 0.35f
+    val activeGuideColor by animateColorAsState(
+        targetValue = when {
+            isStrongLock -> ScannerLevelGreen
+            isLowLight && !detected -> ScannerWarningAmber
+            else -> ScannerLaserCyan
+        },
+        animationSpec = tween(durationMillis = 240),
+        label = "activeGuideColor"
+    )
 
     Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+        val contentRect = computeCameraContentRect(
+            viewWidth = size.width,
+            viewHeight = size.height,
+            frameAspect = frameAspect,
+            isFitCenter = true
+        )
+        val cLeft = contentRect.left
+        val cTop = contentRect.top
+        val w = contentRect.width
+        val h = contentRect.height
+        val visibilitySpec = computeGridOverlayVisibilitySpec(
+            isLowLight = isLowLight,
+            isPerspectiveLevel = isLevel,
+            defaultAccent = ScannerLaserCyan
+        )
+        val cornerSpec = computeAnimatedCornerFrameSpec(
+            baseLegLengthPx = 22.dp.toPx(),
+            breathFraction = cornerBreathFraction,
+            lockProgress = autoCaptureProgress,
+            isLowLight = isLowLight,
+            detected = detected
+        )
 
-        when (gridGuide) {
-            CameraGridGuide.THIRDS -> {
-                val gridColor = Color.White.copy(alpha = 0.20f)
-                for (i in 1..2) {
-                    val x = w * i / 3f
-                    val y = h * i / 3f
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
-                }
-            }
-            CameraGridGuide.A4_FRAME -> {
-                val frameW = (w * 0.80f).coerceAtMost((h * 0.56f) * 0.707f)
-                val frameH = frameW / 0.707f
-                val left = (w - frameW) / 2f
-                val top = (h * 0.43f) - (frameH / 2f)
-                drawRect(
-                    color = Color.White.copy(alpha = 0.45f),
-                    topLeft = Offset(left, top),
-                    size = ComposeSize(frameW, frameH),
-                    style = Stroke(
-                        width = 1.5.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
-                    )
-                )
-                // Center crosshairs inside A4 guide
-                drawLine(
-                    color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(w / 2f - 14.dp.toPx(), h * 0.43f),
-                    end = Offset(w / 2f + 14.dp.toPx(), h * 0.43f),
-                    strokeWidth = 1.2.dp.toPx()
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(w / 2f, h * 0.43f - 14.dp.toPx()),
-                    end = Offset(w / 2f, h * 0.43f + 14.dp.toPx()),
-                    strokeWidth = 1.2.dp.toPx()
-                )
-            }
-            CameraGridGuide.NONE -> Unit
-        }
+        drawViewfinderAlignmentGrid(
+            gridGuide = gridGuide,
+            contentLeft = cLeft,
+            contentTop = cTop,
+            contentWidth = w,
+            contentHeight = h,
+            visibilitySpec = visibilitySpec,
+            cornerSpec = cornerSpec,
+            isLowLight = isLowLight,
+            rollDegrees = rollDegrees,
+            pitchDegrees = pitchDegrees,
+            isLevel = isLevel,
+            showSpiritLevel = showSpiritLevel
+        )
 
         if (isBookMode) {
-            val centerX = w / 2f
+            val bLeft = cLeft + w * 0.04f
+            val bTop = cTop + h * 0.12f
+            val bWidth = w * 0.92f
+            val bHeight = h * 0.76f
+            val centerX = bLeft + bWidth / 2f
             drawLine(
-                color = ScannerLaserCyan.copy(alpha = 0.9f),
-                start = Offset(centerX, h * 0.12f),
-                end = Offset(centerX, h * 0.74f),
+                color = activeGuideColor.copy(alpha = 0.9f),
+                start = Offset(centerX, bTop),
+                end = Offset(centerX, bTop + bHeight),
                 strokeWidth = 2.5.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 14f))
             )
             drawRect(
-                color = ScannerLaserCyan.copy(alpha = 0.5f),
-                topLeft = Offset(w * 0.05f, h * 0.12f),
-                size = ComposeSize(w * 0.90f, h * 0.62f),
-                style = Stroke(width = 1.8.dp.toPx())
+                color = activeGuideColor.copy(alpha = 0.48f),
+                topLeft = Offset(bLeft, bTop),
+                size = ComposeSize(bWidth, bHeight),
+                style = Stroke(width = 1.6.dp.toPx())
+            )
+            drawAnimatedCornerBrackets(
+                corners = listOf(
+                    Offset(bLeft, bTop),
+                    Offset(bLeft + bWidth, bTop),
+                    Offset(bLeft + bWidth, bTop + bHeight),
+                    Offset(bLeft, bTop + bHeight)
+                ),
+                spec = cornerSpec,
+                bracketColor = Color.White,
+                glowColor = activeGuideColor
             )
         }
 
         if (isIdMode) {
-            val boxW = w * 0.84f
+            val boxW = w * 0.86f
             val boxH = boxW / 1.586f
-            val left = (w - boxW) / 2f
-            val top = (h - boxH) / 2.3f
+            val left = cLeft + (w - boxW) / 2f
+            val top = cTop + (h - boxH) / 2f
             drawRect(
-                color = ScannerLaserCyan.copy(alpha = 0.85f),
+                color = activeGuideColor.copy(alpha = 0.72f),
                 topLeft = Offset(left, top),
                 size = ComposeSize(boxW, boxH),
                 style = Stroke(
-                    width = 2.5.dp.toPx(),
+                    width = 2.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f))
                 )
             )
+            drawAnimatedCornerBrackets(
+                corners = listOf(
+                    Offset(left, top),
+                    Offset(left + boxW, top),
+                    Offset(left + boxW, top + boxH),
+                    Offset(left, top + boxH)
+                ),
+                spec = cornerSpec,
+                bracketColor = Color.White,
+                glowColor = activeGuideColor
+            )
         }
 
-        if (detected && quad != null) {
-            val p1 = Offset(tlx * w, tly * h)
-            val p2 = Offset(trx * w, tryY * h)
-            val p3 = Offset(brx * w, bry * h)
-            val p4 = Offset(blx * w, bly * h)
+        if (overlayAlpha > 0.01f) {
+            val animQuad = animatedQuadState.value
+            val snapPulse = animatedQuadState.snapPulse.value
+            val p1 = Offset(cLeft + animQuad.topLeft.x * w, cTop + animQuad.topLeft.y * h)
+            val p2 = Offset(cLeft + animQuad.topRight.x * w, cTop + animQuad.topRight.y * h)
+            val p3 = Offset(cLeft + animQuad.bottomRight.x * w, cTop + animQuad.bottomRight.y * h)
+            val p4 = Offset(cLeft + animQuad.bottomLeft.x * w, cTop + animQuad.bottomLeft.y * h)
 
             val path = Path().apply {
                 moveTo(p1.x, p1.y)
@@ -1327,26 +1823,136 @@ private fun LiveDocumentOverlay(
                 close()
             }
 
-            // Fill translucent highlight inside detected document
-            drawPath(path = path, color = ScannerLaserGlow)
-            // Outer glow stroke
+            // Fill translucent highlight inside detected document (with snap lock-in flash)
+            val baseFill = if (isStrongLock) ScannerLevelGreen.copy(alpha = 0.16f) else ScannerLaserGlow
             drawPath(
                 path = path,
-                color = ScannerLaserCyan.copy(alpha = 0.35f),
-                style = Stroke(width = 8.dp.toPx())
+                color = baseFill.copy(alpha = ((baseFill.alpha + 0.18f * snapPulse) * overlayAlpha).coerceIn(0f, 0.55f))
+            )
+            // Outer glow stroke (stronger in low light and during magnetic snap)
+            drawPath(
+                path = path,
+                color = activeGuideColor.copy(alpha = ((if (isLowLight) 0.48f else 0.35f) + 0.25f * snapPulse) * overlayAlpha),
+                style = Stroke(width = ((if (isLowLight) 10f else 8f) + 5f * snapPulse).dp.toPx())
             )
             // Crisp laser border
             drawPath(
                 path = path,
-                color = ScannerLaserCyan,
-                style = Stroke(width = 2.5.dp.toPx())
+                color = activeGuideColor.copy(alpha = overlayAlpha),
+                style = Stroke(width = (2.6f + 1.8f * snapPulse).dp.toPx())
             )
 
-            // Corner nodes
+            // Always show subtle interior perspective mesh on detected doc for tilt/skew clarity
+            val meshAlpha = ((0.16f + 0.18f * perspectiveBalance + 0.24f * autoCaptureProgress) * overlayAlpha)
+                .coerceIn(0f, 0.56f)
+            drawQuadLaserAndMesh(
+                p1 = p1,
+                p2 = p2,
+                p3 = p3,
+                p4 = p4,
+                sweepFraction = sweepFraction,
+                showPerspectiveMesh = true,
+                accentColor = activeGuideColor.copy(alpha = overlayAlpha),
+                meshAlpha = meshAlpha,
+                beamIntensity = (if (isLowLight) 1f else 0.92f) * overlayAlpha,
+                drawCornerBrackets = false
+            )
+
+            // Animated glowing corner finder brackets around the live quad
+            drawAnimatedCornerBrackets(
+                corners = listOf(p1, p2, p3, p4),
+                spec = cornerSpec,
+                bracketColor = Color.White.copy(alpha = overlayAlpha),
+                glowColor = activeGuideColor.copy(alpha = overlayAlpha)
+            )
+
+            // Corner nodes with lock pulse ring + expanding magnetic snap ripple
+            val lockRingRadius = (10f + 5f * autoCaptureProgress + 2f * cornerBreathFraction).dp.toPx()
+            val snapRippleRadius = (12f + (1f - snapPulse) * 20f).dp.toPx()
             listOf(p1, p2, p3, p4).forEach { corner ->
-                drawCircle(color = ScannerLaserCyan, radius = 7.dp.toPx(), center = corner)
-                drawCircle(color = Color.White, radius = 3.5.dp.toPx(), center = corner)
+                if (snapPulse > 0.02f) {
+                    drawCircle(
+                        color = activeGuideColor.copy(alpha = 0.62f * snapPulse * overlayAlpha),
+                        radius = snapRippleRadius,
+                        center = corner,
+                        style = Stroke(width = 2.2.dp.toPx())
+                    )
+                }
+                drawCircle(
+                    color = activeGuideColor.copy(alpha = (0.28f + 0.28f * autoCaptureProgress) * overlayAlpha),
+                    radius = lockRingRadius,
+                    center = corner
+                )
+                drawCircle(color = activeGuideColor.copy(alpha = overlayAlpha), radius = 6.5.dp.toPx(), center = corner)
+                drawCircle(color = Color.White.copy(alpha = overlayAlpha), radius = 3.2.dp.toPx(), center = corner)
             }
+        }
+        if (!isDetectedVisible && isAutoEdgeEnabled && !isBookMode && !isIdMode) {
+            // Animated breathing corner guides aligned inside the full 4:3 frame
+            val insetShift = cornerSpec.insetFractionOffset
+            val left = cLeft + w * (0.06f + insetShift)
+            val right = cLeft + w * (0.94f - insetShift)
+            val top = cTop + h * (0.07f + insetShift)
+            val bottom = cTop + h * (0.93f - insetShift)
+
+            // Subtle peripheral scrim outside target region so corner guides stand out in low light
+            val scrimAlpha = if (isLowLight) 0.34f else 0.16f
+            drawRect(color = Color.Black.copy(alpha = scrimAlpha), topLeft = Offset(cLeft, cTop), size = ComposeSize(w, (top - cTop).coerceAtLeast(0f)))
+            drawRect(color = Color.Black.copy(alpha = scrimAlpha), topLeft = Offset(cLeft, bottom), size = ComposeSize(w, ((cTop + h) - bottom).coerceAtLeast(0f)))
+            drawRect(color = Color.Black.copy(alpha = scrimAlpha), topLeft = Offset(cLeft, top), size = ComposeSize((left - cLeft).coerceAtLeast(0f), (bottom - top).coerceAtLeast(0f)))
+            drawRect(color = Color.Black.copy(alpha = scrimAlpha), topLeft = Offset(right, top), size = ComposeSize(((cLeft + w) - right).coerceAtLeast(0f), (bottom - top).coerceAtLeast(0f)))
+
+            // Faint perimeter guide box to anchor perspective boundaries
+            drawRect(
+                color = activeGuideColor.copy(alpha = if (isLowLight) 0.32f else 0.18f),
+                topLeft = Offset(left, top),
+                size = ComposeSize(right - left, bottom - top),
+                style = Stroke(
+                    width = 1.1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f))
+                )
+            )
+
+            // Laser sweep beam inside active corner zone
+            val sweepY = top + (bottom - top) * sweepFraction
+            drawLaserSweepBeam(
+                start = Offset(left, sweepY),
+                end = Offset(right, sweepY),
+                bandHalfWidthPx = if (isLowLight) 26.dp.toPx() else 22.dp.toPx(),
+                accentColor = activeGuideColor,
+                intensity = if (isLowLight) 0.78f else 0.58f
+            )
+
+            // Animated L-shaped corner brackets + subtle midpoint alignment ticks
+            val searchCorners = listOf(
+                Offset(left, top),
+                Offset(right, top),
+                Offset(right, bottom),
+                Offset(left, bottom)
+            )
+            drawAnimatedCornerBrackets(
+                corners = searchCorners,
+                spec = cornerSpec,
+                bracketColor = if (isLowLight) Color.White else activeGuideColor.copy(alpha = 0.92f),
+                glowColor = activeGuideColor
+            )
+            searchCorners.forEach { pt ->
+                drawCircle(
+                    color = activeGuideColor.copy(alpha = 0.45f + 0.35f * cornerBreathFraction),
+                    radius = (3.dp + (1.5f * cornerBreathFraction).dp).toPx(),
+                    center = pt
+                )
+            }
+
+            // Mid-edge ticks for quick rectangular framing
+            val midTick = 8.dp.toPx()
+            val midX = (left + right) * 0.5f
+            val midY = (top + bottom) * 0.5f
+            val tickColor = activeGuideColor.copy(alpha = if (isLowLight) 0.75f else 0.45f)
+            drawLine(tickColor, Offset(midX - midTick, top), Offset(midX + midTick, top), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(tickColor, Offset(midX - midTick, bottom), Offset(midX + midTick, bottom), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(tickColor, Offset(left, midY - midTick), Offset(left, midY + midTick), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(tickColor, Offset(right, midY - midTick), Offset(right, midY + midTick), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
         }
     }
 }
@@ -1360,7 +1966,7 @@ private fun CameraPermissionFallback(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0F1A))
+            .background(StudioBackgroundDark)
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_scan_hero_1797661229383),
@@ -1426,7 +2032,7 @@ private fun CameraPermissionFallback(
                 onClick = onRequestPermission,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ScannerLaserCyan,
-                    contentColor = Color(0xFF042F2E)
+                    contentColor = OnOpticalTealDark
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier

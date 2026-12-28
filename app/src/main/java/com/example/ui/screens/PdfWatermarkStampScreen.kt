@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.PaperSheetBorderLight
+import com.example.ui.theme.PaperSheetInkMedium
+
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,7 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.BrandingWatermark
+import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -59,22 +64,33 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PdfBatesPosition
 import com.example.scanner.PdfStampPosition
 import com.example.scanner.PdfWatermarkStampConfig
 import com.example.scanner.PdfWatermarkStampHelper
+import com.example.ui.components.buildWatermarkPresetBundles
+import com.example.ui.components.formatWatermarkConfigSummary
 import com.example.viewmodel.PdfWatermarkUiState
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,7 +107,12 @@ fun PdfWatermarkStampScreen(
 ) {
     BackHandler { onBack() }
 
-    val accent = Color(0xFFB91C1C)
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var previewOriginal by remember { mutableStateOf(false) }
+    val bundlePresets = remember { buildWatermarkPresetBundles() }
+    val accent = MaterialTheme.colorScheme.error
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -114,7 +135,7 @@ fun PdfWatermarkStampScreen(
         0xFF334155 to "Koyu Gri"
     )
     val now = remember { Date() }
-    val trLocale = remember { Locale("tr", "TR") }
+    val trLocale = remember { Locale.forLanguageTag("tr-TR") }
     val stampPreviewDate = remember(state.config.includeTimeInStamp) {
         val pattern = if (state.config.includeTimeInStamp) "dd.MM.yyyy HH:mm" else "dd.MM.yyyy"
         SimpleDateFormat(pattern, trLocale).format(now)
@@ -207,7 +228,7 @@ fun PdfWatermarkStampScreen(
                                         .background(accent.copy(alpha = 0.12f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.BrandingWatermark, contentDescription = null, tint = accent)
+                                    Icon(Icons.AutoMirrored.Rounded.BrandingWatermark, contentDescription = null, tint = accent)
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -228,7 +249,15 @@ fun PdfWatermarkStampScreen(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                                    onClick = {
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = openPdfLauncher,
+                                            input = arrayOf("application/pdf"),
+                                            source = "PDF Filigran Dosya Seçimi",
+                                            fallbackMessage = "PDF seçici açılamadı."
+                                        )
+                                    },
                                     enabled = !state.isLoadingSource && !state.isExporting,
                                     modifier = Modifier.testTag("pdf_wm_pick_button")
                                 ) {
@@ -245,7 +274,41 @@ fun PdfWatermarkStampScreen(
                     }
                 }
 
-                // Live Dynamic Page Preview
+                // One-Tap Combo Bundles (Watermark + Stamp + Bates)
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Tek Dokunuş Hazır Paketler",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                bundlePresets.forEach { bundle ->
+                                    FilterChip(
+                                        selected = state.config == bundle.config,
+                                        onClick = { onConfigChange(bundle.config) },
+                                        label = { Text(bundle.label) },
+                                        modifier = Modifier.testTag("pdf_wm_bundle_${bundle.id}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Live Dynamic Before/After Page Preview
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -254,7 +317,7 @@ fun PdfWatermarkStampScreen(
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Row(
@@ -264,9 +327,26 @@ fun PdfWatermarkStampScreen(
                             ) {
                                 Text("Canlı Önizleme (Sayfa 1)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = if (state.config.repeatTiledWatermark) "Döşeme" else "${state.config.watermarkAngleDeg.toInt()}°",
+                                    text = if (previewOriginal) "Orijinal" else if (state.config.repeatTiledWatermark) "Döşeme" else "${state.config.watermarkAngleDeg.toInt()}°",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilterChip(
+                                    selected = !previewOriginal,
+                                    onClick = { previewOriginal = false },
+                                    label = { Text("Sonra (Damgalı)") },
+                                    modifier = Modifier.testTag("pdf_wm_preview_after")
+                                )
+                                FilterChip(
+                                    selected = previewOriginal,
+                                    onClick = { previewOriginal = true },
+                                    label = { Text("Önce (Orijinal)") },
+                                    modifier = Modifier.testTag("pdf_wm_preview_before")
                                 )
                             }
                             val wmColor = Color(state.config.watermarkColorArgb)
@@ -274,7 +354,7 @@ fun PdfWatermarkStampScreen(
                                 shape = RoundedCornerShape(8.dp),
                                 color = Color.White,
                                 shadowElevation = 2.dp,
-                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                border = BorderStroke(1.dp, PaperSheetBorderLight),
                                 modifier = Modifier
                                     .fillMaxWidth(0.68f)
                                     .aspectRatio(0.76f)
@@ -293,13 +373,13 @@ fun PdfWatermarkStampScreen(
                                                     .fillMaxWidth(w)
                                                     .height(5.dp)
                                                     .clip(RoundedCornerShape(3.dp))
-                                                    .background(Color(0xFFE2E8F0))
+                                                    .background(PaperSheetBorderLight)
                                             )
                                         }
                                     }
 
                                     // Dynamic Watermark Overlay
-                                    if (resolvedWmPreview.isNotBlank()) {
+                                    if (!previewOriginal && resolvedWmPreview.isNotBlank()) {
                                         if (state.config.repeatTiledWatermark) {
                                             Column(
                                                 modifier = Modifier.fillMaxSize(),
@@ -343,7 +423,7 @@ fun PdfWatermarkStampScreen(
                                     }
 
                                     // Official Stamp Badge Overlay
-                                    if (state.config.includeStampBadge && resolvedStampPreview.isNotBlank()) {
+                                    if (!previewOriginal && state.config.includeStampBadge && resolvedStampPreview.isNotBlank()) {
                                         val stampAlign = when (state.config.stampPosition) {
                                             PdfStampPosition.TOP_RIGHT -> Alignment.TopEnd
                                             PdfStampPosition.TOP_LEFT -> Alignment.TopStart
@@ -384,7 +464,7 @@ fun PdfWatermarkStampScreen(
                                     }
 
                                     // Page / Bates number preview
-                                    if (state.config.includePageNumbers) {
+                                    if (!previewOriginal && state.config.includePageNumbers) {
                                         val numAlign = when (state.config.pageNumPosition) {
                                             PdfBatesPosition.BOTTOM_CENTER -> Alignment.BottomCenter
                                             PdfBatesPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
@@ -401,7 +481,7 @@ fun PdfWatermarkStampScreen(
                                         }
                                         Text(
                                             text = batesLabel,
-                                            color = Color(0xFF334155),
+                                            color = PaperSheetInkMedium,
                                             fontSize = 7.sp,
                                             fontWeight = FontWeight.Medium,
                                             modifier = Modifier.align(numAlign)
@@ -709,6 +789,34 @@ fun PdfWatermarkStampScreen(
                             }
 
                             Spacer(modifier = Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    val summary = formatWatermarkConfigSummary(
+                                        config = state.config,
+                                        pageCount = state.pageCount.coerceAtLeast(1)
+                                    )
+                                    scope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Filigran Ayar Özeti",
+                                            text = summary,
+                                            source = "Filigran Özeti Kopyala",
+                                            onSuccess = {
+                                                Toast.makeText(context, "Filigran ayar özeti kopyalandı.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("pdf_wm_copy_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Filigran Ayar Özetini Kopyala")
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -734,7 +842,13 @@ fun PdfWatermarkStampScreen(
                                 OutlinedButton(
                                     onClick = {
                                         val clean = state.displayName.removeSuffix(".pdf").ifBlank { "Belge" }
-                                        savePdfLauncher.launch("${clean}_Damgali.pdf")
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = savePdfLauncher,
+                                            input = "${clean}_Damgali.pdf",
+                                            source = "PDF Filigran Kaydetme",
+                                            fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                        )
                                     },
                                     enabled = state.sourcePdfPath != null && !state.isExporting,
                                     modifier = Modifier

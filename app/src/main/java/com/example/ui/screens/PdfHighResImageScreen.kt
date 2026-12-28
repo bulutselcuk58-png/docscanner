@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.ExportImageFormat
 import com.example.scanner.HighResDpiPreset
 import com.example.viewmodel.PdfHighResImageUiState
@@ -243,7 +244,15 @@ fun PdfHighResImageScreen(
                 item(span = { GridItemSpan(2) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(
-                            onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = pdfPicker,
+                                    input = arrayOf("application/pdf"),
+                                    source = "Yüksek Çözünürlüklü PDF Seçimi",
+                                    fallbackMessage = "PDF seçici açılamadı."
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()

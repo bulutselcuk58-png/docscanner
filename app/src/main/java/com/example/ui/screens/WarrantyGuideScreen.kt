@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -11,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,56 +19,79 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.ui.components.WarrantySectionFilter
+import com.example.ui.components.computeWarrantyStepProgress
+import com.example.ui.components.filterWarrantyItems
+import com.example.ui.components.matchesWarrantyText
 import com.example.viewmodel.WarrantyGuideUiState
 import java.io.File
+import com.example.core.safeLaunchActivityResult
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +107,12 @@ fun WarrantyGuideScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var searchQuery by remember { mutableStateOf("") }
+    var sectionFilter by remember { mutableStateOf(WarrantySectionFilter.ALL) }
+    var completedSteps by remember(state.result) { mutableStateOf(emptySet<Int>()) }
+
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -93,7 +120,7 @@ fun WarrantyGuideScreen(
     }
 
     val hasSource = !state.sourcePreviewPath.isNullOrBlank() || state.extraText.isNotBlank()
-    val accent = Color(0xFF0F766E)
+    val accent = MaterialTheme.colorScheme.primary
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -188,8 +215,11 @@ fun WarrantyGuideScreen(
                                 )
                                 OutlinedButton(
                                     onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = galleryPicker,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Garanti Kılavuzu Görsel Seç"
                                         )
                                     },
                                     modifier = Modifier.testTag("warranty_pick_gallery_button")
@@ -252,43 +282,97 @@ fun WarrantyGuideScreen(
                 }
 
                 state.result?.let { r ->
-                    // Summary info card
+                    val filteredSteps = r.serviceSteps.mapIndexedNotNull { idx, step ->
+                        if (matchesWarrantyText(step, searchQuery)) idx to step else null
+                    }
+                    val filteredExclusions = filterWarrantyItems(r.coverageExclusions, searchQuery)
+                    val progress = computeWarrantyStepProgress(r.serviceSteps.size, completedSteps)
+                    val showReturnRights = sectionFilter == WarrantySectionFilter.ALL &&
+                        r.returnRights.isNotBlank() &&
+                        matchesWarrantyText(r.returnRights, searchQuery)
+                    val showStepsSection = (sectionFilter == WarrantySectionFilter.ALL || sectionFilter == WarrantySectionFilter.STEPS) &&
+                        filteredSteps.isNotEmpty()
+                    val showWarningsSection = (sectionFilter == WarrantySectionFilter.ALL || sectionFilter == WarrantySectionFilter.WARNINGS) &&
+                        filteredExclusions.isNotEmpty()
+
+                    // Search & quick filter strip
                     item {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = accent)
-                                    Text(
-                                        text = r.productName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accent
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Kılavuzda ara…", style = MaterialTheme.typography.bodyMedium) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.testTag("warranty_search_clear")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("warranty_search_input")
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(WarrantySectionFilter.entries) { filter ->
+                                    FilterChip(
+                                        selected = sectionFilter == filter,
+                                        onClick = { sectionFilter = filter },
+                                        label = { Text(filter.label) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("warranty_filter_${filter.name.lowercase()}")
                                     )
                                 }
-                                WarrantyMetaRow("Marka / Satıcı", r.brandOrSeller)
-                                WarrantyMetaRow("Satın Alma Tarihi", r.purchaseDate)
-                                WarrantyMetaRow("Garanti Süresi", r.warrantyDuration)
-                                WarrantyMetaRow("Tahmini Bitiş", r.warrantyEndDate)
-                                WarrantyMetaRow("Seri / Fatura No", r.serialOrInvoiceNo)
-                                if (r.contactInfo.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
+                            }
+                        }
+                    }
+
+                    // Summary info card
+                    if (sectionFilter == WarrantySectionFilter.ALL) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                                        Text(r.contactInfo, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = accent)
+                                        Text(
+                                            text = r.productName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accent
+                                        )
+                                    }
+                                    WarrantyMetaRow("Marka / Satıcı", r.brandOrSeller)
+                                    WarrantyMetaRow("Satın Alma Tarihi", r.purchaseDate)
+                                    WarrantyMetaRow("Garanti Süresi", r.warrantyDuration)
+                                    WarrantyMetaRow("Tahmini Bitiş", r.warrantyEndDate)
+                                    WarrantyMetaRow("Seri / Fatura No", r.serialOrInvoiceNo)
+                                    if (r.contactInfo.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                            Text(r.contactInfo, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                             }
@@ -296,7 +380,7 @@ fun WarrantyGuideScreen(
                     }
 
                     // Return rights
-                    if (r.returnRights.isNotBlank()) {
+                    if (showReturnRights) {
                         item {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -312,7 +396,7 @@ fun WarrantyGuideScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Gavel, contentDescription = null, tint = Color(0xFF2563EB))
+                                        Icon(Icons.Rounded.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                                         Text(
                                             text = "İade & Tüketici Hakları",
                                             style = MaterialTheme.typography.titleSmall,
@@ -325,8 +409,8 @@ fun WarrantyGuideScreen(
                         }
                     }
 
-                    // Service steps
-                    if (r.serviceSteps.isNotEmpty()) {
+                    // Interactive service steps checklist
+                    if (showStepsSection) {
                         item {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -339,36 +423,66 @@ fun WarrantyGuideScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(Icons.Rounded.Build, contentDescription = null, tint = accent)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Build, contentDescription = null, tint = accent)
+                                            Text(
+                                                text = "Servis Başvuru Adımları",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                         Text(
-                                            text = "Servis & Garanti Başvuru Adımları",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
+                                            text = "${progress.completedCount}/${progress.totalCount} (${progress.percentLabel})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = accent
                                         )
                                     }
-                                    r.serviceSteps.forEachIndexed { idx, step ->
+                                    LinearProgressIndicator(
+                                        progress = { progress.progressFraction },
+                                        color = accent,
+                                        trackColor = accent.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .testTag("warranty_steps_progress")
+                                    )
+                                    filteredSteps.forEach { (idx, step) ->
+                                        val isDone = idx in completedSteps
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            verticalAlignment = Alignment.Top
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    completedSteps = if (isDone) completedSteps - idx else completedSteps + idx
+                                                }
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .background(accent.copy(alpha = 0.14f)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "${idx + 1}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = accent
-                                                )
-                                            }
-                                            Text(step, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                            Checkbox(
+                                                checked = isDone,
+                                                onCheckedChange = { checked ->
+                                                    completedSteps = if (checked) completedSteps + idx else completedSteps - idx
+                                                },
+                                                modifier = Modifier.testTag("warranty_step_check_$idx")
+                                            )
+                                            Text(
+                                                text = "${idx + 1}. $step",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                                color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
                                         }
                                     }
                                 }
@@ -377,12 +491,12 @@ fun WarrantyGuideScreen(
                     }
 
                     // Coverage exclusions
-                    if (r.coverageExclusions.isNotEmpty()) {
+                    if (showWarningsSection) {
                         item {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = Color(0xFFD97706).copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.35f)),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.42f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -393,16 +507,47 @@ fun WarrantyGuideScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color(0xFFD97706))
+                                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                                         Text(
                                             text = "Garanti Dışı Kalabilecek Durumlar",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFB45309)
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
                                         )
                                     }
-                                    r.coverageExclusions.forEach { ex ->
+                                    filteredExclusions.forEach { ex ->
                                         Text("• $ex", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (searchQuery.isNotBlank() && !showReturnRights && !showStepsSection && !showWarningsSection) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Aramayla eşleşen bölüm bulunamadı.",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            sectionFilter = WarrantySectionFilter.ALL
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Filtreleri temizle")
                                     }
                                 }
                             }
@@ -465,13 +610,23 @@ fun WarrantyGuideScreen(
                                 onClick = {
                                     val txt = onBuildExportText()
                                     if (txt.isNotBlank()) {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("Garanti Rehberi", txt))
-                                        Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
+                                        scope.launch {
+                                            safeCopyPlainText(
+                                                context = context,
+                                                clipboard = clipboard,
+                                                label = "Garanti Rehberi",
+                                                text = txt,
+                                                source = "Garanti Rehberi Kopyalama",
+                                                onSuccess = {
+                                                    Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
                                     }
                                 },
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("warranty_copy_button")
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))

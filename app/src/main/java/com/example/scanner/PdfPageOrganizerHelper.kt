@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.example.core.CrashGuard
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import java.io.File
@@ -69,13 +70,16 @@ object PdfPageOrganizerHelper {
                             val w = (page.width * scale).toInt().coerceAtLeast(80)
                             val h = (page.height * scale).toInt().coerceAtLeast(80)
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(Color.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             val thumbFile = File(dir, "thumb_${i}_${UUID.randomUUID().toString().take(5)}.jpg")
-                            FileOutputStream(thumbFile).use { fos ->
-                                bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                            try {
+                                bmp.eraseColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                FileOutputStream(thumbFile).use { fos ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                                }
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
                             }
-                            bmp.recycle()
                             pages.add(
                                 OrganizedPdfPage(
                                     id = "p_${i}_${UUID.randomUUID().toString().take(4)}",
@@ -97,8 +101,14 @@ object PdfPageOrganizerHelper {
         } catch (e: SecurityException) {
             tempPdf.delete()
             PdfOrganizeLoadResult.Error("Bu PDF şifre korumalı görünüyor. Önce PDF Şifre Kaldırma aracını kullanın.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "loadPdfForEditing OOM", oom)
+            CrashGuard.recordException(context, "PDF Düzenleyici Yükleme OOM", oom)
+            tempPdf.delete()
+            PdfOrganizeLoadResult.Error("PDF sayfaları bellek sınırı nedeniyle yüklenemedi.")
         } catch (e: Exception) {
             Log.e(TAG, "loadPdfForEditing failed", e)
+            CrashGuard.recordException(context, "PDF Düzenleyici Yükleme", e)
             tempPdf.delete()
             PdfOrganizeLoadResult.Error("PDF okunamadı. Dosyanın şifresiz ve geçerli olduğundan emin olun.")
         }
@@ -119,17 +129,12 @@ object PdfPageOrganizerHelper {
             return PdfOrganizeSaveResult.Error("Kaynak PDF dosyası bulunamadı. Lütfen yeniden seçin.")
         }
 
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeName = baseName
-            .removeSuffix(".pdf")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Duzenlenmis_PDF" }
-            .take(36)
+        val safeName = ExternalPdfSplitterHelper.sanitizeName(baseName, "Duzenlenmis_PDF")
         val outFile = File(DocumentImageProcessor.getExportDir(context), "${safeName}_duzenlendi_${System.currentTimeMillis()}.pdf")
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
+            var exportedCount = 0
             PDDocument.load(sourceFile).use { srcDoc ->
                 PDDocument().use { dstDoc ->
                     for (item in activePages) {
@@ -141,7 +146,9 @@ object PdfPageOrganizerHelper {
                             imported.rotation = newRot
                         }
                     }
-                    if (dstDoc.numberOfPages == 0) {
+                    exportedCount = dstDoc.numberOfPages
+                    if (exportedCount == 0) {
+                        outFile.delete()
                         return PdfOrganizeSaveResult.Error("Hiçbir sayfa dışa aktarılamadı.")
                     }
                     dstDoc.save(outFile)
@@ -149,11 +156,20 @@ object PdfPageOrganizerHelper {
             }
             PdfOrganizeSaveResult.Success(
                 outputFile = outFile,
-                pageCount = activePages.size,
+                pageCount = exportedCount,
                 sizeBytes = outFile.length()
             )
+        } catch (e: SecurityException) {
+            outFile.delete()
+            PdfOrganizeSaveResult.Error("Bu PDF şifre korumalı veya erişilemiyor.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "exportOrganizedPdf OOM", oom)
+            CrashGuard.recordException(context, "PDF Düzenleyici Dışa Aktarma OOM", oom)
+            outFile.delete()
+            PdfOrganizeSaveResult.Error("Bellek yetersizliği nedeniyle PDF kaydedilemedi.")
         } catch (e: Exception) {
             Log.e(TAG, "exportOrganizedPdf failed", e)
+            CrashGuard.recordException(context, "PDF Düzenleyici Dışa Aktarma", e)
             outFile.delete()
             PdfOrganizeSaveResult.Error(e.localizedMessage ?: "PDF kaydedilemedi.")
         }

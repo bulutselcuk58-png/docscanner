@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,20 +57,30 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeSharePlainText
 import com.example.scanner.ReplyDraftPurpose
 import com.example.scanner.ReplyDraftTone
+import com.example.ui.components.computeTextStats
+import com.example.ui.components.formatTextStatsChip
 import com.example.viewmodel.DocumentReplyUiState
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -89,7 +100,9 @@ fun DocumentReplyScreen(
     onShareDocx: () -> Unit,
     onNotifyCopied: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
 
     val pickMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -129,9 +142,12 @@ fun DocumentReplyScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            pickMediaLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                        safeLaunchActivityResult(
+                            context = context,
+                            launcher = pickMediaLauncher,
+                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            source = "Belge Yanıtı Görsel Seç"
+                        )
                         },
                         modifier = Modifier.testTag("reply_pick_image_button")
                     ) {
@@ -158,7 +174,9 @@ fun DocumentReplyScreen(
                             onClick = {
                                 val text = onBuildShareText()
                                 if (text.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(text))
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Yanıt taslağı", text, "Yanıt Taslağı Kopyalama")
+                                    }
                                     onNotifyCopied()
                                 }
                             },
@@ -266,8 +284,11 @@ fun DocumentReplyScreen(
                             if (previewFile == null) {
                                 OutlinedButton(
                                     onClick = {
-                                        pickMediaLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = pickMediaLauncher,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Belge Yanıtı Görsel Değiştir"
                                         )
                                     },
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -387,21 +408,46 @@ fun DocumentReplyScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                OutlinedButton(
+                                    onClick = onGenerateDraft,
+                                    enabled = !state.isLoading,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("reply_retry_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Tekrar Dene")
+                                }
+                            }
                         }
                     }
                 }
@@ -447,6 +493,55 @@ fun DocumentReplyScreen(
                             .fillMaxWidth()
                             .testTag("reply_subject_input")
                     )
+                }
+
+                item {
+                    val draftStats = computeTextStats(state.draftBody)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (draftStats.charCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.testTag("reply_draft_stats_chip")
+                            ) {
+                                Text(
+                                    text = formatTextStatsChip(draftStats),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val text = onBuildShareText()
+                                if (text.isNotBlank()) {
+                                    safeSharePlainText(
+                                        context = context,
+                                        subject = state.draftSubject.ifBlank { "Yanıt Taslağı" },
+                                        text = text,
+                                        chooserTitle = "Taslağı Metin Olarak Paylaş",
+                                        source = "Yanıt Taslağı Metin Paylaşımı"
+                                    )
+                                }
+                            },
+                            enabled = state.draftBody.isNotBlank() || state.draftSubject.isNotBlank(),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("reply_quick_share_text_button")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Metin Paylaş", maxLines = 1)
+                        }
+                    }
                 }
 
                 item {

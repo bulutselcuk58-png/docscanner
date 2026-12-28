@@ -27,28 +27,31 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Toc
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -100,7 +103,13 @@ import com.example.scanner.PdfExporter
 import com.example.scanner.PdfFilenameTemplate
 import com.example.scanner.PdfPageLayoutMode
 import com.example.scanner.PdfPageSize
+import com.example.ui.theme.CheckerTileLight
+import com.example.ui.theme.OpticalTealLight
+import com.example.ui.theme.OutlineLight
+import com.example.ui.theme.PaperSheetInkDark
+import com.example.ui.theme.PaperSheetInkMedium
 import com.example.scanner.QuickSharePreset
+import com.example.scanner.SavedPdfExportProfile
 import com.example.scanner.WatermarkStyle
 import com.example.scanner.formatPdfExportFilename
 import com.example.security.VaultSecurityManager
@@ -126,10 +135,15 @@ fun PdfExportSheet(
     hasOcrText: Boolean = false,
     onRunBatchOcr: (() -> Unit)? = null,
     documentTitle: String = "Belge",
-    documentCategory: DocumentCategory = DocumentCategory.OTHER
+    documentCategory: DocumentCategory = DocumentCategory.OTHER,
+    savedProfiles: List<SavedPdfExportProfile> = emptyList(),
+    onSaveCustomProfile: (String, PdfExportOptions) -> Unit = { _, _ -> },
+    onDeleteCustomProfile: (String) -> Unit = {}
 ) {
     var options by remember { mutableStateOf(initialOptions) }
     var passwordVisible by remember { mutableStateOf(false) }
+    var showSaveProfileDialog by remember { mutableStateOf(false) }
+    var newProfileName by remember { mutableStateOf("") }
     val passwordValid = !options.passwordEnabled || options.pdfPassword.length >= 4
     val imagePaths = remember(pages) { pages.map { it.processedPath } }
     val rawBytes = remember(imagePaths) { PdfExporter.rawTotalSizeBytes(imagePaths) }
@@ -305,19 +319,40 @@ fun PdfExportSheet(
 
                 // Quick Share Presets (1-tap configuration)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Hızlı Paylaşım Profilleri",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Hızlı Paylaşım Profilleri",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                newProfileName = ""
+                                showSaveProfileDialog = true
+                            },
+                            modifier = Modifier.testTag("pdf_save_custom_profile_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Profil Kaydet", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(QuickSharePreset.entries) { preset ->
@@ -368,6 +403,97 @@ fun PdfExportSheet(
                             }
                         }
                     }
+
+                    if (savedProfiles.isNotEmpty()) {
+                        Text(
+                            text = "Kayıtlı Profillerim",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(savedProfiles, key = { it.id }) { profile ->
+                                Surface(
+                                    onClick = { update(profile.toPdfExportOptions(options)) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.testTag("pdf_custom_profile_card_${profile.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(
+                                                text = profile.name,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = "${profile.compression.label} • ${profile.layoutMode.shortLabel}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteCustomProfile(profile.id) },
+                                            modifier = Modifier.testTag("pdf_delete_custom_profile_${profile.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "${profile.name} profilini sil",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showSaveProfileDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showSaveProfileDialog = false },
+                        title = { Text("Özel PDF Profili Kaydet") },
+                        text = {
+                            OutlinedTextField(
+                                value = newProfileName,
+                                onValueChange = { newProfileName = it },
+                                label = { Text("Profil Adı") },
+                                placeholder = { Text("Örn. Vergi Arşivi, Muhasebe") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pdf_custom_profile_name_input")
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val clean = newProfileName.trim()
+                                    if (clean.isNotEmpty()) {
+                                        onSaveCustomProfile(clean, options)
+                                        showSaveProfileDialog = false
+                                    }
+                                },
+                                enabled = newProfileName.isNotBlank()
+                            ) {
+                                Text("Kaydet")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showSaveProfileDialog = false }) {
+                                Text("İptal")
+                            }
+                        }
+                    )
                 }
 
                 // Filename Template Picker & Live Preview
@@ -759,7 +885,7 @@ fun PdfExportSheet(
 
                 // SECTION 3: Filigran Koyma
                 ExportSectionCard(
-                    icon = Icons.Rounded.BrandingWatermark,
+                    icon = Icons.AutoMirrored.Rounded.BrandingWatermark,
                     title = "Filigran",
                     trailing = {
                         Switch(
@@ -908,7 +1034,7 @@ fun PdfExportSheet(
 
                 // SECTION 4B: Kapak Sayfası & İçindekiler Özeti
                 ExportSectionCard(
-                    icon = Icons.Rounded.MenuBook,
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
                     title = "Kapak Sayfası & İçindekiler",
                     trailing = {
                         Switch(
@@ -976,7 +1102,7 @@ fun PdfExportSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Toc,
+                                imageVector = Icons.AutoMirrored.Rounded.Toc,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
@@ -1433,7 +1559,7 @@ private fun PdfMiniPreviewCard(
                 shape = RoundedCornerShape(6.dp),
                 color = Color.White,
                 shadowElevation = 4.dp,
-                border = BorderStroke(0.8.dp, Color(0xFFCBD5E1)),
+                border = BorderStroke(0.8.dp, OutlineLight),
                 modifier = Modifier
                     .width(78.dp)
                     .aspectRatio(ratio)
@@ -1466,8 +1592,8 @@ private fun PdfMiniPreviewCard(
                                 repeat(2) { slot ->
                                     val path = pagePaths.getOrNull(pageOffset + slot)
                                     Surface(
-                                        color = Color(0xFFF8FAFC),
-                                        border = BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
+                                        color = CheckerTileLight,
+                                        border = BorderStroke(0.5.dp, OutlineLight),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .weight(1f)
@@ -1503,8 +1629,8 @@ private fun PdfMiniPreviewCard(
                                             val slot = rowIdx * 2 + colIdx
                                             val path = pagePaths.getOrNull(pageOffset + slot)
                                             Surface(
-                                                color = Color(0xFFF8FAFC),
-                                                border = BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
+                                                color = CheckerTileLight,
+                                                border = BorderStroke(0.5.dp, OutlineLight),
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .weight(1f)
@@ -1536,7 +1662,7 @@ private fun PdfMiniPreviewCard(
                                 ) {
                                     Text(
                                         text = activeWm,
-                                        color = Color(0xFF0F766E).copy(alpha = options.watermarkOpacity.coerceIn(0.1f, 0.7f)),
+                                        color = OpticalTealLight.copy(alpha = options.watermarkOpacity.coerceIn(0.1f, 0.7f)),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
@@ -1556,7 +1682,7 @@ private fun PdfMiniPreviewCard(
                                     repeat(3) {
                                         Text(
                                             text = activeWm,
-                                            color = Color(0xFF0F766E).copy(alpha = options.watermarkOpacity.coerceIn(0.1f, 0.7f)),
+                                            color = OpticalTealLight.copy(alpha = options.watermarkOpacity.coerceIn(0.1f, 0.7f)),
                                             fontSize = 8.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1
@@ -1569,7 +1695,7 @@ private fun PdfMiniPreviewCard(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
-                                        .background(Color(0xFF0F172A).copy(alpha = (options.watermarkOpacity * 1.3f).coerceIn(0.18f, 0.72f)))
+                                        .background(PaperSheetInkDark.copy(alpha = (options.watermarkOpacity * 1.3f).coerceIn(0.18f, 0.72f)))
                                         .padding(vertical = 1.5.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1599,7 +1725,7 @@ private fun PdfMiniPreviewCard(
                         ) 11.dp else 2.dp
                         Text(
                             text = options.formatPageNumber(safeSheetIndex, sheetCount),
-                            color = Color(0xFF334155),
+                            color = PaperSheetInkMedium,
                             fontSize = 6.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier

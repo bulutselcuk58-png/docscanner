@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -38,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,17 +58,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import com.example.core.safeCopyPlainText
+import com.example.core.safeSharePlainText
+import com.example.core.safeStartActivity
 import com.example.scanner.SavedContactRecord
+import com.example.ui.components.ContactQuickFilter
+import com.example.ui.components.ContactSortOption
+import com.example.ui.components.filterAndSortContacts
+import com.example.ui.components.formatContactsDirectorySummary
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,22 +96,21 @@ fun ContactsDirectoryScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
+    var quickFilter by remember { mutableStateOf(ContactQuickFilter.ALL) }
+    var sortOption by remember { mutableStateOf(ContactSortOption.NEWEST) }
     var showAddDialog by remember { mutableStateOf(false) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     var activeFollowUpContact by remember { mutableStateOf<SavedContactRecord?>(null) }
 
-    val filtered = remember(contacts, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) contacts
-        else contacts.filter { c ->
-            c.fullName.lowercase().contains(q) ||
-                c.company.lowercase().contains(q) ||
-                c.role.lowercase().contains(q) ||
-                c.phone.lowercase().contains(q) ||
-                c.email.lowercase().contains(q)
-        }
+    val hasActiveFilters = searchQuery.isNotBlank() || quickFilter != ContactQuickFilter.ALL
+    val filtered = remember(contacts, searchQuery, quickFilter, sortOption) {
+        filterAndSortContacts(contacts, searchQuery, quickFilter, sortOption)
+    }
+    val directorySummaryText = remember(filtered) {
+        formatContactsDirectorySummary(filtered)
     }
 
     Scaffold(
@@ -150,17 +162,115 @@ fun ContactsDirectoryScreen(
                 .padding(innerPadding)
         ) {
             item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Ad, şirket, telefon veya e-posta ara...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("contacts_search_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Ad, şirket, telefon veya e-posta ara...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("contacts_search_clear")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("contacts_search_input")
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ContactQuickFilter.entries) { f ->
+                            FilterChip(
+                                selected = quickFilter == f,
+                                onClick = { quickFilter = f },
+                                label = { Text(f.label) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("contacts_filter_${f.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ContactSortOption.entries) { option ->
+                            FilterChip(
+                                selected = sortOption == option,
+                                onClick = { sortOption = option },
+                                label = { Text("Sırala: ${option.label}") },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("contacts_sort_${option.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (filtered.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${filtered.size}/${contacts.size} kişi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Kartvizit Rehberi",
+                                            text = directorySummaryText,
+                                            source = "Rehber Özeti Kopyalama",
+                                            onSuccess = {
+                                                Toast.makeText(context, "Rehber özeti kopyalandı", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("contacts_copy_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Kopyala")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    safeSharePlainText(
+                                        context = context,
+                                        subject = "docscanner Kartvizit Rehberi",
+                                        text = directorySummaryText,
+                                        chooserTitle = "Rehber Özetini Paylaş",
+                                        source = "Rehber Özeti Paylaşımı"
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("contacts_share_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Paylaş")
+                            }
+                        }
+                    }
+                }
             }
 
             if (filtered.isEmpty()) {
@@ -182,14 +292,31 @@ fun ContactsDirectoryScreen(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = if (contacts.isEmpty()) "Rehberinizde henüz kayıtlı kişi yok." else "Aramaya uygun kişi bulunamadı.",
+                                text = if (contacts.isEmpty()) "Rehberinizde henüz kayıtlı kişi yok." else "Aramaya veya filtreye uygun kişi bulunamadı.",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Sağ alttaki + düğmesiyle kişi ekleyebilir veya YZ ile kibar takip mesajı taslağı oluşturabilirsiniz.",
+                                text = if (contacts.isEmpty()) {
+                                    "Sağ alttaki + düğmesiyle kişi ekleyebilir veya YZ ile kibar takip mesajı taslağı oluşturabilirsiniz."
+                                } else {
+                                    "Filtreleri temizleyerek tüm kayıtları görebilirsiniz."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (hasActiveFilters) {
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        quickFilter = ContactQuickFilter.ALL
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("contacts_reset_filters_button")
+                                ) {
+                                    Text("Filtreleri temizle")
+                                }
+                            }
                         }
                     }
                 }
@@ -264,9 +391,12 @@ fun ContactsDirectoryScreen(
                                 if (contact.phone.isNotBlank()) {
                                     IconButton(
                                         onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phone}")))
-                                            }
+                                            safeStartActivity(
+                                                context = context,
+                                                intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phone}")),
+                                                source = "Rehber Arama",
+                                                fallbackMessage = "Arama uygulaması açılamadı."
+                                            )
                                         },
                                         modifier = Modifier.testTag("contact_call_${contact.id}")
                                     ) {
@@ -276,9 +406,12 @@ fun ContactsDirectoryScreen(
                                 if (contact.email.isNotBlank()) {
                                     IconButton(
                                         onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${contact.email}")))
-                                            }
+                                            safeStartActivity(
+                                                context = context,
+                                                intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${contact.email}")),
+                                                source = "Rehber E-posta",
+                                                fallbackMessage = "E-posta uygulaması açılamadı."
+                                            )
                                         },
                                         modifier = Modifier.testTag("contact_email_${contact.id}")
                                     ) {
@@ -293,7 +426,9 @@ fun ContactsDirectoryScreen(
                                             contact.phone.takeIf { it.isNotBlank() },
                                             contact.email.takeIf { it.isNotBlank() }
                                         ).joinToString(" | ")
-                                        clipboard.setText(AnnotatedString(summary))
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(context, clipboard, "Kişi bilgisi", summary, "Rehber Kişi Kopyalama")
+                                        }
                                     },
                                     modifier = Modifier.testTag("contact_copy_${contact.id}")
                                 ) {
@@ -355,13 +490,13 @@ fun ContactsDirectoryScreen(
                 Button(
                     enabled = followUpDraft.isNotBlank() && !isDraftingFollowUp,
                     onClick = {
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, followUpDraft)
-                        }
-                        runCatching {
-                            context.startActivity(Intent.createChooser(sendIntent, "Takip Mesajını Paylaş"))
-                        }
+                        safeSharePlainText(
+                            context = context,
+                            subject = "",
+                            text = followUpDraft,
+                            chooserTitle = "Takip Mesajını Paylaş",
+                            source = "Rehber Takip Paylaşım"
+                        )
                     },
                     modifier = Modifier.testTag("contacts_share_followup_button")
                 ) {
@@ -373,7 +508,13 @@ fun ContactsDirectoryScreen(
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (followUpDraft.isNotBlank() && !isDraftingFollowUp) {
-                        TextButton(onClick = { clipboard.setText(AnnotatedString(followUpDraft)) }) {
+                        TextButton(
+                            onClick = {
+                                clipboardScope.launch {
+                                    safeCopyPlainText(context, clipboard, "Takip mesajı", followUpDraft, "Rehber Takip Mesajı Kopyalama")
+                                }
+                            }
+                        ) {
                             Text("Kopyala")
                         }
                     }

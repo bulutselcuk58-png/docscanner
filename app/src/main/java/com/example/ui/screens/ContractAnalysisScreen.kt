@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,14 +25,17 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -39,6 +44,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -49,6 +56,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,25 +74,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.scanner.AiContractClause
 import com.example.scanner.AiContractRevisionDraft
 import com.example.scanner.ContractClauseSeverity
 import com.example.scanner.ContractRiskLevel
+import com.example.ui.components.ContractClauseFilter
+import com.example.ui.components.computeContractSeverityCounts
+import com.example.ui.components.filterContractClauses
+import com.example.ui.components.formatContractClausesForCopy
+import com.example.ui.components.formatHighRiskClausesForCopy
 import com.example.viewmodel.ContractAnalyzeUiState
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,6 +111,7 @@ fun ContractAnalysisScreen(
     state: ContractAnalyzeUiState,
     onBack: () -> Unit,
     onPickImageUri: (Uri) -> Unit,
+    onRetry: () -> Unit = {},
     onBuildReportText: () -> String,
     onShareReport: () -> Unit,
     onNotifyCopied: () -> Unit,
@@ -104,8 +123,19 @@ fun ContractAnalysisScreen(
     onCreateAutoReminder: () -> Unit = {},
     onExportPdf: () -> Unit = {}
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     var checkedQuestions by remember(state.analysis) { mutableStateOf(setOf<Int>()) }
+    var clauseFilter by remember(state.analysis) { mutableStateOf(ContractClauseFilter.ALL) }
+    var clauseSearchQuery by remember(state.analysis) { mutableStateOf("") }
+    val allClauses = state.analysis?.riskyClauses.orEmpty()
+    val severityCounts = remember(allClauses) {
+        computeContractSeverityCounts(allClauses)
+    }
+    val filteredClauses = remember(allClauses, clauseFilter, clauseSearchQuery) {
+        filterContractClauses(allClauses, clauseFilter, clauseSearchQuery)
+    }
 
     val pickMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -164,15 +194,18 @@ fun ContractAnalysisScreen(
                         modifier = Modifier.testTag("contract_open_compare_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CompareArrows,
+                            imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
                             contentDescription = "İki sürümü karşılaştır",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(
                         onClick = {
-                            pickMediaLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = pickMediaLauncher,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Sözleşme Analizi Görsel Seç"
                             )
                         },
                         enabled = !state.isLoading,
@@ -209,7 +242,9 @@ fun ContractAnalysisScreen(
                             onClick = {
                                 val report = onBuildReportText()
                                 if (report.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(report))
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Sözleşme raporu", report, "Sözleşme Rapor Kopyalama")
+                                    }
                                     onNotifyCopied()
                                 }
                             },
@@ -313,8 +348,11 @@ fun ContractAnalysisScreen(
 
                         Button(
                             onClick = {
-                                pickMediaLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = pickMediaLauncher,
+                                    input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    source = "Sözleşme Analizi Görsel Değiştir"
                                 )
                             },
                             enabled = !state.isLoading,
@@ -376,12 +414,37 @@ fun ContractAnalysisScreen(
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = state.errorMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = state.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!state.isLoading && (state.sourcePreviewPath != null || state.documentId != null)) {
+                                TextButton(
+                                    onClick = onRetry,
+                                    modifier = Modifier.testTag("contract_retry_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Tekrar Dene", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -391,9 +454,9 @@ fun ContractAnalysisScreen(
                 // Overall Risk Overview Card
                 item {
                     val (riskColor, riskBg) = when (analysis.overallRisk) {
-                        ContractRiskLevel.LOW -> Color(0xFF15803D) to Color(0xFF15803D).copy(alpha = 0.12f)
-                        ContractRiskLevel.MEDIUM -> Color(0xFFD97706) to Color(0xFFD97706).copy(alpha = 0.12f)
-                        ContractRiskLevel.HIGH -> Color(0xFFDC2626) to Color(0xFFDC2626).copy(alpha = 0.12f)
+                        ContractRiskLevel.LOW -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ContractRiskLevel.MEDIUM -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
+                        ContractRiskLevel.HIGH -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
                     }
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -492,24 +555,154 @@ fun ContractAnalysisScreen(
                     }
                 }
 
-                // Risky Clauses Section with Per-Clause AI Revision
+                // Risky Clauses Section with Risk Filters, Search, High-Risk Copy & Per-Clause AI Revision
                 if (analysis.riskyClauses.isNotEmpty()) {
                     item {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Dikkat Çeken Maddeler (${filteredClauses.size}/${analysis.riskyClauses.size})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (severityCounts.critical > 0) {
+                                    TextButton(
+                                        onClick = {
+                                            val text = formatHighRiskClausesForCopy(
+                                                documentTitle = state.documentTitle,
+                                                clauses = analysis.riskyClauses
+                                            )
+                                            if (text.isNotBlank()) {
+                                                clipboardScope.launch {
+                                                    safeCopyPlainText(
+                                                        context = context,
+                                                        clipboard = clipboard,
+                                                        label = "Kritik riskli maddeler",
+                                                        text = text,
+                                                        source = "Sözleşme Kritik Risk Kopyalama",
+                                                        onSuccess = onNotifyCopied
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("contract_copy_high_risk_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Kritik (${severityCounts.critical}) Kopyala",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = clauseSearchQuery,
+                                onValueChange = { clauseSearchQuery = it },
+                                placeholder = { Text("Madde, özet veya öneride ara…", style = MaterialTheme.typography.bodySmall) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                trailingIcon = if (clauseSearchQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(
+                                            onClick = { clauseSearchQuery = "" },
+                                            modifier = Modifier.testTag("contract_clause_search_clear")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                        }
+                                    }
+                                } else null,
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("contract_clause_search_input")
                             )
-                            Text(
-                                text = "Dikkat Çeken Maddeler (${analysis.riskyClauses.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ContractClauseFilter.entries.forEach { option ->
+                                    val count = when (option) {
+                                        ContractClauseFilter.ALL -> severityCounts.total
+                                        ContractClauseFilter.CRITICAL -> severityCounts.critical
+                                        ContractClauseFilter.WARNING -> severityCounts.warning
+                                        ContractClauseFilter.INFO -> severityCounts.info
+                                    }
+                                    FilterChip(
+                                        selected = clauseFilter == option,
+                                        onClick = { clauseFilter = option },
+                                        label = {
+                                            Text(
+                                                text = "${option.label} ($count)",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("contract_filter_${option.name.lowercase()}")
+                                    )
+                                }
+                                if (filteredClauses.isNotEmpty() && (clauseFilter != ContractClauseFilter.ALL || clauseSearchQuery.isNotBlank())) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val text = formatContractClausesForCopy(
+                                                documentTitle = state.documentTitle,
+                                                clauses = filteredClauses.map { it.clause },
+                                                heading = "Filtrelenmiş Sözleşme Maddeleri"
+                                            )
+                                            if (text.isNotBlank()) {
+                                                clipboardScope.launch {
+                                                    safeCopyPlainText(
+                                                        context = context,
+                                                        clipboard = clipboard,
+                                                        label = "Filtrelenmiş maddeler",
+                                                        text = text,
+                                                        source = "Sözleşme Filtreli Kopyalama",
+                                                        onSuccess = onNotifyCopied
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("contract_copy_filtered_button")
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Görünümü Kopyala", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
                     if (!state.revisionError.isNullOrBlank()) {
@@ -528,19 +721,61 @@ fun ContractAnalysisScreen(
                             }
                         }
                     }
-                    itemsIndexed(analysis.riskyClauses) { idx, clause ->
-                        RiskyClauseCard(
-                            index = idx,
-                            clause = clause,
-                            revisionDraft = state.revisionDrafts[idx],
-                            isRevising = state.revisingClauseIndex == idx,
-                            anyRevising = state.revisingClauseIndex != null,
-                            onRevise = { onReviseClause(idx, clause) },
-                            onCopyText = { text ->
-                                clipboard.setText(AnnotatedString(text))
-                                onNotifyCopied()
+                    if (filteredClauses.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("contract_clauses_empty_filter")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Seçili filtre veya aramaya uygun madde bulunamadı.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            clauseFilter = ContractClauseFilter.ALL
+                                            clauseSearchQuery = ""
+                                        },
+                                        modifier = Modifier.testTag("contract_reset_clause_filters")
+                                    ) {
+                                        Text("Temizle")
+                                    }
+                                }
                             }
-                        )
+                        }
+                    } else {
+                        items(
+                            items = filteredClauses,
+                            key = { "clause_${it.originalIndex}" }
+                        ) { indexed ->
+                            val idx = indexed.originalIndex
+                            val clause = indexed.clause
+                            RiskyClauseCard(
+                                index = idx,
+                                clause = clause,
+                                revisionDraft = state.revisionDrafts[idx],
+                                isRevising = state.revisingClauseIndex == idx,
+                                anyRevising = state.revisingClauseIndex != null,
+                                onRevise = { onReviseClause(idx, clause) },
+                                onCopyText = { text ->
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Madde revizyonu", text, "Madde Revizyon Kopyalama")
+                                    }
+                                    onNotifyCopied()
+                                }
+                            )
+                        }
                     }
 
                     // Full Negotiation Reply Draft Card
@@ -624,7 +859,9 @@ fun ContractAnalysisScreen(
                                     ) {
                                         OutlinedButton(
                                             onClick = {
-                                                clipboard.setText(AnnotatedString(state.negotiationReplyText))
+                                                clipboardScope.launch {
+                                                    safeCopyPlainText(context, clipboard, "Müzakere taslağı", state.negotiationReplyText, "Müzakere Taslağı Kopyalama")
+                                                }
                                                 onNotifyCopied()
                                             },
                                             modifier = Modifier
@@ -768,9 +1005,9 @@ private fun RiskyClauseCard(
     onCopyText: (String) -> Unit
 ) {
     val (accent, badgeBg) = when (clause.severity) {
-        ContractClauseSeverity.CRITICAL -> Color(0xFFDC2626) to Color(0xFFDC2626).copy(alpha = 0.12f)
-        ContractClauseSeverity.WARNING -> Color(0xFFD97706) to Color(0xFFD97706).copy(alpha = 0.14f)
-        ContractClauseSeverity.INFO -> Color(0xFF0284C7) to Color(0xFF0284C7).copy(alpha = 0.12f)
+        ContractClauseSeverity.CRITICAL -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+        ContractClauseSeverity.WARNING -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f)
+        ContractClauseSeverity.INFO -> MaterialTheme.colorScheme.secondary to MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
     }
 
     Card(

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.ToolAccentTeal
+
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -61,6 +63,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PdfNormalizeConfig
 import com.example.scanner.PdfNormalizeFitMode
 import com.example.scanner.PdfNormalizeOrientation
@@ -79,7 +82,7 @@ fun PdfPageNormalizerScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val accent = Color(0xFF0F766E)
+    val accent = ToolAccentTeal
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -125,7 +128,15 @@ fun PdfPageNormalizerScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                        onClick = {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = openPdfLauncher,
+                                input = arrayOf("application/pdf"),
+                                source = "A4 Hizalama PDF Seçimi",
+                                fallbackMessage = "PDF seçici açılamadı."
+                            )
+                        },
                         modifier = Modifier.testTag("pdf_norm_pick_button")
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "PDF Seç")
@@ -204,7 +215,15 @@ fun PdfPageNormalizerScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = openPdfLauncher,
+                                    input = arrayOf("application/pdf"),
+                                    source = "A4 Hizalama PDF Seçimi",
+                                    fallbackMessage = "PDF seçici açılamadı."
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -362,7 +381,13 @@ fun PdfPageNormalizerScreen(
                         OutlinedButton(
                             onClick = {
                                 val base = state.sourceName.removeSuffix(".pdf").ifBlank { "Belge" }
-                                savePdfLauncher.launch("${base}_A4.pdf")
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = savePdfLauncher,
+                                    input = "${base}_A4.pdf",
+                                    source = "A4 Hizalama PDF Kaydetme",
+                                    fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                )
                             },
                             enabled = !state.isExporting,
                             shape = RoundedCornerShape(14.dp),

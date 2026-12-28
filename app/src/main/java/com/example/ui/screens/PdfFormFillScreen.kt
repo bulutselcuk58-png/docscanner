@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PdfFormAnnotation
 import com.example.scanner.PdfFormElementType
 import com.example.scanner.PdfFormInkColor
@@ -128,7 +129,7 @@ fun PdfFormFillScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val accent = Color(0xFF0F766E)
+    val accent = MaterialTheme.colorScheme.primary
     val pageAnnotations = remember(state.annotations, state.currentPageIndex) {
         state.annotations.filter { it.pageIndex == state.currentPageIndex }
     }
@@ -190,7 +191,15 @@ fun PdfFormFillScreen(
                         }
                     }
                     IconButton(
-                        onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                        onClick = {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = openPdfLauncher,
+                                input = arrayOf("application/pdf"),
+                                source = "PDF Form Seçimi",
+                                fallbackMessage = "PDF seçici açılamadı."
+                            )
+                        },
                         modifier = Modifier.testTag("pdf_form_fill_pick_action")
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "PDF Seç")
@@ -252,7 +261,15 @@ fun PdfFormFillScreen(
 
                         if (state.sourcePdfPath == null) {
                             OutlinedButton(
-                                onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = openPdfLauncher,
+                                        input = arrayOf("application/pdf"),
+                                        source = "PDF Form Seçimi",
+                                        fallbackMessage = "PDF seçici açılamadı."
+                                    )
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -373,7 +390,7 @@ fun PdfFormFillScreen(
                                     )
                                     TextButton(
                                         onClick = {
-                                            val today = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date())
+                                            val today = SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
                                             onDraftTextChange(today)
                                         }
                                     ) {
@@ -596,8 +613,8 @@ fun PdfFormFillScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFFECFDF5),
-                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f)),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -605,19 +622,19 @@ fun PdfFormFillScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF059669))
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Doldurulmuş Form PDF Hazır",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF065F46)
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     val outStr = Formatter.formatShortFileSize(context, state.lastExportedSizeBytes)
                                     Text(
                                         text = "${state.annotations.size} öğe PDF'e işlendi • $outStr",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF065F46)
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                 }
                             }
@@ -657,7 +674,13 @@ fun PdfFormFillScreen(
                         OutlinedButton(
                             onClick = {
                                 val base = state.sourceName.removeSuffix(".pdf").ifBlank { "Form" }
-                                savePdfLauncher.launch("${base}_Doldurulmus.pdf")
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = savePdfLauncher,
+                                    input = "${base}_Doldurulmus.pdf",
+                                    source = "PDF Form Kaydetme",
+                                    fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                )
                             },
                             enabled = !state.isExporting,
                             shape = RoundedCornerShape(14.dp),
@@ -777,7 +800,7 @@ private fun FormAnnotationOverlayChip(
             }
             .then(
                 if (isSelected) {
-                    Modifier.border(1.5.dp, Color(0xFF0F766E), RoundedCornerShape(6.dp))
+                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
                 } else {
                     Modifier
                 }
@@ -834,7 +857,7 @@ private fun FormAnnotationOverlayChip(
                     border = BorderStroke(1.5.dp, inkColor)
                 ) {
                     Text(
-                        text = annotation.text.uppercase(Locale("tr", "TR")),
+                        text = annotation.text.uppercase(Locale.forLanguageTag("tr-TR")),
                         color = inkColor,
                         fontSize = fontSizeSp,
                         fontWeight = FontWeight.ExtraBold,

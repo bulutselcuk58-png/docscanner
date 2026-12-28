@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -66,20 +67,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PdfImageExtractMode
 import com.example.viewmodel.PdfImageExtractUiState
 import java.io.File
@@ -102,7 +107,8 @@ fun PdfImageExtractScreen(
     onCopiedTextNotice: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -218,7 +224,9 @@ fun PdfImageExtractScreen(
                             onClick = {
                                 val text = state.selectedCombinedText
                                 if (text.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(text))
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "PDF metin", text, "PDF Metin Kopyalama")
+                                    }
                                     onCopiedTextNotice()
                                 }
                             },
@@ -249,7 +257,15 @@ fun PdfImageExtractScreen(
                             Text("Paylaş", maxLines = 1)
                         }
                         Button(
-                            onClick = { saveTxtLauncher.launch(defaultTxtFileName) },
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = saveTxtLauncher,
+                                    input = defaultTxtFileName,
+                                    source = "PDF Metin TXT Kaydetme",
+                                    fallbackMessage = "Metin kaydetme penceresi açılamadı."
+                                )
+                            },
                             enabled = selectedTextCount > 0 && !state.isSaving,
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp),
@@ -362,7 +378,15 @@ fun PdfImageExtractScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = openPdfLauncher,
+                                    input = arrayOf("application/pdf"),
+                                    source = "PDF Çıkarım Dosya Seçimi",
+                                    fallbackMessage = "PDF seçici açılamadı."
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -533,7 +557,9 @@ fun PdfImageExtractScreen(
                                         }
                                         IconButton(
                                             onClick = {
-                                                clipboard.setText(AnnotatedString(page.text))
+                                                clipboardScope.launch {
+                                                    safeCopyPlainText(context, clipboard, "Sayfa metni", page.text, "PDF Sayfa Metni Kopyalama")
+                                                }
                                                 onCopiedTextNotice()
                                             },
                                             modifier = Modifier.testTag("pdf_text_copy_page_${page.pageNumber}")

@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PdfBookletBindingEdge
 import com.example.scanner.PdfBookletPrintOrder
 import com.example.scanner.PdfBookletTrimConfig
@@ -83,7 +84,7 @@ fun PdfBookletTrimScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val accent = Color(0xFF0284C7)
+    val accent = MaterialTheme.colorScheme.primary
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -141,7 +142,15 @@ fun PdfBookletTrimScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                        onClick = {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = openPdfLauncher,
+                                input = arrayOf("application/pdf"),
+                                source = "Kitapçık PDF Seçimi",
+                                fallbackMessage = "PDF seçici açılamadı."
+                            )
+                        },
                         modifier = Modifier.testTag("pdf_booklet_pick_action")
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "PDF Seç")
@@ -229,7 +238,15 @@ fun PdfBookletTrimScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = openPdfLauncher,
+                                    input = arrayOf("application/pdf"),
+                                    source = "Kitapçık PDF Seçimi",
+                                    fallbackMessage = "PDF seçici açılamadı."
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -553,7 +570,13 @@ fun PdfBookletTrimScreen(
                             onClick = {
                                 val base = state.sourceName.removeSuffix(".pdf").ifBlank { "Belge" }
                                 val suf = if (isBookletMode) "Kitapcik" else "Kirpilmis"
-                                savePdfLauncher.launch("${base}_${suf}.pdf")
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = savePdfLauncher,
+                                    input = "${base}_${suf}.pdf",
+                                    source = "Kitapçık PDF Kaydetme",
+                                    fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                )
                             },
                             enabled = !state.isExporting,
                             shape = RoundedCornerShape(14.dp),
@@ -616,10 +639,10 @@ private fun BookletPreviewSlot(
 ) {
     Surface(
         shape = RoundedCornerShape(5.dp),
-        color = if (pageZeroBased != null) accent.copy(alpha = if (trimActive) 0.14f else 0.07f) else Color(0xFFF1F5F9),
+        color = if (pageZeroBased != null) accent.copy(alpha = if (trimActive) 0.16f else 0.08f) else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             width = if (trimActive && pageZeroBased != null) 1.5.dp else 1.dp,
-            color = if (pageZeroBased != null) accent.copy(alpha = 0.55f) else Color(0xFFCBD5E1)
+            color = if (pageZeroBased != null) accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = modifier
     ) {
@@ -629,7 +652,7 @@ private fun BookletPreviewSlot(
                     text = if (pageZeroBased != null) "S.${pageZeroBased + 1}" else "Boş",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (pageZeroBased != null) accent else Color(0xFF64748B)
+                    color = if (pageZeroBased != null) accent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (trimActive && pageZeroBased != null) {
                     Text(

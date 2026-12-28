@@ -3,6 +3,7 @@ package com.example.scanner
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.core.CrashGuard
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
@@ -20,6 +21,19 @@ sealed interface ExternalPdfMergeResult {
     data class Error(val message: String) : ExternalPdfMergeResult
 }
 
+fun sanitizeMergedPdfOutputName(raw: String): String {
+    return raw
+        .trim()
+        .removeSuffix(".pdf")
+        .removeSuffix(".PDF")
+        .replace(Regex("[/\\\\]+"), " ")
+        .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
+        .trim()
+        .replace(Regex("\\s+"), "_")
+        .ifBlank { "Birlestirilmis_PDF" }
+        .take(40)
+}
+
 object ExternalPdfMergerHelper {
 
     private const val TAG = "ExternalPdfMerger"
@@ -34,7 +48,12 @@ object ExternalPdfMergerHelper {
         context: Context,
         uris: List<Uri>
     ): Pair<List<ExternalPdfMergeItem>, List<String>> {
-        PDFBoxResourceLoader.init(context.applicationContext)
+        try {
+            PDFBoxResourceLoader.init(context.applicationContext)
+        } catch (t: Throwable) {
+            CrashGuard.recordException(context, "PDF Birleştirici Başlatma", t)
+            return emptyList<ExternalPdfMergeItem>() to listOf("PDF motoru başlatılamadı.")
+        }
         val dir = workDir(context)
         val added = mutableListOf<ExternalPdfMergeItem>()
         val errors = mutableListOf<String>()
@@ -76,8 +95,19 @@ object ExternalPdfMergerHelper {
             } catch (_: InvalidPasswordException) {
                 tempFile.delete()
                 errors.add("$displayName şifre korumalı. Önce şifresini kaldırın.")
+            } catch (e: SecurityException) {
+                Log.e(TAG, "Permission denied reading $displayName", e)
+                CrashGuard.recordException(context, "PDF Birleştirici İzin Hatası", e)
+                tempFile.delete()
+                errors.add("$displayName için okuma izni alınamadı.")
+            } catch (oom: OutOfMemoryError) {
+                Log.e(TAG, "OOM importing $displayName", oom)
+                CrashGuard.recordException(context, "PDF Birleştirici Bellek Hatası", oom)
+                tempFile.delete()
+                errors.add("$displayName bellek sınırını aştı.")
             } catch (e: Exception) {
                 Log.e(TAG, "importPdfItem failed for $displayName", e)
+                CrashGuard.recordException(context, "PDF Birleştirici Dosya Yükleme", e)
                 tempFile.delete()
                 errors.add("$displayName okunamadı.")
             }
@@ -93,18 +123,11 @@ object ExternalPdfMergerHelper {
         if (items.size < 2) {
             return ExternalPdfMergeResult.Error("Birleştirmek için en az 2 PDF dosyası ekleyin.")
         }
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeName = outputName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Birlestirilmis_PDF" }
-            .take(40)
+        val safeName = sanitizeMergedPdfOutputName(outputName)
         val outFile = File(DocumentImageProcessor.getExportDir(context), "${safeName}_${System.currentTimeMillis()}.pdf")
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             var totalPages = 0
             val openSources = mutableListOf<PDDocument>()
             try {
@@ -120,6 +143,7 @@ object ExternalPdfMergerHelper {
                         }
                     }
                     if (totalPages == 0) {
+                        outFile.delete()
                         return ExternalPdfMergeResult.Error("Birleştirilecek geçerli sayfa bulunamadı.")
                     }
                     dstDoc.save(outFile)
@@ -132,8 +156,14 @@ object ExternalPdfMergerHelper {
                 totalPages = totalPages,
                 sizeBytes = outFile.length()
             )
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "mergeItems OOM", oom)
+            CrashGuard.recordException(context, "PDF Birleştirme Bellek Hatası", oom)
+            outFile.delete()
+            ExternalPdfMergeResult.Error("PDF dosyaları çok büyük olduğu için bellek yetersiz kaldı.")
         } catch (e: Exception) {
             Log.e(TAG, "mergeItems failed", e)
+            CrashGuard.recordException(context, "PDF Birleştirme İşlemi", e)
             outFile.delete()
             ExternalPdfMergeResult.Error(e.localizedMessage ?: "PDF dosyaları birleştirilemedi.")
         }

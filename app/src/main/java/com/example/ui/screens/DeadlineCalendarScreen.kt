@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -17,50 +18,73 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.scanner.AiExtractedDeadline
 import com.example.scanner.CalendarEventHelper
 import com.example.scanner.DeadlineEventType
+import com.example.ui.components.DeadlineUrgencyFilter
+import com.example.ui.components.filterDeadlineEvents
+import com.example.ui.components.formatDeadlinesSummaryReport
+import com.example.ui.components.isCriticalDeadlineType
 import com.example.viewmodel.DeadlineExtractUiState
 import java.io.File
+import com.example.core.safeLaunchActivityResult
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +96,24 @@ fun DeadlineCalendarScreen(
     onSetInAppReminder: (AiExtractedDeadline) -> Unit,
     onExportAllIcs: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+
+    var searchQuery by remember { mutableStateOf("") }
+    var urgencyFilter by remember { mutableStateOf(DeadlineUrgencyFilter.ALL) }
+
+    val filteredEvents = remember(state.events, searchQuery, urgencyFilter) {
+        filterDeadlineEvents(state.events, searchQuery, urgencyFilter)
+    }
+    val summaryReportText = remember(state.documentTitle, state.events) {
+        formatDeadlinesSummaryReport(state.documentTitle, state.events)
+    }
+    val criticalCount = remember(state.events) {
+        state.events.count { isCriticalDeadlineType(it.eventType) }
+    }
+    val hasActiveFilters = searchQuery.isNotBlank() || urgencyFilter != DeadlineUrgencyFilter.ALL
+
     val pickMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -203,8 +245,11 @@ fun DeadlineCalendarScreen(
 
                             OutlinedButton(
                                 onClick = {
-                                    pickMediaLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = pickMediaLauncher,
+                                        input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        source = "Son Tarih Takvimi Görsel Seç"
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -344,33 +389,144 @@ fun DeadlineCalendarScreen(
 
                 if (state.events.isNotEmpty()) {
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Bulunan Tarihler (${state.events.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            OutlinedButton(
-                                onClick = onExportAllIcs,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.testTag("deadline_export_all_ics_button")
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                Text(
+                                    text = "Bulunan Tarihler (${filteredEvents.size}/${state.events.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Tümünü .ics")
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                safeCopyPlainText(
+                                                    context = context,
+                                                    clipboard = clipboard,
+                                                    label = "Son Tarih Özeti",
+                                                    text = summaryReportText,
+                                                    source = "Son Tarih Özeti Kopyalama",
+                                                    onSuccess = {
+                                                        Toast.makeText(context, "Tarih özeti kopyalandı", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("deadline_copy_summary_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Kopyala")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onExportAllIcs,
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("deadline_export_all_ics_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(".ics")
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Tarih veya görev ara…", style = MaterialTheme.typography.bodyMedium) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.testTag("deadline_search_clear")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("deadline_search_input")
+                            )
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(DeadlineUrgencyFilter.entries) { filter ->
+                                    val count = when (filter) {
+                                        DeadlineUrgencyFilter.ALL -> state.events.size
+                                        DeadlineUrgencyFilter.CRITICAL -> criticalCount
+                                        DeadlineUrgencyFilter.UPCOMING -> state.events.size - criticalCount
+                                    }
+                                    FilterChip(
+                                        selected = urgencyFilter == filter,
+                                        onClick = { urgencyFilter = filter },
+                                        label = { Text("${filter.label} ($count)") },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("deadline_filter_${filter.name.lowercase()}")
+                                    )
+                                }
                             }
                         }
                     }
 
-                    itemsIndexed(state.events) { idx, ev ->
+                    if (filteredEvents.isEmpty() && hasActiveFilters) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Filtreye uyan tarih bulunamadı.",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            urgencyFilter = DeadlineUrgencyFilter.ALL
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("deadline_reset_filters_button")
+                                    ) {
+                                        Text("Filtreleri temizle")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    itemsIndexed(filteredEvents) { idx, ev ->
                         val accent = deadlineTypeColor(ev.eventType)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -486,11 +642,12 @@ fun DeadlineCalendarScreen(
     }
 }
 
+@Composable
 private fun deadlineTypeColor(type: DeadlineEventType): Color = when (type) {
-    DeadlineEventType.EXPIRY -> Color(0xFFDC2626)
-    DeadlineEventType.PAYMENT -> Color(0xFFB45309)
-    DeadlineEventType.RENEWAL -> Color(0xFF0F766E)
-    DeadlineEventType.NOTICE -> Color(0xFF7C3AED)
-    DeadlineEventType.APPOINTMENT -> Color(0xFF2563EB)
-    DeadlineEventType.OTHER -> Color(0xFF475569)
+    DeadlineEventType.EXPIRY -> MaterialTheme.colorScheme.error
+    DeadlineEventType.PAYMENT -> MaterialTheme.colorScheme.tertiary
+    DeadlineEventType.RENEWAL -> MaterialTheme.colorScheme.primary
+    DeadlineEventType.NOTICE -> MaterialTheme.colorScheme.secondary
+    DeadlineEventType.APPOINTMENT -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+    DeadlineEventType.OTHER -> MaterialTheme.colorScheme.onSurfaceVariant
 }

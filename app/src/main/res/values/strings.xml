@@ -81,11 +81,14 @@
     <string name="shortcut_ocr_scan_long">YZ ile Metin / OCR Tara</string>
     <string name="shortcut_vault_short">Gizli Kasa</string>
     <string name="shortcut_vault_long">Şifreli Gizli Kasayı Aç</string>
+    <string name="shortcut_quick_search_short">Hızlı Ara</string>
+    <string name="shortcut_quick_search_long">Belge ve Araçlarda Hızlı Ara</string>
 
     <!-- Home Screen Widget -->
     <string name="widget_description">Hızlı belge tarama, OCR ve son belgelerinize tek dokunuşla erişin.</string>
     <string name="widget_btn_scan">Tara</string>
     <string name="widget_btn_ocr">OCR</string>
+    <string name="widget_btn_search">Ara</string>
     <string name="widget_recent_docs">Son Belgeler</string>
     <string name="widget_empty_docs">Henüz belge yok — taramak için Tara butonuna dokunun.</string>
 </resources>

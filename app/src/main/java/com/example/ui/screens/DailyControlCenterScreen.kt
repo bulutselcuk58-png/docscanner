@@ -116,7 +116,7 @@ fun DailyControlCenterScreen(
 ) {
     BackHandler { onBack() }
 
-    val trLocale = remember { Locale("tr", "TR") }
+    val trLocale = remember { Locale.forLanguageTag("tr-TR") }
     val dateFmt = remember { SimpleDateFormat("d MMM yyyy", trLocale) }
     val dateTimeFmt = remember { SimpleDateFormat("d MMM, HH:mm", trLocale) }
 
@@ -203,9 +203,9 @@ fun DailyControlCenterScreen(
     var activeFilter by remember { mutableIntStateOf(0) }
 
     val primaryColor = MaterialTheme.colorScheme.primary
-    val tealColor = Color(0xFF0F766E)
-    val violetColor = Color(0xFF6D28D9)
-    val amberColor = Color(0xFFD97706)
+    val tealColor = MaterialTheme.colorScheme.primary
+    val violetColor = MaterialTheme.colorScheme.secondary
+    val amberColor = MaterialTheme.colorScheme.tertiary
     val dangerColor = MaterialTheme.colorScheme.error
 
     val showReminders = activeFilter == 0 || activeFilter == 2 || activeFilter == 3

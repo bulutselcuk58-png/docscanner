@@ -10,6 +10,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.core.CrashGuard
 import com.example.core.FirebaseRuntimeHelper
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -66,7 +67,8 @@ fun attemptAutoSignIn(
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        CrashGuard.recordException(context, "Otomatik Giriş İstemci Kimliği", e)
         onUnauthenticated()
         return
     }
@@ -93,7 +95,8 @@ fun attemptAutoSignIn(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "Otomatik Google Girişi", e)
             onUnauthenticated()
         }
     }
@@ -117,7 +120,8 @@ fun onGoogleSignInClicked(
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        CrashGuard.recordException(context, "Google Giriş İstemci Kimliği", e)
         onAuthError("Google Sign-In yapılandırması eksik: güncel APK sürümünü kontrol edin.")
         return
     }

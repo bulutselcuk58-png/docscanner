@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import java.io.File
 import java.io.FileOutputStream
@@ -41,7 +42,7 @@ object WeeklyControlSummaryPdfExporter {
         val file = File(outDir, "Haftalik_Kontrol_Ozeti_${System.currentTimeMillis()}.pdf")
         val doc = PdfDocument()
         return try {
-            val trLocale = Locale("tr", "TR")
+            val trLocale = Locale.forLanguageTag("tr-TR")
             val nowStr = SimpleDateFormat("d MMMM yyyy, HH:mm", trLocale).format(Date())
             val shortFmt = SimpleDateFormat("d MMM yyyy", trLocale)
             val nowMs = System.currentTimeMillis()
@@ -159,6 +160,7 @@ object WeeklyControlSummaryPdfExporter {
             if (file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "Weekly control summary PDF failed", e)
+            CrashGuard.recordException(context, "Haftalık Kontrol Özeti PDF", e)
             runCatching { file.delete() }
             null
         } finally {

@@ -61,6 +61,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.DocumentWithPages
+import com.example.scanner.DocumentCategory
+import com.example.ui.components.TrashExpirationFilter
+import com.example.ui.components.TrashSearchAndFilterBar
+import com.example.ui.components.filterTrashedDocuments
 import java.io.File
 import kotlin.math.max
 
@@ -107,6 +111,9 @@ fun TrashScreen(
     var pendingDeleteDoc by remember { mutableStateOf<DocumentWithPages?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(DocumentCategory.ALL) }
+    var expirationFilter by remember { mutableStateOf(TrashExpirationFilter.ALL) }
 
     // Keep selection clean when items disappear
     LaunchedEffect(trashedDocuments) {
@@ -128,11 +135,32 @@ fun TrashScreen(
         }
     }
 
-    val allSelected = trashedDocuments.isNotEmpty() && selectedIds.size == trashedDocuments.size
+    val nowMs = remember(trashedDocuments) { System.currentTimeMillis() }
+    val hasActiveFilters = searchQuery.isNotBlank() ||
+        selectedCategory != DocumentCategory.ALL ||
+        expirationFilter != TrashExpirationFilter.ALL
+    val filteredTrashedDocuments = remember(
+        trashedDocuments,
+        searchQuery,
+        selectedCategory,
+        expirationFilter,
+        retentionDays,
+        nowMs
+    ) {
+        filterTrashedDocuments(
+            docs = trashedDocuments,
+            query = searchQuery,
+            selectedCategory = selectedCategory,
+            expirationFilter = expirationFilter,
+            retentionDays = retentionDays,
+            nowMs = nowMs
+        )
+    }
+
+    val allSelected = filteredTrashedDocuments.isNotEmpty() && selectedIds.size == filteredTrashedDocuments.size
     val selectedDocs = remember(trashedDocuments, selectedIds) {
         trashedDocuments.filter { it.document.id in selectedIds }
     }
-    val nowMs = remember(trashedDocuments) { System.currentTimeMillis() }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -178,7 +206,7 @@ fun TrashScreen(
                                     selectedIds = if (allSelected) {
                                         emptySet()
                                     } else {
-                                        trashedDocuments.map { it.document.id }.toSet()
+                                        filteredTrashedDocuments.map { it.document.id }.toSet()
                                     }
                                 },
                                 modifier = Modifier.testTag("trash_select_all_button")
@@ -311,6 +339,25 @@ fun TrashScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                item(key = "trash_search_filter_bar") {
+                    TrashSearchAndFilterBar(
+                        query = searchQuery,
+                        selectedCategory = selectedCategory,
+                        expirationFilter = expirationFilter,
+                        shownCount = filteredTrashedDocuments.size,
+                        totalCount = trashedDocuments.size,
+                        hasActiveFilters = hasActiveFilters,
+                        onQueryChange = { searchQuery = it },
+                        onSelectCategory = { selectedCategory = it },
+                        onSelectExpiration = { expirationFilter = it },
+                        onResetFilters = {
+                            searchQuery = ""
+                            selectedCategory = DocumentCategory.ALL
+                            expirationFilter = TrashExpirationFilter.ALL
+                        }
+                    )
+                }
+
                 if (!isSelectionMode) {
                     item(key = "trash_quick_summary") {
                         val urgentCount = trashedDocuments.count {
@@ -361,7 +408,7 @@ fun TrashScreen(
                                 TextButton(
                                     onClick = {
                                         isSelectionMode = true
-                                        selectedIds = trashedDocuments.map { it.document.id }.toSet()
+                                        selectedIds = filteredTrashedDocuments.map { it.document.id }.toSet()
                                     },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("trash_restore_all_shortcut")
@@ -373,7 +420,41 @@ fun TrashScreen(
                     }
                 }
 
-                items(trashedDocuments, key = { it.document.id }) { doc ->
+                if (filteredTrashedDocuments.isEmpty()) {
+                    item(key = "trash_filtered_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp)
+                                .testTag("trash_filtered_empty_state")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Filtrelerle eşleşen silinmiş belge yok",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedCategory = DocumentCategory.ALL
+                                        expirationFilter = TrashExpirationFilter.ALL
+                                    }
+                                ) {
+                                    Text("Tümünü göster")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                items(filteredTrashedDocuments, key = { it.document.id }) { doc ->
                     val deletedAt = doc.document.deletedAt ?: nowMs
                     val daysLeft = computeTrashDaysRemaining(deletedAt, nowMs, retentionDays = retentionDays)
                     val isSelected = doc.document.id in selectedIds

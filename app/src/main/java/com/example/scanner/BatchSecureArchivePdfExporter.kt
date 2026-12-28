@@ -11,6 +11,7 @@ import android.net.Uri
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import com.example.security.VaultSecurityManager
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -67,6 +68,7 @@ object BatchSecureArchivePdfExporter {
             } != null
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "Toplu Güvenli PDF Kaydetme", e)
             false
         } finally {
             runCatching { tempFile.delete() }
@@ -80,7 +82,7 @@ object BatchSecureArchivePdfExporter {
         outputFile: File
     ): Boolean {
         val doc = PdfDocument()
-        val trLocale = Locale("tr", "TR")
+        val trLocale = Locale.forLanguageTag("tr-TR")
         val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", trLocale).format(Date())
         val wmText = config.watermarkText.trim()
         val wmOpacity = config.watermarkOpacity.coerceIn(0.08f, 0.55f)
@@ -205,6 +207,7 @@ object BatchSecureArchivePdfExporter {
             outputFile.exists() && outputFile.length() > 0L
         } catch (e: Exception) {
             Log.e(TAG, "buildArchivePdf failed", e)
+            CrashGuard.recordException(context, "Toplu Güvenli PDF Oluşturma", e)
             runCatching { doc.close() }
             false
         }
@@ -370,7 +373,7 @@ object BatchSecureArchivePdfExporter {
             PDDocument.load(pdfFile).use { pdDoc ->
                 val permission = AccessPermission().apply {
                     setCanPrint(allowPrinting)
-                    setCanPrintDegraded(allowPrinting)
+                    setCanPrintFaithful(allowPrinting)
                     setCanModify(false)
                     setCanExtractContent(false)
                     setCanAssembleDocument(false)
@@ -392,6 +395,7 @@ object BatchSecureArchivePdfExporter {
                 }
             }
         } catch (e: Exception) {
+            CrashGuard.recordException(context, "Toplu Güvenli PDF Şifreleme", e)
             runCatching { tempEnc.delete() }
             throw e
         }

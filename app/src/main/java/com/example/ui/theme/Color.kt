@@ -63,7 +63,54 @@ val OnErrorContainerDark = Color(0xFFFEE2E2)
 // Camera & Laser Scanner Accent Tokens
 val ScannerLaserCyan = Color(0xFF00E5C3)
 val ScannerLaserGlow = Color(0x4D00E5C3)
+val ScannerLevelGreen = Color(0xFF22C55E)
 val ScannerWarningAmber = Color(0xFFFBBF24)
 val ScannerMaskScrim = Color(0x88040B14)
 val ScannerHudSurface = Color(0xCC0B1320)
 val FavoriteGold = Color(0xFFF59E0B)
+val CameraActiveYellow = Color(0xFFFDE047)
+
+// Tool & Chart Accent Tokens
+val ToolAccentTeal = Color(0xFF0F766E)
+val ToolAccentIndigo = Color(0xFF4F46E5)
+val ToolAccentSky = Color(0xFF0284C7)
+val ToolAccentSlate = Color(0xFF334155)
+
+// Expense Category Chart Tokens
+val CategoryGroceryColor = Color(0xFF0F766E)
+val CategoryTransportColor = Color(0xFF0284C7)
+val CategoryUtilitiesColor = Color(0xFF7C3AED)
+val CategoryDiningColor = Color(0xFFD97706)
+val CategoryHealthColor = Color(0xFFDC2626)
+val CategoryShoppingColor = Color(0xFF475569)
+val ChartBlue = Color(0xFF2563EB)
+val ChartEmerald = Color(0xFF059669)
+
+// Physical Paper, Checkerboard, Ink & Highlighter Swatch Tokens
+val PaperSheetBorderLight = Color(0xFFE2E8F0)
+val PaperSheetInkDark = Color(0xFF0F172A)
+val PaperSheetInkMedium = Color(0xFF334155)
+val PaperSheetInkMuted = Color(0xFF475569)
+val PaperSheetGuideMuted = Color(0xFF94A3B8)
+val CheckerTileLight = Color(0xFFF8FAFC)
+val CheckerTileDark = Color(0xFFE2E8F0)
+
+val InkRedSwatch = Color(0xFFDC2626)
+val InkCrimsonSwatch = Color(0xFFB91C1C)
+val InkBlueSwatch = Color(0xFF1D4ED8)
+val InkBlackSwatch = Color(0xFF0F172A)
+val InkTealSwatch = Color(0xFF0F766E)
+
+val HighlightYellowSwatch = Color(0xFFFACC15)
+val HighlightGreenSwatch = Color(0xFF4ADE80)
+val HighlightCyanSwatch = Color(0xFF22D3EE)
+val HighlightPinkSwatch = Color(0xFFF472B6)
+
+// Additional Camera Guidance & Reader Paper Tokens
+val ScannerTiltOrange = Color(0xFFF97316)
+val ScannerInfoBlue = Color(0xFF38BDF8)
+val ReaderWarmPaper = Color(0xFFFBF6EA)
+val ReaderMintPaper = Color(0xFFEDF6F0)
+val ReaderNightPaper = Color(0xFF1A1D24)
+val ReaderWarmBg = Color(0xFF1F1B14)
+val ReaderMintBg = Color(0xFF111D18)

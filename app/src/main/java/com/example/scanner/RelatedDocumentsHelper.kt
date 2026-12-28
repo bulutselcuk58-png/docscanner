@@ -19,8 +19,9 @@ object RelatedDocumentsHelper {
         val currentId = current.document.id
         val currentCat = current.document.categoryKey
         val currentFolder = current.document.folderId
-        val currentTags = current.document.tagList.map { it.lowercase(Locale("tr", "TR")) }.toSet()
-        val currentVendor = current.document.receiptMerchant.trim().lowercase(Locale("tr", "TR"))
+        val trLocale = Locale.forLanguageTag("tr-TR")
+        val currentTags = current.document.tagList.map { it.lowercase(trLocale) }.toSet()
+        val currentVendor = current.document.receiptMerchant.trim().lowercase(trLocale)
         val currentTokens = tokenize(current.document.title + " " + current.document.extractedText.take(1500))
 
         return allDocuments
@@ -30,13 +31,13 @@ object RelatedDocumentsHelper {
                 var score = 0
                 var topReason = ""
 
-                val candVendor = candidate.document.receiptMerchant.trim().lowercase(Locale("tr", "TR"))
+                val candVendor = candidate.document.receiptMerchant.trim().lowercase(trLocale)
                 if (currentVendor.length >= 3 && currentVendor == candVendor) {
                     score += 45
                     topReason = "Aynı kurum / firma"
                 }
 
-                val candTags = candidate.document.tagList.map { it.lowercase(Locale("tr", "TR")) }.toSet()
+                val candTags = candidate.document.tagList.map { it.lowercase(trLocale) }.toSet()
                 val sharedTags = currentTags.intersect(candTags)
                 if (sharedTags.isNotEmpty()) {
                     score += sharedTags.size * 22
@@ -74,7 +75,7 @@ object RelatedDocumentsHelper {
 
     private fun tokenize(text: String): Set<String> {
         if (text.isBlank()) return emptySet()
-        val tr = Locale("tr", "TR")
+        val tr = Locale.forLanguageTag("tr-TR")
         val stopWords = setOf("icin", "için", "veya", "gibi", "olan", "tarih", "sayfa", "belge", "tutar", "toplam", "lira", "olan")
         return text.lowercase(tr)
             .split(Regex("[^a-z0-9çğıöşü]+"))

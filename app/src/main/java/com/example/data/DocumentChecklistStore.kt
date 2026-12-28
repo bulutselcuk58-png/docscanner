@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.core.CrashGuard
 import com.example.scanner.DocumentChecklistItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +16,8 @@ import java.util.UUID
  */
 class DocumentChecklistStore(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val _allChecklists = MutableStateFlow(loadAll())
     val allChecklists: StateFlow<Map<Long, List<DocumentChecklistItem>>> = _allChecklists.asStateFlow()
 
@@ -84,18 +86,22 @@ class DocumentChecklistStore(context: Context) {
             prefs.edit().remove(keyFor(docId)).apply()
         } else {
             nextMap[docId] = items
-            val arr = JSONArray()
-            items.forEach { item ->
-                arr.put(
-                    JSONObject().apply {
-                        put("id", item.id)
-                        put("text", item.text)
-                        put("isDone", item.isDone)
-                        put("createdAt", item.createdAt)
-                    }
-                )
+            runCatching {
+                val arr = JSONArray()
+                items.forEach { item ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", item.id)
+                            put("text", item.text)
+                            put("isDone", item.isDone)
+                            put("createdAt", item.createdAt)
+                        }
+                    )
+                }
+                prefs.edit().putString(keyFor(docId), arr.toString()).apply()
+            }.onFailure { err ->
+                CrashGuard.recordException(appContext, "Belge Kontrol Listesi Kaydetme", err)
             }
-            prefs.edit().putString(keyFor(docId), arr.toString()).apply()
         }
         _allChecklists.value = nextMap
     }
@@ -126,6 +132,8 @@ class DocumentChecklistStore(context: Context) {
                     }
                 }
                 if (list.isNotEmpty()) result[docId] = list
+            }.onFailure { err ->
+                CrashGuard.recordException(appContext, "Belge Kontrol Listesi Okuma", err)
             }
         }
         return result

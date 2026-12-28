@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -33,12 +30,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
@@ -60,23 +57,37 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.scanner.FormTemplateType
+import com.example.ui.components.filterFormFieldsTurkish
+import com.example.ui.components.formatFormFieldsAsCsv
 import com.example.viewmodel.FormExtractUiState
+import kotlinx.coroutines.launch
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -96,7 +107,10 @@ fun FormExtractorScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val accent = Color(0xFF0284C7)
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var fieldSearchQuery by remember { mutableStateOf("") }
+    val accent = MaterialTheme.colorScheme.primary
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -105,9 +119,18 @@ fun FormExtractorScreen(
     }
 
     fun copyText(label: String, value: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, "$label kopyalandı", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            safeCopyPlainText(
+                context = context,
+                clipboard = clipboard,
+                label = label,
+                text = value,
+                source = "Form Okuyucu Kopyalama",
+                onSuccess = {
+                    Toast.makeText(context, "$label kopyalandı", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
     }
 
     Scaffold(
@@ -209,7 +232,12 @@ fun FormExtractorScreen(
                                     )
                                     OutlinedButton(
                                         onClick = {
-                                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = imagePicker,
+                                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                                source = "Form Çıkarıcı Görsel Seç"
+                                            )
                                         },
                                         modifier = Modifier.testTag("form_extract_pick_image_button")
                                     ) {
@@ -287,19 +315,40 @@ fun FormExtractorScreen(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.errorContainer
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                                Text(
-                                    text = state.errorMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                                    Text(
+                                        text = state.errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onAnalyze,
+                                        enabled = !state.isLoading,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("form_extract_retry_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Tekrar Dene")
+                                    }
+                                }
                             }
                         }
                     }
@@ -364,22 +413,48 @@ fun FormExtractorScreen(
                                         onClick = { copyText("Form Verileri", onBuildExportText()) },
                                         modifier = Modifier
                                             .weight(1f)
+                                            .height(48.dp)
                                             .testTag("form_extract_copy_all")
                                     ) {
                                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Tümünü Kopyala")
+                                        Text("Tümünü Kopyala", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     OutlinedButton(
-                                        onClick = onShareCsv,
+                                        onClick = {
+                                            val csv = formatFormFieldsAsCsv(
+                                                documentType = res.documentType,
+                                                primaryPairs = listOf(
+                                                    "Ad Soyad / Sahip" to res.holderName,
+                                                    "Kimlik / Belge No" to res.identifierNumber,
+                                                    "Veriliş Tarihi" to res.issueDate,
+                                                    "Son Geçerlilik" to res.expiryDate,
+                                                    "Veren Makam" to res.issuingAuthority
+                                                ),
+                                                fields = res.fields
+                                            )
+                                            if (csv.isNotBlank()) copyText("Form CSV", csv)
+                                        },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .testTag("form_extract_share_csv")
+                                            .height(48.dp)
+                                            .testTag("form_extract_copy_csv")
                                     ) {
-                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("CSV Paylaş")
+                                        Text("CSV Kopyala", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = onShareCsv,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("form_extract_share_csv")
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("CSV Dosyası Paylaş")
                                 }
 
                                 if (state.documentId != null) {
@@ -410,7 +485,7 @@ fun FormExtractorScreen(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text("Eksik Alanlar Kontrol Ediliyor…")
                                     } else {
-                                        Icon(Icons.Rounded.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.AutoMirrored.Rounded.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             if (state.validationResult == null) "Eksik Alan & Biçim Kontrolü Yap"
@@ -450,8 +525,8 @@ fun FormExtractorScreen(
                     if (valRes != null && valRes.hasContent) {
                         item {
                             val scoreColor = when {
-                                valRes.readinessScore >= 85 -> Color(0xFF0F766E)
-                                valRes.readinessScore >= 60 -> Color(0xFFD97706)
+                                valRes.readinessScore >= 85 -> MaterialTheme.colorScheme.primary
+                                valRes.readinessScore >= 60 -> MaterialTheme.colorScheme.tertiary
                                 else -> MaterialTheme.colorScheme.error
                             }
                             Surface(
@@ -476,7 +551,7 @@ fun FormExtractorScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = scoreColor)
+                                            Icon(Icons.AutoMirrored.Rounded.FactCheck, contentDescription = null, tint = scoreColor)
                                             Column {
                                                 Text(
                                                     text = "Form Hazırlık & Eksik Alan Kontrolü",
@@ -545,8 +620,8 @@ fun FormExtractorScreen(
                                                 )
                                                 else -> Triple(
                                                     "Eksik",
-                                                    Color(0xFFFEF3C7),
-                                                    Color(0xFF92400E)
+                                                    MaterialTheme.colorScheme.tertiaryContainer,
+                                                    MaterialTheme.colorScheme.onTertiaryContainer
                                                 )
                                             }
                                             Surface(
@@ -617,7 +692,7 @@ fun FormExtractorScreen(
                                             text = "Doğrulanan Kontroller",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0F766E)
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                         valRes.verifiedChecks.forEach { okLine ->
                                             Row(
@@ -627,7 +702,7 @@ fun FormExtractorScreen(
                                                 Icon(
                                                     Icons.Rounded.CheckCircle,
                                                     contentDescription = null,
-                                                    tint = Color(0xFF0F766E),
+                                                    tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Text(okLine, style = MaterialTheme.typography.bodySmall)
@@ -669,6 +744,7 @@ fun FormExtractorScreen(
                     }
 
                     if (res.fields.isNotEmpty()) {
+                        val filteredFields = filterFormFieldsTurkish(res.fields, fieldSearchQuery)
                         item {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -680,13 +756,47 @@ fun FormExtractorScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "Çıkarılan Tüm Alanlar (${res.fields.size})",
+                                        text = if (fieldSearchQuery.isBlank()) {
+                                            "Çıkarılan Tüm Alanlar (${res.fields.size})"
+                                        } else {
+                                            "Alanlar (${filteredFields.size} / ${res.fields.size})"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    res.fields.forEach { field ->
-                                        FormCopyRow(field.label, field.value) {
-                                            copyText(field.label, field.value)
+                                    OutlinedTextField(
+                                        value = fieldSearchQuery,
+                                        onValueChange = { fieldSearchQuery = it },
+                                        placeholder = { Text("Alan adı veya değer ara...") },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                        trailingIcon = {
+                                            if (fieldSearchQuery.isNotEmpty()) {
+                                                IconButton(
+                                                    onClick = { fieldSearchQuery = "" },
+                                                    modifier = Modifier.testTag("form_fields_search_clear")
+                                                ) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("form_fields_search_input")
+                                    )
+                                    if (filteredFields.isEmpty()) {
+                                        Text(
+                                            text = "Aramayla eşleşen alan bulunamadı.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 6.dp)
+                                        )
+                                    } else {
+                                        filteredFields.forEach { field ->
+                                            FormCopyRow(field.label, field.value) {
+                                                copyText(field.label, field.value)
+                                            }
                                         }
                                     }
                                 }

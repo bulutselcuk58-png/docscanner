@@ -11,6 +11,7 @@ import android.net.Uri
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -34,7 +35,8 @@ object TablePdfExporter {
         title: String,
         headers: List<String>,
         rows: List<List<String>>,
-        note: String
+        note: String,
+        context: Context? = null
     ): Boolean {
         val doc = PdfDocument()
         return try {
@@ -48,7 +50,7 @@ object TablePdfExporter {
             val colW = dataAreaW / colCount.toFloat()
 
             val safeTitle = title.ifBlank { "Taranan Tablo Raporu" }
-            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
 
             val accent = Color.parseColor("#0F766E")
             val headerBg = Color.parseColor("#115E59")
@@ -222,6 +224,7 @@ object TablePdfExporter {
             true
         } catch (e: Exception) {
             Log.e(TAG, "writePdf failed", e)
+            context?.let { CrashGuard.recordException(it, "Tablo PDF Oluşturma", e) }
             false
         } finally {
             doc.close()
@@ -243,7 +246,7 @@ object TablePdfExporter {
             "${cleanName}_Tablo_${System.currentTimeMillis()}.pdf"
         )
         val ok = FileOutputStream(outFile).use { fos ->
-            writePdf(fos, title, headers, rows, note)
+            writePdf(fos, title, headers, rows, note, context)
         }
         return if (ok && outFile.exists() && outFile.length() > 0L) {
             outFile
@@ -263,10 +266,11 @@ object TablePdfExporter {
     ): Boolean {
         return try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                writePdf(out, title, headers, rows, note)
+                writePdf(out, title, headers, rows, note, context)
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "Tablo PDF Kaydetme", e)
             false
         }
     }

@@ -11,6 +11,7 @@ import android.net.Uri
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -34,6 +35,7 @@ object AnomalyAuditPdfExporter {
     private const val CONTENT_W = (PAGE_W - MARGIN_X * 2f).toInt()
 
     private fun writePdf(
+        context: Context,
         outputStream: OutputStream,
         documentTitle: String,
         result: AiAnomalyScanResult,
@@ -43,7 +45,7 @@ object AnomalyAuditPdfExporter {
         val doc = PdfDocument()
         return try {
             val safeTitle = documentTitle.ifBlank { result.documentTitle.ifBlank { "Denetim Raporu" } }
-            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
 
             val accent = Color.parseColor("#B45309")
             val accentSoft = Color.parseColor("#FEF3C7")
@@ -414,6 +416,7 @@ object AnomalyAuditPdfExporter {
             true
         } catch (e: Exception) {
             Log.e(TAG, "writePdf failed", e)
+            CrashGuard.recordException(context, "Anomali Denetim PDF Yazma", e)
             false
         } finally {
             doc.close()
@@ -434,12 +437,19 @@ object AnomalyAuditPdfExporter {
             DocumentImageProcessor.getExportDir(context),
             "${cleanName}_Kanitli_Denetim_${System.currentTimeMillis()}.pdf"
         )
-        val ok = FileOutputStream(outFile).use { fos ->
-            writePdf(fos, documentTitle, result, reviewedFindingIds, disputeLetterText)
-        }
-        return if (ok && outFile.exists() && outFile.length() > 0L) {
-            outFile
-        } else {
+        return try {
+            val ok = FileOutputStream(outFile).use { fos ->
+                writePdf(context, fos, documentTitle, result, reviewedFindingIds, disputeLetterText)
+            }
+            if (ok && outFile.exists() && outFile.length() > 0L) {
+                outFile
+            } else {
+                outFile.delete()
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "exportToFile failed", e)
+            CrashGuard.recordException(context, "Anomali Denetim PDF Dosya", e)
             outFile.delete()
             null
         }
@@ -455,10 +465,11 @@ object AnomalyAuditPdfExporter {
     ): Boolean {
         return try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                writePdf(out, documentTitle, result, reviewedFindingIds, disputeLetterText)
+                writePdf(context, out, documentTitle, result, reviewedFindingIds, disputeLetterText)
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "Anomali Denetim PDF Kaydetme", e)
             false
         }
     }

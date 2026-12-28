@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
@@ -100,14 +101,15 @@ fun VaultScreen(
     onSharePdf: (DocumentWithPages) -> Unit,
     onDeleteDocument: (DocumentWithPages) -> Unit,
     onLockNow: () -> Unit,
+    onOpenQuickCommand: () -> Unit = {},
     onBack: () -> Unit
 ) {
     SecureScreenEffect(enabled = true)
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val trLocale = remember { Locale("tr", "TR") }
-    val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale("tr", "TR")) }
+    val trLocale = remember { Locale.forLanguageTag("tr-TR") }
+    val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", trLocale) }
     var pendingDelete by remember { mutableStateOf<DocumentWithPages?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(DocumentCategory.ALL) }
@@ -178,6 +180,15 @@ fun VaultScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            onUserInteraction()
+                            onOpenQuickCommand()
+                        },
+                        modifier = Modifier.testTag("vault_quick_command_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Hızlı komut ve arama")
+                    }
                     IconButton(
                         onClick = {
                             onUserInteraction()

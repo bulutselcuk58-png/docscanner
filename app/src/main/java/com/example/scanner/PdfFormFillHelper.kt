@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.R
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -80,6 +81,7 @@ object PdfFormFillHelper {
             PdfFormLoadResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfUri failed", e)
+            CrashGuard.recordException(context, "PDF Form İnceleme", e)
             tempFile.delete()
             PdfFormLoadResult.Error("PDF okunamadı. Geçerli bir PDF dosyası seçin.")
         }
@@ -94,6 +96,7 @@ object PdfFormFillHelper {
             inspectTempFile(tempFile, displayName)
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfFile failed", e)
+            CrashGuard.recordException(context, "PDF Form Hazırlama", e)
             tempFile.delete()
             PdfFormLoadResult.Error("Belge PDF olarak hazırlanamadı.")
         }
@@ -162,6 +165,7 @@ object PdfFormFillHelper {
             }
         } catch (e: Exception) {
             Log.e(TAG, "renderPagePreview failed", e)
+            CrashGuard.recordException(context, "PDF Form Önizleme", e)
             null
         }
     }
@@ -202,21 +206,14 @@ object PdfFormFillHelper {
             return PdfFormExportResult.Error("Kaynak PDF bulunamadı. Lütfen yeniden seçin.")
         }
 
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeBase = baseName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Form" }
-            .take(36)
+        val safeBase = ExternalPdfSplitterHelper.sanitizeName(baseName, "Form")
         val outFile = File(
             DocumentImageProcessor.getExportDir(context),
             "${safeBase}_Doldurulmus_${System.currentTimeMillis()}.pdf"
         )
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val pfd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
             var totalPages = 0
 
@@ -243,14 +240,15 @@ object PdfFormFillHelper {
                                 val bmpH = (srcH * scale).toInt().coerceIn(400, EXPORT_MAX_DIM_PX)
 
                                 val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                                bmp.eraseColor(Color.WHITE)
-                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-
-                                ByteArrayOutputStream().use { baos ->
-                                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
-                                    baos.toByteArray()
-                                }.also {
-                                    bmp.recycle()
+                                try {
+                                    bmp.eraseColor(Color.WHITE)
+                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                    ByteArrayOutputStream().use { baos ->
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+                                        baos.toByteArray()
+                                    }
+                                } finally {
+                                    if (!bmp.isRecycled) bmp.recycle()
                                 }
                             }
 
@@ -279,7 +277,7 @@ object PdfFormFillHelper {
                                                 val lines = clean.split('\n').filter { it.isNotBlank() }.ifEmpty { listOf(clean) }
                                                 val lineHeight = fontSize * 1.28f
                                                 val blockHeight = lines.size * lineHeight
-                                                cs.setNonStrokingColor(r, g, b)
+                                                cs.setNonStrokingColor(r / 255f, g / 255f, b / 255f)
                                                 lines.forEachIndexed { idx, line ->
                                                     val textW = runCatching {
                                                         font.getStringWidth(line) / 1000f * fontSize
@@ -299,7 +297,7 @@ object PdfFormFillHelper {
                                         PdfFormElementType.CHECKMARK -> {
                                             val s = ann.sizePreset.symbolPt
                                             cs.saveGraphicsState()
-                                            cs.setStrokingColor(r, g, b)
+                                            cs.setStrokingColor(r / 255f, g / 255f, b / 255f)
                                             cs.setLineWidth((s * 0.14f).coerceIn(1.8f, 3.6f))
                                             cs.setLineCapStyle(1)
                                             cs.setLineJoinStyle(1)
@@ -313,7 +311,7 @@ object PdfFormFillHelper {
                                         PdfFormElementType.CROSS -> {
                                             val half = ann.sizePreset.symbolPt * 0.38f
                                             cs.saveGraphicsState()
-                                            cs.setStrokingColor(r, g, b)
+                                            cs.setStrokingColor(r / 255f, g / 255f, b / 255f)
                                             cs.setLineWidth((ann.sizePreset.symbolPt * 0.14f).coerceIn(1.8f, 3.4f))
                                             cs.setLineCapStyle(1)
                                             cs.moveTo(cx - half, cy - half)
@@ -326,7 +324,7 @@ object PdfFormFillHelper {
 
                                         PdfFormElementType.STAMP -> {
                                             val rawLabel = ann.text.trim().ifBlank { "ONAYLANDI" }
-                                                .uppercase(Locale("tr", "TR"))
+                                                .uppercase(Locale.forLanguageTag("tr-TR"))
                                             val cleanLabel = sanitizeTextForFont(font, rawLabel).ifBlank { "ONAYLANDI" }
                                             val fontSize = ann.sizePreset.textPt
                                             val textW = runCatching {
@@ -342,19 +340,19 @@ object PdfFormFillHelper {
                                                 nonStrokingAlphaConstant = 0.11f
                                             }
                                             cs.setGraphicsStateParameters(fillAlpha)
-                                            cs.setNonStrokingColor(r, g, b)
+                                            cs.setNonStrokingColor(r / 255f, g / 255f, b / 255f)
                                             cs.addRect(left, bottom, boxW, boxH)
                                             cs.fill()
                                             cs.restoreGraphicsState()
 
                                             cs.saveGraphicsState()
-                                            cs.setStrokingColor(r, g, b)
+                                            cs.setStrokingColor(r / 255f, g / 255f, b / 255f)
                                             cs.setLineWidth(1.8f)
                                             cs.addRect(left, bottom, boxW, boxH)
                                             cs.stroke()
                                             cs.restoreGraphicsState()
 
-                                            cs.setNonStrokingColor(r, g, b)
+                                            cs.setNonStrokingColor(r / 255f, g / 255f, b / 255f)
                                             cs.beginText()
                                             cs.setFont(font, fontSize)
                                             cs.newLineAtOffset(left + 9f, bottom + (boxH - fontSize) / 2f + 1.5f)
@@ -379,8 +377,14 @@ object PdfFormFillHelper {
         } catch (e: SecurityException) {
             outFile.delete()
             PdfFormExportResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "exportFilledPdf OOM", oom)
+            CrashGuard.recordException(context, "PDF Form Doldurma OOM", oom)
+            outFile.delete()
+            PdfFormExportResult.Error("Bellek yetersizliği nedeniyle form PDF oluşturulamadı.")
         } catch (e: Exception) {
             Log.e(TAG, "exportFilledPdf failed", e)
+            CrashGuard.recordException(context, "PDF Form Doldurma Kaydetme", e)
             outFile.delete()
             PdfFormExportResult.Error("Form doldurulmuş PDF oluşturulamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }

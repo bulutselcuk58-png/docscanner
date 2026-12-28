@@ -11,6 +11,7 @@ import android.net.Uri
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -69,10 +70,14 @@ object ReceiptReportPdfExporter {
     private const val BOTTOM_MARGIN = 46f
     private const val CONTENT_W = (PAGE_W - MARGIN_X * 2f).toInt()
 
-    private fun writePdf(outputStream: OutputStream, payload: ReceiptPdfReportPayload): Boolean {
+    private fun writePdf(
+        outputStream: OutputStream,
+        payload: ReceiptPdfReportPayload,
+        context: Context? = null
+    ): Boolean {
         val doc = PdfDocument()
         return try {
-            val trLocale = Locale("tr", "TR")
+            val trLocale = Locale.forLanguageTag("tr-TR")
             val numFmt = NumberFormat.getNumberInstance(trLocale).apply {
                 minimumFractionDigits = 2
                 maximumFractionDigits = 2
@@ -429,6 +434,7 @@ object ReceiptReportPdfExporter {
             true
         } catch (e: Exception) {
             Log.e(TAG, "writePdf failed", e)
+            context?.let { CrashGuard.recordException(it, "Harcama Raporu PDF Oluşturma", e) }
             false
         } finally {
             doc.close()
@@ -440,7 +446,7 @@ object ReceiptReportPdfExporter {
             DocumentImageProcessor.getExportDir(context),
             "Harcama_Butce_Raporu_${payload.currency}_${System.currentTimeMillis()}.pdf"
         )
-        val ok = FileOutputStream(outFile).use { fos -> writePdf(fos, payload) }
+        val ok = FileOutputStream(outFile).use { fos -> writePdf(fos, payload, context) }
         return if (ok && outFile.exists() && outFile.length() > 0L) outFile else {
             outFile.delete()
             null
@@ -450,10 +456,11 @@ object ReceiptReportPdfExporter {
     fun exportToUri(context: Context, targetUri: Uri, payload: ReceiptPdfReportPayload): Boolean {
         return try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                writePdf(out, payload)
+                writePdf(out, payload, context)
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "Harcama Raporu PDF Kaydetme", e)
             false
         }
     }

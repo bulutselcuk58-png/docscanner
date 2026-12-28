@@ -25,8 +25,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -55,10 +55,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.ExternalPdfSplitterHelper
 import com.example.scanner.PdfSplitMode
@@ -80,6 +82,7 @@ fun ExternalPdfSplitterScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -104,7 +107,7 @@ fun ExternalPdfSplitterScreen(
     val estimatedParts = if (state.pageCount > 0) {
         (state.pageCount + state.pagesPerPart - 1) / state.pagesPerPart
     } else 0
-    val accent = Color(0xFFB45309)
+    val accent = MaterialTheme.colorScheme.primary
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -168,13 +171,13 @@ fun ExternalPdfSplitterScreen(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFFDC2626).copy(alpha = 0.12f)),
+                                            .background(MaterialTheme.colorScheme.errorContainer),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PictureAsPdf,
                                             contentDescription = null,
-                                            tint = Color(0xFFDC2626)
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
@@ -204,7 +207,7 @@ fun ExternalPdfSplitterScreen(
                                             .background(accent.copy(alpha = 0.14f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Rounded.CallSplit, contentDescription = null, tint = accent)
+                                        Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null, tint = accent)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -222,7 +225,15 @@ fun ExternalPdfSplitterScreen(
                             }
 
                             OutlinedButton(
-                                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = pdfPicker,
+                                        input = arrayOf("application/pdf"),
+                                        source = "PDF Bölücü Dosya Seçimi",
+                                        fallbackMessage = "PDF seçici açılamadı."
+                                    )
+                                },
                                 enabled = !state.isLoadingSource && !state.isSplitting,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -407,7 +418,7 @@ fun ExternalPdfSplitterScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("İşleniyor…", fontWeight = FontWeight.SemiBold)
                             } else {
-                                Icon(Icons.Rounded.CallSplit, contentDescription = null)
+                                Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (state.mode == PdfSplitMode.PAGE_RANGE) {
@@ -445,8 +456,8 @@ fun ExternalPdfSplitterScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0F766E).copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -457,13 +468,13 @@ fun ExternalPdfSplitterScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF0F766E))
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = if (state.outputIsZip) "Parçalar ZIP Olarak Hazır" else "Yeni PDF Hazır",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0F766E)
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
                                         )
                                         Text(
                                             text = if (state.outputIsZip) {
@@ -486,8 +497,23 @@ fun ExternalPdfSplitterScreen(
                                             val name = state.outputName.ifBlank { "Bolunmus_PDF" }
                                                 .removeSuffix(".pdf")
                                                 .removeSuffix(".zip") + ext
-                                            if (state.outputIsZip) saveZipLauncher.launch(name)
-                                            else savePdfLauncher.launch(name)
+                                            if (state.outputIsZip) {
+                                                safeLaunchActivityResult(
+                                                    context = context,
+                                                    launcher = saveZipLauncher,
+                                                    input = name,
+                                                    source = "PDF Bölücü ZIP Kaydetme",
+                                                    fallbackMessage = "ZIP kaydetme penceresi açılamadı."
+                                                )
+                                            } else {
+                                                safeLaunchActivityResult(
+                                                    context = context,
+                                                    launcher = savePdfLauncher,
+                                                    input = name,
+                                                    source = "PDF Bölücü Kaydetme",
+                                                    fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                                )
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -499,7 +525,10 @@ fun ExternalPdfSplitterScreen(
                                     }
                                     Button(
                                         onClick = onShareOutput,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.tertiary,
+                                            contentColor = MaterialTheme.colorScheme.onTertiary
+                                        ),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("pdf_splitter_share_button")

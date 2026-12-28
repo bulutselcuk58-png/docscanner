@@ -29,7 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
@@ -42,7 +44,6 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -83,6 +84,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.core.safeLaunchActivityResult
 import com.example.data.DocumentWithPages
 import com.example.scanner.SavedMeetingRecord
 import com.example.ui.components.MeetingAudioPlayerCard
@@ -115,10 +117,11 @@ fun MeetingsHubScreen(
     onOpenDocument: (Long) -> Unit = {},
     onExportRecordCalendarIcs: (SavedMeetingRecord) -> Unit = {},
     onCreateRecordReminder: (SavedMeetingRecord) -> Unit = {},
+    onOpenQuickCommand: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val accent = Color(0xFF7C3AED)
+    val accent = MaterialTheme.colorScheme.primary
     var searchQuery by remember { mutableStateOf("") }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     var expandedAudioRecordId by remember { mutableStateOf<String?>(null) }
@@ -176,7 +179,7 @@ fun MeetingsHubScreen(
         }
     }
 
-    val dateFmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale("tr", "TR")) }
+    val dateFmt = remember { SimpleDateFormat("d MMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")) }
     val totalOpenMeetingTasks = remember(records) {
         records.sumOf { rec ->
             rec.result.actionItems.indices.count { it !in rec.completedActionIndices }
@@ -194,20 +197,36 @@ fun MeetingsHubScreen(
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Ses Kayıtları & Tutanaklar",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${records.size} kayıtlı tutanak • Konuşmacı ayrımı ve PDF raporlama",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Ses Kayıtları & Tutanaklar",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${records.size} kayıtlı tutanak • Konuşmacı ayrımı ve PDF raporlama",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onOpenQuickCommand,
+                    modifier = Modifier.testTag("meetings_quick_command_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = "Hızlı komut ve arama"
+                    )
+                }
             }
         }
 
@@ -220,7 +239,7 @@ fun MeetingsHubScreen(
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = if (isRecording) Color(0xFFFEE2E2) else accent.copy(alpha = 0.09f),
+                    color = if (isRecording) MaterialTheme.colorScheme.errorContainer else accent.copy(alpha = 0.09f),
                     border = BorderStroke(
                         width = 1.2.dp,
                         color = if (isRecording) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
@@ -285,7 +304,15 @@ fun MeetingsHubScreen(
                                         Manifest.permission.RECORD_AUDIO
                                     ) == PackageManager.PERMISSION_GRANTED
                                     if (granted) onStartRecording()
-                                    else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    else {
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = micPermLauncher,
+                                            input = Manifest.permission.RECORD_AUDIO,
+                                            source = "Toplantı Merkezi Mikrofon İzni",
+                                            fallbackMessage = "Mikrofon izin penceresi açılamadı."
+                                        )
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -312,7 +339,15 @@ fun MeetingsHubScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 FilledTonalButton(
-                                    onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                                    onClick = {
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = audioPicker,
+                                            input = arrayOf("audio/*"),
+                                            source = "Toplantı Merkezi Ses Seçimi",
+                                            fallbackMessage = "Ses dosyası seçici açılamadı."
+                                        )
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -329,7 +364,7 @@ fun MeetingsHubScreen(
                                         .height(48.dp)
                                         .testTag("meetings_hub_new_note_button")
                                 ) {
-                                    Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Not / Görsel", maxLines = 1)
                                 }
@@ -395,8 +430,8 @@ fun MeetingsHubScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF0F766E).copy(alpha = 0.09f),
-                            border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(onClick = onExportOpenTasksPdf)
@@ -410,7 +445,7 @@ fun MeetingsHubScreen(
                                 Icon(
                                     Icons.Rounded.PictureAsPdf,
                                     contentDescription = null,
-                                    tint = Color(0xFF0F766E),
+                                    tint = MaterialTheme.colorScheme.tertiary,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -418,7 +453,7 @@ fun MeetingsHubScreen(
                                         text = "Açık Görevleri Tek PDF Yap",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F766E)
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
                                         text = "Tüm tutanaklardaki $totalOpenMeetingTasks açık görev yazdırılabilir kontrol listesine aktarılır.",
@@ -614,7 +649,7 @@ fun MeetingsHubScreen(
                                     RecordMetaBadge(
                                         icon = Icons.Rounded.GraphicEq,
                                         label = "Ses Kaydı",
-                                        tint = Color(0xFF0369A1)
+                                        tint = MaterialTheme.colorScheme.secondary
                                     )
                                 }
                                 if (rec.result.speakerTranscript.isNotEmpty()) {
@@ -629,7 +664,7 @@ fun MeetingsHubScreen(
                                     RecordMetaBadge(
                                         icon = Icons.Rounded.Handshake,
                                         label = "${rec.result.decisions.size} karar",
-                                        tint = Color(0xFF0F766E)
+                                        tint = MaterialTheme.colorScheme.tertiary
                                     )
                                 }
                                 if (rec.result.actionItems.isNotEmpty()) {
@@ -639,7 +674,7 @@ fun MeetingsHubScreen(
                                     RecordMetaBadge(
                                         icon = if (allDone) Icons.Rounded.CheckCircle else Icons.Rounded.Checklist,
                                         label = if (allDone) "$totalTasks/$totalTasks tamamlandı" else "$doneTasks/$totalTasks görev",
-                                        tint = if (allDone) Color(0xFF15803D) else Color(0xFFD97706)
+                                        tint = if (allDone) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
                                     )
                                 }
                             }

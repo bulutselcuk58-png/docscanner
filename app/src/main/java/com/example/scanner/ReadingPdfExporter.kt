@@ -12,6 +12,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -34,6 +35,7 @@ object ReadingPdfExporter {
     private const val CONTENT_W = (PAGE_W - MARGIN_X * 2).toInt()
 
     private fun writePdf(
+        context: Context,
         outputStream: OutputStream,
         title: String,
         highlights: List<String>,
@@ -44,7 +46,7 @@ object ReadingPdfExporter {
         val doc = PdfDocument()
         return try {
             val safeTitle = title.ifBlank { "Sesli Okuma Notu" }
-            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
             val estLabel = when {
                 estimatedSeconds != null && estimatedSeconds >= 60 -> "~${(estimatedSeconds / 60).coerceAtLeast(1)} dk dinleme"
                 estimatedSeconds != null && estimatedSeconds > 0 -> "~$estimatedSeconds sn dinleme"
@@ -233,6 +235,7 @@ object ReadingPdfExporter {
             true
         } catch (e: Exception) {
             Log.e(TAG, "writePdf failed", e)
+            CrashGuard.recordException(context, "Okuma Modu PDF Yazma", e)
             false
         } finally {
             doc.close()
@@ -254,12 +257,19 @@ object ReadingPdfExporter {
             DocumentImageProcessor.getExportDir(context),
             "${cleanName}_Bolumlu_Okuma_${System.currentTimeMillis()}.pdf"
         )
-        val ok = FileOutputStream(outFile).use { fos ->
-            writePdf(fos, title, highlights, chunks, estimatedSeconds, isSummaryMode)
-        }
-        return if (ok && outFile.exists() && outFile.length() > 0L) {
-            outFile
-        } else {
+        return try {
+            val ok = FileOutputStream(outFile).use { fos ->
+                writePdf(context, fos, title, highlights, chunks, estimatedSeconds, isSummaryMode)
+            }
+            if (ok && outFile.exists() && outFile.length() > 0L) {
+                outFile
+            } else {
+                outFile.delete()
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "exportToFile failed", e)
+            CrashGuard.recordException(context, "Okuma Modu PDF Dosya", e)
             outFile.delete()
             null
         }
@@ -276,10 +286,11 @@ object ReadingPdfExporter {
     ): Boolean {
         return try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                writePdf(out, title, highlights, chunks, estimatedSeconds, isSummaryMode)
+                writePdf(context, out, title, highlights, chunks, estimatedSeconds, isSummaryMode)
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "Okuma Modu PDF Kaydetme", e)
             false
         }
     }

@@ -22,6 +22,8 @@ import android.print.PrintManager
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.R
+import com.example.core.CrashGuard
+import com.example.core.safeStartActivity
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -139,6 +141,7 @@ object PdfExporter {
                     }
                     callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
+                    CrashGuard.recordException(context, "PDF Yazdırma", e)
                     callback?.onWriteFailed(e.localizedMessage ?: "Yazdırma hatası")
                 }
             }
@@ -350,7 +353,7 @@ object PdfExporter {
                 PdfPageSize.LETTER -> LETTER_WIDTH to LETTER_HEIGHT
                 PdfPageSize.A4, PdfPageSize.FIT -> A4_WIDTH to A4_HEIGHT
             }
-            val dateFormatted = SimpleDateFormat("d MMMM yyyy", Locale("tr", "TR")).format(Date())
+            val dateFormatted = SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
 
             // Calculate content sheet count and TOC pagination upfront so PDF page numbers match 100%
             val perSheetForToc = if (options.layoutMode == PdfPageLayoutMode.SINGLE) 1 else options.layoutMode.pagesPerSheet.coerceAtLeast(2)
@@ -772,6 +775,7 @@ object PdfExporter {
             }
         } catch (e: Exception) {
             Log.e("PdfExporter", "PDFBox searchable text embedding failed", e)
+            CrashGuard.recordException(context, "PDF Aranabilir Metin Gömme", e)
             runCatching { tempFile.delete() }
         }
     }
@@ -810,7 +814,7 @@ object PdfExporter {
             PDDocument.load(pdfFile).use { doc ->
                 val accessPermission = AccessPermission().apply {
                     setCanPrint(allowPrinting)
-                    setCanPrintDegraded(allowPrinting)
+                    setCanPrintFaithful(allowPrinting)
                     setCanModify(false)
                     setCanExtractContent(false)
                     setCanAssembleDocument(false)
@@ -832,6 +836,7 @@ object PdfExporter {
                 }
             }
         } catch (e: Exception) {
+            CrashGuard.recordException(context, "PDF Şifreleme", e)
             runCatching { encryptedTemp.delete() }
             throw e
         }
@@ -1251,11 +1256,23 @@ object PdfExporter {
     }
 
     fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String) {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
+        if (!file.exists()) {
+            CrashGuard.recordException(
+                context,
+                "Dosya Paylaşımı",
+                IllegalStateException("Paylaşılacak dosya bulunamadı: ${file.name}")
+            )
+            return
+        }
+        val uri = runCatching {
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+        }.onFailure { err ->
+            CrashGuard.recordException(context, "Dosya Paylaşımı URI", err)
+        }.getOrNull() ?: return
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -1264,14 +1281,23 @@ object PdfExporter {
         val chooser = Intent.createChooser(intent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        safeStartActivity(
+            context = context,
+            intent = chooser,
+            source = "Dosya Paylaşımı",
+            fallbackMessage = "Dosyayı paylaşabilecek uygulama bulunamadı."
+        )
     }
 
     fun shareMultipleImages(context: Context, imagePaths: List<String>, chooserTitle: String) {
         val uris = ArrayList(imagePaths.mapNotNull { path ->
             val file = File(path)
             if (file.exists()) {
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }.onFailure { err ->
+                    CrashGuard.recordException(context, "Çoklu Görsel Paylaşımı URI", err)
+                }.getOrNull()
             } else {
                 null
             }
@@ -1293,6 +1319,11 @@ object PdfExporter {
         val chooser = Intent.createChooser(intent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        safeStartActivity(
+            context = context,
+            intent = chooser,
+            source = "Çoklu Görsel Paylaşımı",
+            fallbackMessage = "Görselleri paylaşabilecek uygulama bulunamadı."
+        )
     }
 }

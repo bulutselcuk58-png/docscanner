@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -29,10 +31,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,20 +56,37 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
+import com.example.core.safeOpenPdfFile
+import com.example.core.safeSharePlainText
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.PdfCompressLevel
 import com.example.scanner.PdfTargetSizePreset
+import com.example.scanner.sanitizeCompressedPdfBaseName
+import com.example.ui.components.ZoomableDocumentContainer
+import com.example.ui.components.buildPdfCompressionUseCasePresets
+import com.example.ui.components.computePdfCompressionStats
+import com.example.ui.components.estimateCompressedPdfSize
+import com.example.ui.components.formatPdfBytes
+import com.example.ui.components.formatPdfCompressionSummary
+import com.example.ui.components.recommendPdfCompressionTip
 import com.example.viewmodel.PdfCompressorUiState
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -82,6 +106,10 @@ fun PdfCompressorScreen(
     onShareResult: () -> Unit,
     onSaveResultToUri: (Uri) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
+
     BackHandler { onBack() }
 
     val openPdfLauncher = rememberLauncherForActivityResult(
@@ -159,13 +187,13 @@ fun PdfCompressorScreen(
                                     modifier = Modifier
                                         .size(64.dp)
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Compress,
                                         contentDescription = null,
-                                        tint = Color(0xFF0F766E),
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(32.dp)
                                     )
                                 }
@@ -180,7 +208,14 @@ fun PdfCompressorScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Button(
-                                    onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                                    onClick = {
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = openPdfLauncher,
+                                            input = arrayOf("application/pdf"),
+                                            source = "PDF Sıkıştırıcı Dosya Seçici"
+                                        )
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("pdf_compressor_pick_button")
@@ -247,10 +282,10 @@ fun PdfCompressorScreen(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFFDC2626).copy(alpha = 0.12f)),
+                                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = Color(0xFFDC2626))
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -267,7 +302,14 @@ fun PdfCompressorScreen(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                                    onClick = {
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = openPdfLauncher,
+                                            input = arrayOf("application/pdf"),
+                                            source = "PDF Sıkıştırıcı Dosya Değiştir"
+                                        )
+                                    },
                                     modifier = Modifier.testTag("pdf_compressor_change_button")
                                 ) {
                                     Text("Değiştir")
@@ -288,6 +330,39 @@ fun PdfCompressorScreen(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                val useCasePresets = remember { buildPdfCompressionUseCasePresets() }
+                                Text(
+                                    text = "Tek Dokunuş Profiller",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    useCasePresets.forEach { preset ->
+                                        val isActive = state.targetPreset == preset.targetPreset &&
+                                            state.grayscale == preset.grayscale &&
+                                            (preset.targetPreset != PdfTargetSizePreset.NONE ||
+                                                (state.level == preset.level && state.customJpegQuality == preset.jpegQuality))
+                                        FilterChip(
+                                            selected = isActive,
+                                            onClick = {
+                                                onSelectTargetPreset(preset.targetPreset)
+                                                if (preset.targetPreset != PdfTargetSizePreset.NONE) {
+                                                    onCustomTargetMbChange(preset.customTargetMb)
+                                                } else {
+                                                    onSelectLevel(preset.level)
+                                                    onQualityChange(preset.jpegQuality)
+                                                }
+                                                onToggleGrayscale(preset.grayscale)
+                                            },
+                                            label = { Text(preset.label) },
+                                            modifier = Modifier.testTag("pdf_compress_usecase_${preset.id}")
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = "Hedef Boyut Limiti (E-posta / Portal)",
                                     style = MaterialTheme.typography.titleSmall,
@@ -400,6 +475,82 @@ fun PdfCompressorScreen(
                                     )
                                 }
 
+                                val recommendedTip = recommendPdfCompressionTip(
+                                    originalBytes = state.originalSizeBytes,
+                                    targetPreset = state.targetPreset,
+                                    customTargetMb = state.customTargetMb,
+                                    grayscale = state.grayscale
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("pdf_compress_tip_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lightbulb,
+                                            contentDescription = "Öneri",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = recommendedTip,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+
+                                val liveEstimate = remember(
+                                    state.originalSizeBytes,
+                                    state.level,
+                                    state.customJpegQuality,
+                                    state.targetPreset,
+                                    state.customTargetMb,
+                                    state.grayscale
+                                ) {
+                                    estimateCompressedPdfSize(
+                                        originalBytes = state.originalSizeBytes,
+                                        level = state.level,
+                                        customJpegQuality = state.customJpegQuality,
+                                        targetPreset = state.targetPreset,
+                                        customTargetMb = state.customTargetMb,
+                                        grayscale = state.grayscale
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("pdf_compress_live_estimate_bar")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Orijinal: ${formatPdfBytes(state.originalSizeBytes)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = liveEstimate.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+
                                 Button(
                                     onClick = onRunCompress,
                                     enabled = !state.isCompressing,
@@ -428,10 +579,24 @@ fun PdfCompressorScreen(
                     // Before / After Comparison Card
                     val compressedFile = state.compressedFile
                     if (compressedFile != null) {
-                        val savedBytes = (state.originalSizeBytes - state.compressedSizeBytes).coerceAtLeast(0L)
-                        val percent = if (state.originalSizeBytes > 0L) {
-                            ((savedBytes.toDouble() / state.originalSizeBytes.toDouble()) * 100.0).roundToInt()
-                        } else 0
+                        val stats = computePdfCompressionStats(
+                            originalBytes = state.originalSizeBytes,
+                            compressedBytes = state.compressedSizeBytes,
+                            targetPreset = state.targetPreset,
+                            customTargetMb = state.customTargetMb,
+                            overrideTargetBytes = state.lastTargetBytes.takeIf { it > 0L }
+                        )
+                        val savedBytes = stats.savedBytes
+                        val summaryText = formatPdfCompressionSummary(
+                            displayName = state.sourceDisplayName,
+                            pageCount = state.pageCount,
+                            originalBytes = state.originalSizeBytes,
+                            compressedBytes = state.compressedSizeBytes,
+                            targetPreset = state.targetPreset,
+                            customTargetMb = state.customTargetMb,
+                            appliedQuality = state.appliedQuality,
+                            overrideTargetBytes = state.lastTargetBytes.takeIf { it > 0L }
+                        )
 
                         item(key = "before_after_card") {
                             Surface(
@@ -457,14 +622,15 @@ fun PdfCompressorScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Surface(
-                                            color = if (percent > 0) Color(0xFF0F766E) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            shape = RoundedCornerShape(20.dp)
+                                            color = if (stats.didShrink) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.errorContainer,
+                                            shape = RoundedCornerShape(20.dp),
+                                            modifier = Modifier.testTag("pdf_compress_status_badge")
                                         ) {
                                             Text(
-                                                text = if (percent > 0) "-%$percent küçüldü" else "Aynı / daha büyük",
+                                                text = stats.statusBadge,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (percent > 0) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                color = if (stats.didShrink) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onErrorContainer,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
                                         }
@@ -506,34 +672,48 @@ fun PdfCompressorScreen(
                                                 modifier = Modifier.padding(12.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
-                                                Text("Sonra", style = MaterialTheme.typography.labelSmall, color = Color(0xFF0F766E))
+                                                Text("Sonra", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                                 Text(
                                                     text = DocumentImageProcessor.formatBytes(state.compressedSizeBytes),
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF0F766E)
+                                                    color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
                                         }
                                     }
 
-                                    if (state.lastTargetBytes > 0L) {
+                                    if (stats.targetBytes > 0L) {
+                                        val hitTarget = stats.metTarget == true
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (state.hitTargetSize) Color(0xFF0F766E).copy(alpha = 0.14f) else MaterialTheme.colorScheme.secondaryContainer,
-                                            modifier = Modifier.fillMaxWidth()
+                                            color = if (hitTarget) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("pdf_compress_target_badge")
                                         ) {
-                                            Text(
-                                                text = if (state.hitTargetSize) {
-                                                    "Hedef tutturuldu (${DocumentImageProcessor.formatBytes(state.lastTargetBytes)} altı) • Kalite %${state.appliedQuality}"
-                                                } else {
-                                                    "En düşük güvenli boyuta ulaşıldı (${DocumentImageProcessor.formatBytes(state.compressedSizeBytes)}) • Kalite %${state.appliedQuality}"
-                                                },
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (state.hitTargetSize) Color(0xFF0F766E) else MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (hitTarget) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                                    contentDescription = null,
+                                                    tint = if (hitTarget) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = if (hitTarget) {
+                                                        "Hedef tutturuldu (${DocumentImageProcessor.formatBytes(stats.targetBytes)} altı) • Kalite %${state.appliedQuality}"
+                                                    } else {
+                                                        "Hedefin üzerinde kaldı (${DocumentImageProcessor.formatBytes(state.compressedSizeBytes)} / ${DocumentImageProcessor.formatBytes(stats.targetBytes)}) • Kalite %${state.appliedQuality}"
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (hitTarget) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                            }
                                         }
                                     }
                                     if (savedBytes > 0L) {
@@ -542,9 +722,15 @@ fun PdfCompressorScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    } else {
+                                        Text(
+                                            text = "Dosya boyutu küçülmedi. Gri Tonlama açmayı veya daha düşük bir hedef boyut seçmeyi deneyin.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
 
-                                    // Side-by-side preview of page 1
+                                    // Side-by-side zoomable preview of page 1 for inspecting fine-print sharpness
                                     if (!state.beforePreviewPath.isNullOrBlank() && !state.afterPreviewPath.isNullOrBlank()) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -556,33 +742,53 @@ fun PdfCompressorScreen(
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 Text("Orijinal (Sayfa 1)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                                                AsyncImage(
-                                                    model = File(state.beforePreviewPath),
-                                                    contentDescription = "Orijinal önizleme",
-                                                    contentScale = ContentScale.Fit,
+                                                ZoomableDocumentContainer(
+                                                    resetKey = state.beforePreviewPath,
+                                                    maxScale = 4.5f,
+                                                    doubleTapScale = 2.5f,
+                                                    showZoomControlsOverlay = true,
+                                                    showIdleFinePrintChip = false,
+                                                    testTagPrefix = "pdf_compress_before_zoom",
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .aspectRatio(0.74f)
                                                         .clip(RoundedCornerShape(10.dp))
                                                         .background(Color.White)
-                                                )
+                                                ) {
+                                                    AsyncImage(
+                                                        model = File(state.beforePreviewPath),
+                                                        contentDescription = "Orijinal önizleme",
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
                                             }
                                             Column(
                                                 modifier = Modifier.weight(1f),
                                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
-                                                Text("Küçültülmüş (Sayfa 1)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F766E))
-                                                AsyncImage(
-                                                    model = File(state.afterPreviewPath),
-                                                    contentDescription = "Küçültülmüş önizleme",
-                                                    contentScale = ContentScale.Fit,
+                                                Text("Küçültülmüş (Sayfa 1)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                                ZoomableDocumentContainer(
+                                                    resetKey = state.afterPreviewPath,
+                                                    maxScale = 4.5f,
+                                                    doubleTapScale = 2.5f,
+                                                    showZoomControlsOverlay = true,
+                                                    showIdleFinePrintChip = false,
+                                                    testTagPrefix = "pdf_compress_after_zoom",
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .aspectRatio(0.74f)
                                                         .clip(RoundedCornerShape(10.dp))
                                                         .background(Color.White)
-                                                )
+                                                ) {
+                                                    AsyncImage(
+                                                        model = File(state.afterPreviewPath),
+                                                        contentDescription = "Küçültülmüş önizleme",
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -593,27 +799,98 @@ fun PdfCompressorScreen(
                                     ) {
                                         OutlinedButton(
                                             onClick = {
-                                                val suggested = state.sourceDisplayName
-                                                    .removeSuffix(".pdf")
-                                                    .removeSuffix(".PDF") + "_kucultuldu.pdf"
-                                                savePdfLauncher.launch(suggested)
+                                                coroutineScope.launch {
+                                                    safeCopyPlainText(
+                                                        context = context,
+                                                        clipboard = clipboard,
+                                                        label = "PDF Sıkıştırma Özeti",
+                                                        text = summaryText,
+                                                        source = "PDF Sıkıştırma Özeti Kopyala",
+                                                        onSuccess = {
+                                                            Toast.makeText(context, "Sıkıştırma özeti kopyalandı.", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    )
+                                                }
                                             },
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("pdf_compress_copy_summary_button")
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Özeti Kopyala")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                safeSharePlainText(
+                                                    context = context,
+                                                    subject = "PDF Sıkıştırma Özeti — ${state.sourceDisplayName}",
+                                                    text = summaryText,
+                                                    chooserTitle = "Sıkıştırma Özetini Paylaş",
+                                                    source = "PDF Sıkıştırma Özeti Paylaş"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("pdf_compress_share_summary_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Özeti Paylaş")
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                safeOpenPdfFile(
+                                                    context = context,
+                                                    file = compressedFile,
+                                                    source = "Küçültülmüş PDF Aç"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("pdf_compress_open_button")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Aç")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val suggested = sanitizeCompressedPdfBaseName(state.sourceDisplayName) + "_kucultuldu.pdf"
+                                                safeLaunchActivityResult(
+                                                    context = context,
+                                                    launcher = savePdfLauncher,
+                                                    input = suggested,
+                                                    source = "Küçültülmüş PDF Kaydet",
+                                                    fallbackMessage = "Dosya kaydetme ekranı açılamadı."
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
                                                 .testTag("pdf_compress_save_button")
                                         ) {
                                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text("Kaydet")
                                         }
                                         Button(
                                             onClick = onShareResult,
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .heightIn(min = 48.dp)
                                                 .testTag("pdf_compress_share_button")
                                         ) {
                                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text("Paylaş")
                                         }
                                     }

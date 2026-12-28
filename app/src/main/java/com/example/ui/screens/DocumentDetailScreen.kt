@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.app.DatePickerDialog
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
@@ -19,17 +16,20 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,9 +47,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AddAPhoto
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Alarm
@@ -62,14 +71,10 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BorderColor
-import androidx.compose.material.icons.rounded.BrandingWatermark
-import androidx.compose.material.icons.rounded.CallSplit
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -87,11 +92,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hd
-import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.ManageSearch
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NoteAlt
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -101,7 +103,6 @@ import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QuestionAnswer
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -117,7 +118,6 @@ import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomIn
@@ -125,6 +125,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -138,7 +139,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -152,6 +152,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -166,16 +168,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
+import com.example.core.safeSharePlainText
 import com.example.data.AppSettings
 import com.example.data.DocumentWithPages
 import com.example.data.FolderEntity
@@ -195,15 +201,46 @@ import com.example.scanner.QualityAuditSeverity
 import com.example.scanner.QuickSharePreset
 import com.example.scanner.RelatedDocumentsHelper
 import com.example.scanner.ScanFilter
+import com.example.scanner.buildInitialPdfExportOptions
 import com.example.scanner.formatPdfExportFilename
 import com.example.security.VaultSecurityManager
+import com.example.ui.components.CustomEnhancePreset
+import com.example.ui.components.DetailBatchPageToolbar
+import com.example.ui.components.DetailInspectorSidePane
 import com.example.ui.components.DocumentChecklistSheet
 import com.example.ui.components.DocumentOcrSearchPanel
+import com.example.ui.components.FilterUndoSnapshot
 import com.example.ui.components.FullscreenSwipeReaderDialog
+import com.example.ui.components.PageTransferDocumentDialog
 import com.example.ui.components.PdfExportSheet
+import com.example.ui.components.QuickMetadataDialog
+import com.example.ui.components.RealTimeFilterAdjustments
+import com.example.ui.components.RealTimeFilterStrip
 import com.example.ui.components.ReaderQuickToolbar
 import com.example.ui.components.ReaderVisualComfortMode
+import com.example.ui.components.SavedPageFilterState
 import com.example.ui.components.SecureScreenEffect
+import com.example.ui.components.SplitCompareDocumentImage
+import com.example.ui.components.TagsEditorDialog
+import com.example.ui.components.ViewerOcrExtractionResult
+import com.example.ui.components.ViewerSelectableTextOverlay
+import com.example.ui.components.ViewerTextSelectionActionBar
+import com.example.ui.components.ZoomableDocumentContainer
+import com.example.ui.components.buildScanFilterColorFilter
+import com.example.ui.components.buildViewerSelectableLines
+import com.example.ui.components.extractViewerEntities
+import com.example.ui.components.extractViewerSelectableLayerFromPath
+import com.example.ui.components.filterPresetDescription
+import com.example.ui.components.findCrossPageOcrHits
+import com.example.ui.components.findLineIndexAtContainerPoint
+import com.example.ui.components.findMatchingLineIndices
+import com.example.ui.components.formatSelectedLinesForCopy
+import com.example.ui.components.parseScanFilterName
+import com.example.ui.components.resolveEffectivePreviewFilter
+import com.example.ui.components.shouldEnableShadowCleanupForQuickFilter
+import com.example.ui.components.shouldUseTwoPaneDetailLayout
+import com.example.ui.components.supportsShadowStrengthTuning
+import com.example.ui.components.supportsThresholdTuning
 import com.example.ui.theme.FavoriteGold
 import com.example.viewmodel.AiSummaryUiState
 import com.example.viewmodel.QualityAuditUiState
@@ -270,7 +307,7 @@ fun DocumentDetailScreen(
     onSaveReminder: (Long, String) -> Unit = { _, _ -> },
     onClearReminder: () -> Unit = {},
     onReadAsBusinessCard: (String) -> Unit = {},
-    onApplyFilterToAllPages: (ScanFilter, Float, Float) -> Unit = { _, _, _ -> },
+    onApplyFilterToAllPages: (ScanFilter, Float, Float, Boolean, Float, Float, Long?) -> Unit = { _, _, _, _, _, _, _ -> },
     onOpenDocumentChat: () -> Unit = {},
     onExportDocx: () -> Unit = {},
     onCleanPageShadows: (PageEntity) -> Unit = {},
@@ -329,7 +366,21 @@ fun DocumentDetailScreen(
     bookmarkedPageIds: Set<Long> = emptySet(),
     onTogglePageBookmark: (Long) -> Unit = {},
     onExportBookmarkedPdf: () -> Unit = {},
-    onTransferPageToDocument: (PageEntity, Long, Boolean) -> Unit = { _, _, _ -> }
+    onTransferPageToDocument: (PageEntity, Long, Boolean) -> Unit = { _, _, _ -> },
+    onRotatePagesBatch: (List<PageEntity>) -> Unit = {},
+    onDeletePagesBatch: (List<PageEntity>) -> Unit = {},
+    onSaveCustomPdfProfile: (String, PdfExportOptions) -> Unit = { _, _ -> },
+    onDeleteCustomPdfProfile: (String) -> Unit = {},
+    onOpenQuickCommand: () -> Unit = {},
+    onExportSelectedPagesPdf: (List<Long>) -> Unit = {},
+    onSplitSelectedPages: (List<Long>, String) -> Unit = { _, _ -> },
+    isInlineOcrBusy: Boolean = false,
+    onRunInlinePageOcr: (PageEntity) -> Unit = {},
+    isApplyingFilter: Boolean = false,
+    filterProgressLabel: String? = null,
+    onRestorePageFilterSnapshots: (Map<Long, SavedPageFilterState>) -> Unit = {},
+    onSaveCustomPreset: (name: String, filter: ScanFilter, brightness: Float, contrast: Float, shadowCleanEnabled: Boolean, thresholdBias: Float) -> Unit = { _, _, _, _, _, _ -> },
+    onAutoExtractedPageText: (pageNumber: Int, plainText: String) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
 
@@ -366,11 +417,12 @@ fun DocumentDetailScreen(
     var showReorderSheet by remember { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
     var showSummarySheet by remember { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     var showWatermarkDialog by remember { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showBatchFilterSheet by remember { mutableStateOf(false) }
+    var batchFilterInitialAllPages by remember { mutableStateOf(true) }
     var showReceiptSheet by remember { mutableStateOf(false) }
     var showNotesSheet by remember { mutableStateOf(false) }
     var showPdfExportSheet by remember { mutableStateOf(false) }
@@ -385,16 +437,18 @@ fun DocumentDetailScreen(
         settings.pdfPageSize,
         settings.pdfCompression,
         settings.pdfIncludePageNumbers,
+        settings.savedPdfProfiles,
+        settings.defaultPdfProfileId,
         docWithPages.document.watermarkText
     ) {
         mutableStateOf(
-            PdfExportOptions(
-                pageSize = settings.pdfPageSize,
-                compression = settings.pdfCompression,
-                customQualityPercent = settings.pdfCompression.jpegQuality,
-                includePageNumbers = settings.pdfIncludePageNumbers,
-                watermarkEnabled = docWithPages.document.watermarkText.isNotBlank(),
-                watermarkText = docWithPages.document.watermarkText
+            buildInitialPdfExportOptions(
+                defaultPageSize = settings.pdfPageSize,
+                defaultCompression = settings.pdfCompression,
+                defaultIncludePageNumbers = settings.pdfIncludePageNumbers,
+                documentWatermarkText = docWithPages.document.watermarkText,
+                savedProfiles = settings.savedPdfProfiles,
+                defaultProfileId = settings.defaultPdfProfileId
             )
         )
     }
@@ -422,17 +476,68 @@ fun DocumentDetailScreen(
         mutableStateOf(ReaderVisualComfortMode.fromKey(settings.readerPaperModeKey))
     }
     var showBookmarkedOnly by remember { mutableStateOf(false) }
+    var isPageSelectionMode by remember { mutableStateOf(false) }
+    var selectedPageIds by remember { mutableStateOf(setOf<Long>()) }
+    var showBatchDeletePagesConfirm by remember { mutableStateOf(false) }
+    var showBatchSplitDialog by remember { mutableStateOf(false) }
+    var zoomedInlinePageIds by remember { mutableStateOf(setOf<Long>()) }
+    var quickPreviewFilters by remember(docWithPages.document.id) { mutableStateOf(emptyMap<Long, ScanFilter>()) }
+    var quickPreviewAdjustments by remember(docWithPages.document.id) { mutableStateOf(emptyMap<Long, RealTimeFilterAdjustments>()) }
+    var showQuickSlidersPanel by remember(docWithPages.document.id) { mutableStateOf(false) }
+    var comparePageIds by remember(docWithPages.document.id) { mutableStateOf(emptySet<Long>()) }
+    var splitCompareRatios by remember(docWithPages.document.id) { mutableStateOf(emptyMap<Long, Float>()) }
+    var lastCommittedFilterUndo by remember(docWithPages.document.id) { mutableStateOf<FilterUndoSnapshot?>(null) }
+    var isInlineTextSelectMode by remember(docWithPages.document.id) { mutableStateOf(false) }
+    val inlineOcrCacheByPageKey = remember(docWithPages.document.id) { mutableStateMapOf<String, ViewerOcrExtractionResult>() }
+    val inlineExtractingKeys = remember(docWithPages.document.id) { mutableStateMapOf<String, Boolean>() }
+    val inlineSelectedLinesByPageId = remember(docWithPages.document.id) { mutableStateMapOf<Long, Set<Int>>() }
     val validBookmarkedIds = remember(pages, bookmarkedPageIds) {
         val pageIds = pages.map { it.id }.toSet()
         bookmarkedPageIds.filter { it in pageIds }.toSet()
+    }
+    LaunchedEffect(pages) {
+        val validIds = pages.map { it.id }.toSet()
+        selectedPageIds = selectedPageIds.filter { it in validIds }.toSet()
+        quickPreviewFilters = quickPreviewFilters.filterKeys { it in validIds }
+        quickPreviewAdjustments = quickPreviewAdjustments.filterKeys { it in validIds }
+        comparePageIds = comparePageIds.filter { it in validIds }.toSet()
     }
     LaunchedEffect(validBookmarkedIds.size) {
         if (validBookmarkedIds.isEmpty() && showBookmarkedOnly) {
             showBookmarkedOnly = false
         }
     }
+    val focusedPageForOcr = pages.getOrNull(currentPageIndex)
+    LaunchedEffect(focusedPageForOcr?.id, focusedPageForOcr?.processedPath, isInlineTextSelectMode) {
+        val targetPage = focusedPageForOcr ?: return@LaunchedEffect
+        val key = "${targetPage.id}_${targetPage.processedPath}"
+        if (inlineOcrCacheByPageKey.containsKey(key) || inlineExtractingKeys[key] == true) return@LaunchedEffect
+        inlineExtractingKeys[key] = true
+        try {
+            val resolved = withContext(Dispatchers.IO) {
+                VaultSecurityManager.resolveReadablePath(detailContext, targetPage.processedPath)
+            }
+            val result = extractViewerSelectableLayerFromPath(detailContext, resolved)
+            inlineOcrCacheByPageKey[key] = result
+            val extracted = result.layer.plainText.trim()
+            if (extracted.isNotBlank()) {
+                onAutoExtractedPageText(currentPageIndex + 1, extracted)
+            }
+        } finally {
+            inlineExtractingKeys.remove(key)
+        }
+    }
 
-    BackHandler(enabled = showOcrSearchBar) {
+    BackHandler(enabled = isPageSelectionMode) {
+        isPageSelectionMode = false
+        selectedPageIds = emptySet()
+    }
+
+    BackHandler(enabled = isInlineTextSelectMode && !isPageSelectionMode) {
+        isInlineTextSelectMode = false
+    }
+
+    BackHandler(enabled = showOcrSearchBar && !isPageSelectionMode && !isInlineTextSelectMode) {
         showOcrSearchBar = false
     }
 
@@ -475,9 +580,10 @@ fun DocumentDetailScreen(
                 title = {
                     Column(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { showRenameDialog = true }
-                            .padding(vertical = 2.dp, horizontal = 4.dp)
+                            .padding(vertical = 4.dp, horizontal = 6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -518,6 +624,16 @@ fun DocumentDetailScreen(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             }
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenQuickCommand,
+                        modifier = Modifier.testTag("detail_quick_command_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "Hızlı komut ve arama",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(
@@ -571,7 +687,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Gavel, contentDescription = null, tint = Color(0xFFB45309)) },
+                                leadingIcon = { Icon(Icons.Rounded.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
                                 text = { Text("Sözleşme Risk Analizi") },
                                 onClick = {
                                     showMoreMenu = false
@@ -579,7 +695,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Dilekçe / Resmi Yanıt Yaz") },
                                 onClick = {
                                     showMoreMenu = false
@@ -595,7 +711,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.CompareArrows, contentDescription = null, tint = Color(0xFF0D9488)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Başka Belgeyle Karşılaştır") },
                                 onClick = {
                                     showMoreMenu = false
@@ -603,7 +719,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, tint = Color(0xFF4F46E5)) },
+                                leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                                 text = { Text("Çalışma Kartları & Test Üret") },
                                 onClick = {
                                     showMoreMenu = false
@@ -611,7 +727,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = Color(0xFF7C3AED)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                                 text = { Text("Sade Türkçeye Çevir (YZ)") },
                                 onClick = {
                                     showMoreMenu = false
@@ -619,7 +735,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = Color(0xFF0284C7)) },
+                                leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Sesli Oku & Dinleme Özeti") },
                                 onClick = {
                                     showMoreMenu = false
@@ -627,7 +743,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.ManageSearch, contentDescription = null, tint = Color(0xFF0D9488)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ManageSearch, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Kişi, Kurum, Tarih & Tutar Çıkar") },
                                 onClick = {
                                     showMoreMenu = false
@@ -635,7 +751,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("PDF Boyut Küçült & Karşılaştır") },
                                 onClick = {
                                     showMoreMenu = false
@@ -657,7 +773,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Chat, contentDescription = null, tint = Color(0xFF16A34A)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("WhatsApp / E-posta Özeti") },
                                 onClick = {
                                     showMoreMenu = false
@@ -665,7 +781,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color(0xFF7C3AED)) },
+                                leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                                 text = { Text("Toplantı Özeti & Görevler") },
                                 onClick = {
                                     showMoreMenu = false
@@ -673,7 +789,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Garanti & İade Rehberi") },
                                 onClick = {
                                     showMoreMenu = false
@@ -681,7 +797,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = Color(0xFF334155)) },
+                                leadingIcon = { Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                                 text = { Text("QR Arşiv Etiketi Üret") },
                                 onClick = {
                                     showMoreMenu = false
@@ -689,7 +805,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = Color(0xFFB91C1C)) },
+                                leadingIcon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                 text = { Text("YZ Otomatik Sansürleme") },
                                 onClick = {
                                     showMoreMenu = false
@@ -697,7 +813,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Hd, contentDescription = null, tint = Color(0xFF0284C7)) },
+                                leadingIcon = { Icon(Icons.Rounded.Hd, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Yüksek Çözünürlüklü Görsel (DPI)") },
                                 onClick = {
                                     showMoreMenu = false
@@ -705,7 +821,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.FactCheck, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Tarama Kalitesi & Kontrol") },
                                 onClick = {
                                     showMoreMenu = false
@@ -713,7 +829,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null, tint = Color(0xFF0284C7)) },
+                                leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Kimlik / Form Alanı Oku") },
                                 onClick = {
                                     showMoreMenu = false
@@ -721,7 +837,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.BrandingWatermark, contentDescription = null, tint = Color(0xFFB91C1C)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.BrandingWatermark, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                 text = { Text("PDF Filigran & Bates Damga") },
                                 onClick = {
                                     showMoreMenu = false
@@ -729,7 +845,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Translate, contentDescription = null, tint = Color(0xFF0891B2)) },
+                                leadingIcon = { Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("İki Dilli Çevir & Özet") },
                                 onClick = {
                                     showMoreMenu = false
@@ -737,7 +853,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Tek Tip A4 PDF Hizalama") },
                                 onClick = {
                                     showMoreMenu = false
@@ -745,7 +861,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color(0xFFDC2626)) },
+                                leadingIcon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                 text = { Text("Gizli Ücret & Anomali Tara") },
                                 onClick = {
                                     showMoreMenu = false
@@ -753,7 +869,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null, tint = Color(0xFF0D9488)) },
+                                leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Çoklu Sayfa A4 Dizim (2'li/4'lü)") },
                                 onClick = {
                                     showMoreMenu = false
@@ -761,7 +877,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = Color(0xFF0284C7)) },
+                                leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                                 text = { Text("Kenar Kırp & Kitapçık PDF") },
                                 onClick = {
                                     showMoreMenu = false
@@ -769,7 +885,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Meta Veri Temizle & Güvenli Paketle") },
                                 onClick = {
                                     showMoreMenu = false
@@ -777,7 +893,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("PDF Form Doldur & Damga") },
                                 onClick = {
                                     showMoreMenu = false
@@ -785,7 +901,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.CoPresent, contentDescription = null, tint = Color(0xFF0F766E)) },
+                                leadingIcon = { Icon(Icons.Rounded.CoPresent, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Sunum Slayt Özeti & Notlar") },
                                 onClick = {
                                     showMoreMenu = false
@@ -795,7 +911,7 @@ fun DocumentDetailScreen(
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Rounded.Label,
+                                        Icons.AutoMirrored.Rounded.Label,
                                         contentDescription = null,
                                         tint = Color(workflowStatus.colorArgb)
                                     )
@@ -820,7 +936,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Fiş / Fatura Analiz Et") },
                                 onClick = {
                                     showMoreMenu = false
@@ -911,7 +1027,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.BrandingWatermark, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.BrandingWatermark, contentDescription = null) },
                                 text = { Text("Filigran Ekle / Düzenle") },
                                 onClick = {
                                     showMoreMenu = false
@@ -927,7 +1043,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Çift Sayfayı İkiye Böl (Kitap)") },
                                 onClick = {
                                     showMoreMenu = false
@@ -959,7 +1075,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = Color(0xFFB91C1C)) },
+                                leadingIcon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                 text = { Text("Gizli Bilgileri Otomatik Karart") },
                                 onClick = {
                                     showMoreMenu = false
@@ -983,12 +1099,13 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                                text = { Text("Bu Sayfayı Başka Belgeye Taşı / Kopyala") },
-                                enabled = currentPage != null,
+                                leadingIcon = { Icon(Icons.Rounded.Checklist, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                text = { Text(if (isPageSelectionMode) "Çoklu Sayfa Seçimini Kapat" else "Çoklu Sayfa Seç (Döndür / PDF / Sil)") },
+                                enabled = pages.isNotEmpty(),
                                 onClick = {
                                     showMoreMenu = false
-                                    transferTargetPage = currentPage
+                                    isPageSelectionMode = !isPageSelectionMode
+                                    if (!isPageSelectionMode) selectedPageIds = emptySet()
                                 }
                             )
                             DropdownMenuItem(
@@ -1025,7 +1142,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color(0xFFB45309)) },
+                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
                                 text = { Text("PDF Şifrele / Kilit Koy") },
                                 onClick = {
                                     showMoreMenu = false
@@ -1041,7 +1158,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = Color(0xFF2563EB)) },
+                                leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                 text = { Text("Son Tarihleri Bul & Takvime Ekle") },
                                 onClick = {
                                     showMoreMenu = false
@@ -1049,7 +1166,7 @@ fun DocumentDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Rounded.Collections, contentDescription = null, tint = Color(0xFF7C3AED)) },
+                                leadingIcon = { Icon(Icons.Rounded.Collections, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                                 text = { Text("Sayfaları Görsel Olarak Çıkar") },
                                 onClick = {
                                     showMoreMenu = false
@@ -1072,17 +1189,20 @@ fun DocumentDetailScreen(
                                     currentPage?.let { onShareCurrentImage(it.processedPath) }
                                 }
                             )
-                            if (pages.size >= 2) {
+                            if (pages.isNotEmpty()) {
                                 DropdownMenuItem(
                                     leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                                    text = { Text("Tüm Sayfalara Filtre Uygula") },
+                                    text = { Text(if (pages.size >= 2) "Sayfalara Filtre & Gölge Uygula" else "Filtre & Gölge Yeniden Uygula") },
                                     onClick = {
                                         showMoreMenu = false
+                                        batchFilterInitialAllPages = pages.size >= 2
                                         showBatchFilterSheet = true
                                     }
                                 )
+                            }
+                            if (pages.size >= 2) {
                                 DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Rounded.CallSplit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                     text = { Text("Sayfa Böl / Ayır") },
                                     onClick = {
                                         showMoreMenu = false
@@ -1283,18 +1403,77 @@ fun DocumentDetailScreen(
                 onCopyOcrText = {
                     val txt = docWithPages.document.extractedText.trim()
                     if (txt.isNotEmpty()) {
-                        clipboard.setText(AnnotatedString(txt))
-                        Toast.makeText(detailContext, "OCR metni panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            safeCopyPlainText(
+                                context = detailContext,
+                                clipboard = clipboard,
+                                label = "OCR Metni",
+                                text = txt,
+                                source = "Belge Detay OCR Kopyalama",
+                                onSuccess = {
+                                    Toast.makeText(detailContext, "OCR metni panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    }
+                },
+                onExportOcrTxt = {
+                    val txt = docWithPages.document.extractedText.trim()
+                    if (txt.isNotEmpty()) {
+                        scope.launch {
+                            val file = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    com.example.scanner.DocumentToolsUtils.saveTextFile(
+                                        context = detailContext,
+                                        title = docWithPages.document.title.ifBlank { "Belge_OCR" },
+                                        content = txt
+                                    )
+                                }.getOrNull()
+                            }
+                            if (file != null) {
+                                com.example.scanner.PdfExporter.shareFile(
+                                    context = detailContext,
+                                    file = file,
+                                    mimeType = "text/plain",
+                                    chooserTitle = "OCR Metnini TXT Olarak Paylaş"
+                                )
+                            } else {
+                                Toast.makeText(detailContext, "TXT dosyası oluşturulamadı", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
                 },
                 onOpenPageOcr = currentPage?.let { page -> { onOpenOcrForPage(page) } },
                 onOpenAnnotatePage = currentPage?.let { page -> { onOpenAnnotatePage(page) } },
+                isTextSelectActive = isInlineTextSelectMode,
+                onToggleTextSelect = {
+                    isInlineTextSelectMode = !isInlineTextSelectMode
+                    if (isInlineTextSelectMode) {
+                        isPageSelectionMode = false
+                    }
+                },
                 onOpenFullscreenReader = {
                     if (pages.isNotEmpty()) {
                         readerPageIndex = currentPageIndex.coerceIn(0, pages.lastIndex)
                     }
                 }
             )
+            val inlinePlainTextsByPageId = pages.mapNotNull { page ->
+                inlineOcrCacheByPageKey["${page.id}_${page.processedPath}"]?.layer?.plainText?.let { page.id to it }
+            }.toMap()
+            val detailPageOcrHits = findCrossPageOcrHits(
+                pages = pages,
+                docExtractedText = docWithPages.document.extractedText,
+                perPagePlainTexts = inlinePlainTextsByPageId,
+                query = ocrSearchQuery
+            )
+            var activeOcrPageHitIndex by remember(ocrSearchQuery, detailPageOcrHits.size) { mutableIntStateOf(0) }
+            LaunchedEffect(currentPageIndex, detailPageOcrHits) {
+                val matchingIdx = detailPageOcrHits.indexOfFirst { it.pageIndex == currentPageIndex }
+                if (matchingIdx >= 0) {
+                    activeOcrPageHitIndex = matchingIdx
+                }
+            }
             AnimatedVisibility(
                 visible = showOcrSearchBar,
                 enter = expandVertically() + fadeIn(),
@@ -1306,7 +1485,23 @@ fun DocumentDetailScreen(
                     onQueryChange = { ocrSearchQuery = it },
                     onClose = { showOcrSearchBar = false },
                     onRunBatchOcr = onBatchOcrDocument,
-                    onOpenNotesEditor = { showNotesSheet = true }
+                    onOpenNotesEditor = { showNotesSheet = true },
+                    pageHits = detailPageOcrHits,
+                    activePageHitIndex = activeOcrPageHitIndex,
+                    onSelectPageHit = { nextHitIdx ->
+                        if (detailPageOcrHits.isNotEmpty()) {
+                            val safeIdx = nextHitIdx.coerceIn(0, detailPageOcrHits.lastIndex)
+                            activeOcrPageHitIndex = safeIdx
+                            val hit = detailPageOcrHits[safeIdx]
+                            val targetPageId = pages.getOrNull(hit.pageIndex)?.id
+                            if (showBookmarkedOnly && targetPageId != null && targetPageId !in validBookmarkedIds) {
+                                showBookmarkedOnly = false
+                            }
+                            scope.launch {
+                                listState.animateScrollToItem(hit.pageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))
+                            }
+                        }
+                    }
                 )
             }
             Surface(
@@ -1320,6 +1515,108 @@ fun DocumentDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    item(key = "quick_multi_page_select") {
+                        FilterChip(
+                            selected = isPageSelectionMode,
+                            onClick = {
+                                isPageSelectionMode = !isPageSelectionMode
+                                if (!isPageSelectionMode) {
+                                    selectedPageIds = emptySet()
+                                } else if (selectedPageIds.isEmpty() && currentPage != null) {
+                                    selectedPageIds = setOf(currentPage.id)
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Checklist,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (isPageSelectionMode) "Seçim (${selectedPageIds.size})" else "Çoklu Seç",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("detail_quick_page_select_chip")
+                        )
+                    }
+                    item(key = "quick_ocr_search") {
+                        FilterChip(
+                            selected = showOcrSearchBar,
+                            onClick = { showOcrSearchBar = !showOcrSearchBar },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "OCR Ara",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("detail_quick_ocr_search_chip")
+                        )
+                    }
+                    item(key = "quick_inline_ocr_refresh") {
+                        FilterChip(
+                            selected = false,
+                            enabled = currentPage != null && !isInlineOcrBusy,
+                            onClick = { currentPage?.let(onRunInlinePageOcr) },
+                            leadingIcon = {
+                                if (isInlineOcrBusy) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.TextFields,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = if (isInlineOcrBusy) "OCR Okunuyor…" else "Hızlı OCR Yenile",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("detail_quick_inline_ocr_chip")
+                        )
+                    }
+                    item(key = "quick_default_pdf_share") {
+                        Surface(
+                            onClick = { onSharePdfAdvanced(activePdfOptions) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("detail_quick_default_pdf_share_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    "Hızlı PDF Paylaş",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
                     item(key = "quick_metadata_shortcut") {
                         Surface(
                             onClick = { showQuickMetadataDialog = true },
@@ -1336,7 +1633,7 @@ fun DocumentDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
-                                    Icons.Rounded.Label,
+                                    Icons.AutoMirrored.Rounded.Label,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(16.dp)
@@ -1354,8 +1651,8 @@ fun DocumentDetailScreen(
                         Surface(
                             onClick = { onGenerateStudyPack(currentPage) },
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFF4F46E5).copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("detail_quick_quiz_shortcut")
@@ -1365,8 +1662,8 @@ fun DocumentDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(Icons.Rounded.School, contentDescription = null, tint = Color(0xFF4F46E5), modifier = Modifier.size(16.dp))
-                                Text("Quiz", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF4F46E5))
+                                Icon(Icons.Rounded.School, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                                Text("Quiz", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
                             }
                         }
                     }
@@ -1374,8 +1671,8 @@ fun DocumentDetailScreen(
                         Surface(
                             onClick = onCompareDocument,
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFF0D9488).copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color(0xFF0D9488).copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("detail_quick_compare_shortcut")
@@ -1385,8 +1682,8 @@ fun DocumentDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(Icons.Rounded.CompareArrows, contentDescription = null, tint = Color(0xFF0D9488), modifier = Modifier.size(16.dp))
-                                Text("Karşılaştır", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF0D9488))
+                                Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                Text("Karşılaştır", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -1400,7 +1697,7 @@ fun DocumentDetailScreen(
                                         Icon(
                                             imageVector = if (showBookmarkedOnly) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                             contentDescription = null,
-                                            tint = Color(0xFFD97706),
+                                            tint = FavoriteGold,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     },
@@ -1411,8 +1708,8 @@ fun DocumentDetailScreen(
                                 Surface(
                                     onClick = onExportBookmarkedPdf,
                                     shape = RoundedCornerShape(10.dp),
-                                    color = Color(0xFFB45309).copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.45f)),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("detail_export_bookmarked_pdf_button")
@@ -1425,14 +1722,14 @@ fun DocumentDetailScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.PictureAsPdf,
                                             contentDescription = "Yer imli sayfaları PDF yap",
-                                            tint = Color(0xFFB45309),
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
                                             text = "Yer İmli PDF",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFB45309)
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
                                         )
                                     }
                                 }
@@ -1462,14 +1759,14 @@ fun DocumentDetailScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 color = when {
                                     isCurrent -> MaterialTheme.colorScheme.primary
-                                    isBookmarked -> Color(0xFFD97706).copy(alpha = 0.14f)
+                                    isBookmarked -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
                                     else -> MaterialTheme.colorScheme.surfaceContainerLow
                                 },
                                 border = BorderStroke(
                                     1.dp,
                                     when {
                                         isCurrent -> MaterialTheme.colorScheme.primary
-                                        isBookmarked -> Color(0xFFD97706).copy(alpha = 0.55f)
+                                        isBookmarked -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
                                         else -> MaterialTheme.colorScheme.outlineVariant
                                     }
                                 ),
@@ -1488,7 +1785,7 @@ fun DocumentDetailScreen(
                                         fontWeight = if (isCurrent || isBookmarked) FontWeight.Bold else FontWeight.Medium,
                                         color = when {
                                             isCurrent -> MaterialTheme.colorScheme.onPrimary
-                                            isBookmarked -> Color(0xFFB45309)
+                                            isBookmarked -> MaterialTheme.colorScheme.onTertiaryContainer
                                             else -> MaterialTheme.colorScheme.onSurface
                                         }
                                     )
@@ -1496,7 +1793,7 @@ fun DocumentDetailScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Bookmark,
                                             contentDescription = "Yer imi",
-                                            tint = if (isCurrent) Color(0xFFFDE68A) else Color(0xFFD97706),
+                                            tint = if (isCurrent) MaterialTheme.colorScheme.onPrimary else FavoriteGold,
                                             modifier = Modifier.size(12.dp)
                                         )
                                     }
@@ -1506,161 +1803,230 @@ fun DocumentDetailScreen(
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            // Continuous Vertical PDF/Word-Style Document Reader
+            // Continuous Vertical PDF/Word-Style Document Reader (+ Two-Pane Inspector on Tablets >= 840dp)
             val displayedPages = remember(pages, validBookmarkedIds, showBookmarkedOnly) {
                 if (showBookmarkedOnly) pages.mapIndexedNotNull { idx, p -> if (p.id in validBookmarkedIds) idx to p else null }
                 else pages.mapIndexed { idx, p -> idx to p }
             }
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("vertical_document_reader")
-                ) {
-                    itemsIndexed(displayedPages, key = { _, pair -> pair.second.id }) { _, (origIdx, page) ->
-                        VerticalDocumentPageCard(
-                            page = page,
-                            pageNumber = origIdx + 1,
-                            totalPages = pages.size,
-                            isFocused = origIdx == currentPageIndex,
-                            isBookmarked = page.id in validBookmarkedIds,
-                            watermarkText = docWithPages.document.watermarkText,
-                            comfortMode = readingComfortMode,
-                            onZoomClick = { readerPageIndex = origIdx },
-                            onAnnotateClick = { onOpenAnnotatePage(page) },
-                            onEditClick = { onEditPage(page) },
-                            onToggleBookmark = { onTogglePageBookmark(page.id) }
-                        )
-                    }
-                    item(key = "doc_end_footer") {
-                        val relatedMatches = remember(docWithPages.document.id, allDocuments) {
-                            RelatedDocumentsHelper.findRelated(docWithPages, allDocuments)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 12.dp),
+                val useTwoPane = shouldUseTwoPaneDetailLayout(maxWidth.value.toInt())
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.45f)
+                            .fillMaxHeight()
+                    ) {
+                        LazyColumn(
+                            state = listState,
+                            userScrollEnabled = zoomedInlinePageIds.isEmpty() && !isInlineTextSelectMode,
+                            contentPadding = PaddingValues(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = 14.dp,
+                                bottom = if (isPageSelectionMode || isInlineTextSelectMode) 128.dp else 14.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("vertical_document_reader")
                         ) {
-                            Text(
-                                text = "Belge sonu • Toplam ${pages.size} sayfa",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (relatedMatches.isNotEmpty()) {
+                            itemsIndexed(displayedPages, key = { _, pair -> pair.second.id }) { _, (origIdx, page) ->
+                                val isSelected = page.id in selectedPageIds
+                                val pageOcrKey = "${page.id}_${page.processedPath}"
+                                val pageOcrResult = inlineOcrCacheByPageKey[pageOcrKey]
+                                val pageSelectableLines = remember(pageOcrResult) {
+                                    buildViewerSelectableLines(pageOcrResult?.layer?.blocks.orEmpty())
+                                }
+                                val pageSearchMatches = remember(pageSelectableLines, ocrSearchQuery) {
+                                    findMatchingLineIndices(pageSelectableLines, ocrSearchQuery)
+                                }
+                                VerticalDocumentPageCard(
+                                    page = page,
+                                    pageNumber = origIdx + 1,
+                                    totalPages = pages.size,
+                                    isFocused = origIdx == currentPageIndex,
+                                    isBookmarked = page.id in validBookmarkedIds,
+                                    isSelectionMode = isPageSelectionMode,
+                                    isSelected = isSelected,
+                                    isTextSelectMode = isInlineTextSelectMode && !isPageSelectionMode,
+                                    selectableLines = pageSelectableLines,
+                                    selectedLineIndices = inlineSelectedLinesByPageId[page.id].orEmpty(),
+                                    searchMatchedLineIndices = pageSearchMatches,
+                                    onToggleTextLine = { lineIdx ->
+                                        val cur = inlineSelectedLinesByPageId[page.id].orEmpty()
+                                        inlineSelectedLinesByPageId[page.id] = if (lineIdx in cur) cur - lineIdx else cur + lineIdx
+                                    },
+                                    onSelectTextLineRange = { range ->
+                                        inlineSelectedLinesByPageId[page.id] = range
+                                    },
+                                    onLongPressSelectText = { hitIdx ->
+                                        isInlineTextSelectMode = true
+                                        inlineSelectedLinesByPageId[page.id] = setOf(hitIdx)
+                                    },
+                                    watermarkText = docWithPages.document.watermarkText,
+                                    comfortMode = readingComfortMode,
+                                    previewFilter = quickPreviewFilters[page.id],
+                                    previewAdjustments = quickPreviewAdjustments[page.id] ?: RealTimeFilterAdjustments(),
+                                    compareEnabled = page.id in comparePageIds,
+                                    splitRatio = splitCompareRatios[page.id] ?: 0.5f,
+                                    onSplitRatioChange = { next ->
+                                        splitCompareRatios = splitCompareRatios + (page.id to next)
+                                    },
+                                    onZoomClick = {
+                                        if (isPageSelectionMode) {
+                                            selectedPageIds = if (isSelected) selectedPageIds - page.id else selectedPageIds + page.id
+                                        } else {
+                                            readerPageIndex = origIdx
+                                        }
+                                    },
+                                    onInlineZoomChanged = { zoomed ->
+                                        zoomedInlinePageIds = if (zoomed) {
+                                            zoomedInlinePageIds + page.id
+                                        } else {
+                                            zoomedInlinePageIds - page.id
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (!isPageSelectionMode) {
+                                            isPageSelectionMode = true
+                                            selectedPageIds = setOf(page.id)
+                                        } else {
+                                            selectedPageIds = if (isSelected) selectedPageIds - page.id else selectedPageIds + page.id
+                                        }
+                                    },
+                                    onAnnotateClick = { onOpenAnnotatePage(page) },
+                                    onEditClick = { onEditPage(page) },
+                                    onToggleBookmark = { onTogglePageBookmark(page.id) }
+                                )
+                            }
+                            item(key = "doc_end_footer") {
+                                val relatedMatches = remember(docWithPages.document.id, allDocuments) {
+                                    RelatedDocumentsHelper.findRelated(docWithPages, allDocuments)
+                                }
                                 Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp, bottom = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "İlişkili Belgeler",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("related_documents_strip")
-                                    ) {
-                                        items(relatedMatches, key = { it.docWithPages.document.id }) { match ->
-                                            val relDoc = match.docWithPages
-                                            val thumbContext = LocalContext.current
-                                            val thumbPath by produceState<String?>(
-                                                initialValue = null,
-                                                relDoc.coverPath
+                                    Text(
+                                        text = "Belge sonu • Toplam ${pages.size} sayfa",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!useTwoPane && relatedMatches.isNotEmpty()) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(horizontal = 2.dp)
                                             ) {
-                                                value = relDoc.coverPath?.let { path ->
-                                                    withContext(Dispatchers.IO) {
-                                                        VaultSecurityManager.resolveReadablePath(thumbContext, path)
-                                                    }
-                                                }
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "İlişkili Belgeler",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
                                             }
-                                            Surface(
-                                                onClick = { onOpenRelatedDocument(relDoc.document.id) },
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = MaterialTheme.colorScheme.surface,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            LazyRow(
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                 modifier = Modifier
-                                                    .width(216.dp)
-                                                    .testTag("related_doc_card_${relDoc.document.id}")
+                                                    .fillMaxWidth()
+                                                    .testTag("related_documents_strip")
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    if (thumbPath != null) {
-                                                        AsyncImage(
-                                                            model = File(thumbPath!!),
-                                                            contentDescription = relDoc.document.title,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier
-                                                                .size(width = 40.dp, height = 52.dp)
-                                                                .clip(RoundedCornerShape(8.dp))
-                                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                        )
-                                                    } else {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(width = 40.dp, height = 52.dp)
-                                                                .clip(RoundedCornerShape(8.dp))
-                                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Description,
-                                                                contentDescription = null,
-                                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                                modifier = Modifier.size(20.dp)
-                                                            )
+                                                items(relatedMatches, key = { it.docWithPages.document.id }) { match ->
+                                                    val relDoc = match.docWithPages
+                                                    val thumbContext = LocalContext.current
+                                                    val thumbPath by produceState<String?>(
+                                                        initialValue = null,
+                                                        relDoc.coverPath
+                                                    ) {
+                                                        value = relDoc.coverPath?.let { path ->
+                                                            withContext(Dispatchers.IO) {
+                                                                VaultSecurityManager.resolveReadablePath(thumbContext, path)
+                                                            }
                                                         }
                                                     }
-                                                    Column(
-                                                        modifier = Modifier.weight(1f),
-                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    Surface(
+                                                        onClick = { onOpenRelatedDocument(relDoc.document.id) },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                        modifier = Modifier
+                                                            .width(216.dp)
+                                                            .testTag("related_doc_card_${relDoc.document.id}")
                                                     ) {
-                                                        Text(
-                                                            text = relDoc.document.title,
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = match.reason,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.primary,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = "${relDoc.pages.size} sayfa",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
+                                                        Row(
+                                                            modifier = Modifier.padding(10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            if (thumbPath != null) {
+                                                                AsyncImage(
+                                                                    model = File(thumbPath!!),
+                                                                    contentDescription = relDoc.document.title,
+                                                                    contentScale = ContentScale.Crop,
+                                                                    modifier = Modifier
+                                                                        .size(width = 40.dp, height = 52.dp)
+                                                                        .clip(RoundedCornerShape(8.dp))
+                                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                                )
+                                                            } else {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(width = 40.dp, height = 52.dp)
+                                                                        .clip(RoundedCornerShape(8.dp))
+                                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.Description,
+                                                                        contentDescription = null,
+                                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                        modifier = Modifier.size(20.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = relDoc.document.title,
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = match.reason,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.primary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = "${relDoc.pages.size} sayfa",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1669,31 +2035,182 @@ fun DocumentDetailScreen(
                                 }
                             }
                         }
-                    }
-                }
 
-                // Floating Page Counter Pill (PDF reader style)
-                if (pages.size > 1) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.84f),
-                        shape = RoundedCornerShape(20.dp),
-                        shadowElevation = 3.dp,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 12.dp, end = 16.dp)
-                    ) {
-                        Text(
-                            text = "${currentPageIndex + 1} / ${pages.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        // Floating Page Counter Pill (PDF reader style)
+                        if (pages.size > 1) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.84f),
+                                shape = RoundedCornerShape(20.dp),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 12.dp, end = 16.dp)
+                            ) {
+                                Text(
+                                    text = "${currentPageIndex + 1} / ${pages.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        if (isPageSelectionMode) {
+                            DetailBatchPageToolbar(
+                                selectedCount = selectedPageIds.size,
+                                totalPages = pages.size,
+                                onSelectAllToggle = {
+                                    selectedPageIds = if (selectedPageIds.size == pages.size) {
+                                        emptySet()
+                                    } else {
+                                        pages.map { it.id }.toSet()
+                                    }
+                                },
+                                onRotateSelected = {
+                                    val chosen = pages.filter { it.id in selectedPageIds }
+                                    if (chosen.isNotEmpty()) {
+                                        onRotatePagesBatch(chosen)
+                                        isPageSelectionMode = false
+                                        selectedPageIds = emptySet()
+                                    }
+                                },
+                                onShareSelectedPdf = {
+                                    val orderedIds = pages.filter { it.id in selectedPageIds }.map { it.id }
+                                    if (orderedIds.isNotEmpty()) {
+                                        onExportSelectedPagesPdf(orderedIds)
+                                        isPageSelectionMode = false
+                                        selectedPageIds = emptySet()
+                                    }
+                                },
+                                onSplitSelectedPages = {
+                                    if (selectedPageIds.size in 1 until pages.size) {
+                                        showBatchSplitDialog = true
+                                    }
+                                },
+                                onDeleteSelected = {
+                                    if (selectedPageIds.isNotEmpty()) {
+                                        showBatchDeletePagesConfirm = true
+                                    }
+                                },
+                                onClose = {
+                                    isPageSelectionMode = false
+                                    selectedPageIds = emptySet()
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+
+                        val inlineActivePage = pages.getOrNull(currentPageIndex)
+                        val inlineActiveKey = inlineActivePage?.let { "${it.id}_${it.processedPath}" }
+                        val inlineActiveOcr = inlineActiveKey?.let { inlineOcrCacheByPageKey[it] }
+                        val inlineActiveLines = remember(inlineActiveOcr) {
+                            buildViewerSelectableLines(inlineActiveOcr?.layer?.blocks.orEmpty())
+                        }
+                        val inlineActiveSelected = inlineActivePage?.let { inlineSelectedLinesByPageId[it.id] }.orEmpty()
+                        val inlineDetectedEntities = remember(inlineActiveLines, inlineActiveSelected) {
+                            val entitySourceText = if (inlineActiveSelected.isNotEmpty()) {
+                                formatSelectedLinesForCopy(inlineActiveLines, inlineActiveSelected)
+                            } else {
+                                inlineActiveLines.joinToString("\n") { it.text }
+                            }
+                            extractViewerEntities(entitySourceText)
+                        }
+                        val isInlineExtractingActive = inlineActiveKey != null && inlineExtractingKeys[inlineActiveKey] == true
+                        ViewerTextSelectionActionBar(
+                            visible = isInlineTextSelectMode && !isPageSelectionMode,
+                            isExtracting = isInlineExtractingActive,
+                            totalLineCount = inlineActiveLines.size,
+                            selectedLineCount = inlineActiveSelected.size,
+                            detectedEntities = inlineDetectedEntities,
+                            onCopySelected = {
+                                val textToCopy = formatSelectedLinesForCopy(
+                                    lines = inlineActiveLines,
+                                    selectedIndices = inlineActiveSelected
+                                )
+                                if (textToCopy.isNotBlank()) {
+                                    scope.launch {
+                                        safeCopyPlainText(
+                                            context = detailContext,
+                                            clipboard = clipboard,
+                                            label = "Seçilen Belge Metni",
+                                            text = textToCopy,
+                                            source = "Belge Görüntüleyici Metin Seçimi",
+                                            onSuccess = {
+                                                Toast.makeText(detailContext, "Seçilen metin panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            onSelectAll = {
+                                val targetId = inlineActivePage?.id ?: return@ViewerTextSelectionActionBar
+                                inlineSelectedLinesByPageId[targetId] = inlineActiveLines.map { it.index }.toSet()
+                            },
+                            onClearOrClose = {
+                                val targetId = inlineActivePage?.id
+                                if (targetId != null && inlineActiveSelected.isNotEmpty()) {
+                                    inlineSelectedLinesByPageId.remove(targetId)
+                                } else {
+                                    isInlineTextSelectMode = false
+                                }
+                            },
+                            darkHud = false,
+                            testTagPrefix = "detail_text_select",
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+
+                    if (useTwoPane) {
+                        DetailInspectorSidePane(
+                            docWithPages = docWithPages,
+                            currentPage = currentPage,
+                            currentPageIndex = currentPageIndex,
+                            workflowStatus = workflowStatus,
+                            isInlineOcrBusy = isInlineOcrBusy,
+                            isBookmarked = currentPage?.id in validBookmarkedIds,
+                            allDocuments = allDocuments,
+                            onToggleBookmark = { currentPage?.let { onTogglePageBookmark(it.id) } },
+                            onRunInlinePageOcr = onRunInlinePageOcr,
+                            onCopyOcrText = {
+                                val txt = docWithPages.document.extractedText.trim()
+                                if (txt.isNotEmpty()) {
+                                    scope.launch {
+                                        safeCopyPlainText(
+                                            context = detailContext,
+                                            clipboard = clipboard,
+                                            label = "OCR Metni",
+                                            text = txt,
+                                            source = "Belge Okuyucu OCR Kopyalama",
+                                            onSuccess = {
+                                                Toast.makeText(detailContext, "OCR metni panoya kopyalandı", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            onToggleOcrSearch = { showOcrSearchBar = true },
+                            onRotatePage = onRotatePage,
+                            onEditPage = onEditPage,
+                            onAnnotatePage = onOpenAnnotatePage,
+                            onSignPage = onOpenSignaturePlacement,
+                            onCleanShadows = onCleanPageShadows,
+                            onOpenNotesSheet = { showNotesSheet = true },
+                            onOpenMetadataDialog = { showQuickMetadataDialog = true },
+                            onOpenRelatedDocument = onOpenRelatedDocument,
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 300.dp, max = 400.dp)
                         )
                     }
                 }
             }
 
-            // Inline Active-Page Management Strip + Auto-Scrolling Thumbnail Quick-Jump Strip
+            // Real-time GPU Enhancement Filter Strip + Inline Active-Page Management Strip + Thumbnail Quick-Jump Strip
             if (pages.isNotEmpty()) {
                 val stripListState = rememberLazyListState()
                 LaunchedEffect(currentPageIndex) {
@@ -1702,6 +2219,161 @@ fun DocumentDetailScreen(
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val activeDetailPage = currentPage
+                val activeSavedFilter = parseScanFilterName(activeDetailPage?.filterName)
+                val activePreviewFilter = activeDetailPage?.let { quickPreviewFilters[it.id] }
+                val activeAdjustments = activeDetailPage?.let { quickPreviewAdjustments[it.id] } ?: RealTimeFilterAdjustments()
+                val activeSelectedFilter = activePreviewFilter ?: activeSavedFilter
+                val activeHasPendingChange = (activePreviewFilter != null && activePreviewFilter != activeSavedFilter) || !activeAdjustments.isDefault
+                val activeThumbPath by produceState<String?>(initialValue = null, activeDetailPage?.processedPath) {
+                    val path = activeDetailPage?.processedPath
+                    value = if (path != null) {
+                        withContext(Dispatchers.IO) {
+                            VaultSecurityManager.resolveReadablePath(detailContext, path)
+                        }
+                    } else null
+                }
+                val validPageIds = remember(pages) { pages.map { it.id }.toSet() }
+                val canUndoFilter = lastCommittedFilterUndo?.isValidFor(docWithPages.document.id, validPageIds) == true
+                val handleCommitFilter: (ScanFilter, RealTimeFilterAdjustments, Long?) -> Unit = { chosen, adj, targetPageId ->
+                    val prevMap = if (targetPageId != null) {
+                        pages.firstOrNull { it.id == targetPageId }?.let {
+                            mapOf(
+                                it.id to SavedPageFilterState(
+                                    filter = parseScanFilterName(it.filterName),
+                                    brightness = it.brightness,
+                                    contrast = it.contrast
+                                )
+                            )
+                        }.orEmpty()
+                    } else {
+                        pages.associate {
+                            it.id to SavedPageFilterState(
+                                filter = parseScanFilterName(it.filterName),
+                                brightness = it.brightness,
+                                contrast = it.contrast
+                            )
+                        }
+                    }
+                    lastCommittedFilterUndo = FilterUndoSnapshot(
+                        documentId = docWithPages.document.id,
+                        targetPageId = targetPageId,
+                        previousStateByPageId = prevMap
+                    )
+                    if (targetPageId != null) {
+                        quickPreviewFilters = quickPreviewFilters - targetPageId
+                        quickPreviewAdjustments = quickPreviewAdjustments - targetPageId
+                        comparePageIds = comparePageIds - targetPageId
+                    } else {
+                        quickPreviewFilters = emptyMap()
+                        quickPreviewAdjustments = emptyMap()
+                        comparePageIds = emptySet()
+                    }
+                    val safeAdj = adj.clamped()
+                    onApplyFilterToAllPages(
+                        chosen,
+                        safeAdj.brightness,
+                        safeAdj.contrast,
+                        shouldEnableShadowCleanupForQuickFilter(chosen),
+                        1f,
+                        safeAdj.thresholdBias,
+                        targetPageId
+                    )
+                }
+                val handleUndoLastFilter: () -> Unit = {
+                    val snapshot = lastCommittedFilterUndo
+                    if (snapshot != null && snapshot.isValidFor(docWithPages.document.id, validPageIds)) {
+                        lastCommittedFilterUndo = null
+                        val entriesToRestore = snapshot.entriesFor(validPageIds)
+                        if (entriesToRestore.isNotEmpty()) {
+                            onRestorePageFilterSnapshots(entriesToRestore)
+                        }
+                    }
+                }
+                if (activeDetailPage != null && !isPageSelectionMode) {
+                    RealTimeFilterStrip(
+                        selectedFilter = activeSelectedFilter,
+                        onSelectFilter = { chosen ->
+                            quickPreviewFilters = if (chosen == activeSavedFilter) {
+                                quickPreviewFilters - activeDetailPage.id
+                            } else {
+                                quickPreviewFilters + (activeDetailPage.id to chosen)
+                            }
+                        },
+                        thumbnailPath = activeThumbPath,
+                        adjustments = activeAdjustments,
+                        showAdjustmentsPanel = showQuickSlidersPanel,
+                        onToggleAdjustmentsPanel = { showQuickSlidersPanel = !showQuickSlidersPanel },
+                        onAdjustmentsChange = { next ->
+                            quickPreviewAdjustments = if (next.isDefault) {
+                                quickPreviewAdjustments - activeDetailPage.id
+                            } else {
+                                quickPreviewAdjustments + (activeDetailPage.id to next)
+                            }
+                        },
+                        compareEnabled = activeDetailPage.id in comparePageIds,
+                        onToggleCompare = {
+                            comparePageIds = if (activeDetailPage.id in comparePageIds) {
+                                comparePageIds - activeDetailPage.id
+                            } else {
+                                comparePageIds + activeDetailPage.id
+                            }
+                        },
+                        hasPendingChange = activeHasPendingChange,
+                        totalPageCount = pages.size,
+                        isApplying = isApplyingFilter,
+                        applyingProgressLabel = filterProgressLabel,
+                        canUndoLastFilter = canUndoFilter,
+                        onUndoLastFilter = handleUndoLastFilter,
+                        onApplyCurrentPage = {
+                            handleCommitFilter(activeSelectedFilter, activeAdjustments, activeDetailPage.id)
+                        },
+                        onApplyAllPages = if (pages.size > 1) {
+                            { handleCommitFilter(activeSelectedFilter, activeAdjustments, null) }
+                        } else null,
+                        onResetPreview = {
+                            quickPreviewFilters = quickPreviewFilters - activeDetailPage.id
+                            quickPreviewAdjustments = quickPreviewAdjustments - activeDetailPage.id
+                            comparePageIds = comparePageIds - activeDetailPage.id
+                        },
+                        onOpenAdvanced = {
+                            batchFilterInitialAllPages = false
+                            showBatchFilterSheet = true
+                        },
+                        customPresets = settings.customEnhancePresets,
+                        onApplyCustomPreset = { preset ->
+                            val presetFilter = preset.filter
+                            val presetAdj = RealTimeFilterAdjustments(
+                                brightness = preset.brightness,
+                                contrast = preset.contrast,
+                                thresholdBias = preset.thresholdBias
+                            ).clamped()
+                            quickPreviewFilters = if (presetFilter == activeSavedFilter) {
+                                quickPreviewFilters - activeDetailPage.id
+                            } else {
+                                quickPreviewFilters + (activeDetailPage.id to presetFilter)
+                            }
+                            quickPreviewAdjustments = if (presetAdj.isDefault) {
+                                quickPreviewAdjustments - activeDetailPage.id
+                            } else {
+                                quickPreviewAdjustments + (activeDetailPage.id to presetAdj)
+                            }
+                        },
+                        onSaveCustomPreset = { name, filter, adj ->
+                            val safeAdj = adj.clamped()
+                            onSaveCustomPreset(
+                                name,
+                                filter,
+                                safeAdj.brightness,
+                                safeAdj.contrast,
+                                shouldEnableShadowCleanupForQuickFilter(filter),
+                                safeAdj.thresholdBias
+                            )
+                        },
+                        testTagPrefix = "detail_realtime_filter"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1757,6 +2429,19 @@ fun DocumentDetailScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
+                            onClick = {
+                                batchFilterInitialAllPages = false
+                                showBatchFilterSheet = true
+                            },
+                            modifier = Modifier.testTag("detail_page_filter_inline_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = "Filtre ve gölge uygula",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(
                             onClick = { currentPage?.let(onOpenOcrForPage) },
                             modifier = Modifier.testTag("detail_page_ocr_inline_button")
                         ) {
@@ -1771,7 +2456,7 @@ fun DocumentDetailScreen(
                             modifier = Modifier.testTag("detail_page_rotate_inline_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.RotateRight,
+                                imageVector = Icons.AutoMirrored.Rounded.RotateRight,
                                 contentDescription = "Bu sayfayı 90° döndür",
                                 modifier = Modifier.size(20.dp)
                             )
@@ -1885,12 +2570,123 @@ fun DocumentDetailScreen(
 
     // Full-screen swipeable multi-page reader with pinch-to-zoom, reading comfort filter & OCR drawer
     readerPageIndex?.let { startIdx ->
+        val validPageIds = remember(pages) { pages.map { it.id }.toSet() }
+        val canUndoFilter = lastCommittedFilterUndo?.isValidFor(docWithPages.document.id, validPageIds) == true
         FullscreenSwipeReaderDialog(
             pages = pages,
             initialPageIndex = startIdx,
             extractedText = docWithPages.document.extractedText,
             initialComfortMode = readingComfortMode,
             onComfortModeChange = { readingComfortMode = it },
+            searchQuery = ocrSearchQuery,
+            previewFilters = quickPreviewFilters,
+            previewAdjustments = quickPreviewAdjustments,
+            onPreviewFilterChange = { pageId, filter ->
+                quickPreviewFilters = if (filter == null) {
+                    quickPreviewFilters - pageId
+                } else {
+                    quickPreviewFilters + (pageId to filter)
+                }
+            },
+            onPreviewAdjustmentsChange = { pageId, adj ->
+                quickPreviewAdjustments = if (adj == null || adj.isDefault) {
+                    quickPreviewAdjustments - pageId
+                } else {
+                    quickPreviewAdjustments + (pageId to adj)
+                }
+            },
+            onCommitFilter = { filter, adj, targetPageId ->
+                val prevMap = if (targetPageId != null) {
+                    pages.firstOrNull { it.id == targetPageId }?.let {
+                        mapOf(
+                            it.id to SavedPageFilterState(
+                                filter = parseScanFilterName(it.filterName),
+                                brightness = it.brightness,
+                                contrast = it.contrast
+                            )
+                        )
+                    }.orEmpty()
+                } else {
+                    pages.associate {
+                        it.id to SavedPageFilterState(
+                            filter = parseScanFilterName(it.filterName),
+                            brightness = it.brightness,
+                            contrast = it.contrast
+                        )
+                    }
+                }
+                lastCommittedFilterUndo = FilterUndoSnapshot(
+                    documentId = docWithPages.document.id,
+                    targetPageId = targetPageId,
+                    previousStateByPageId = prevMap
+                )
+                if (targetPageId != null) {
+                    quickPreviewFilters = quickPreviewFilters - targetPageId
+                    quickPreviewAdjustments = quickPreviewAdjustments - targetPageId
+                    comparePageIds = comparePageIds - targetPageId
+                } else {
+                    quickPreviewFilters = emptyMap()
+                    quickPreviewAdjustments = emptyMap()
+                    comparePageIds = emptySet()
+                }
+                val safeAdj = adj.clamped()
+                onApplyFilterToAllPages(
+                    filter,
+                    safeAdj.brightness,
+                    safeAdj.contrast,
+                    shouldEnableShadowCleanupForQuickFilter(filter),
+                    1f,
+                    safeAdj.thresholdBias,
+                    targetPageId
+                )
+            },
+            isApplyingFilter = isApplyingFilter,
+            applyingProgressLabel = filterProgressLabel,
+            canUndoLastFilter = canUndoFilter,
+            onUndoLastFilter = {
+                val snapshot = lastCommittedFilterUndo
+                if (snapshot != null && snapshot.isValidFor(docWithPages.document.id, validPageIds)) {
+                    lastCommittedFilterUndo = null
+                    val entriesToRestore = snapshot.entriesFor(validPageIds)
+                    if (entriesToRestore.isNotEmpty()) {
+                        onRestorePageFilterSnapshots(entriesToRestore)
+                    }
+                }
+            },
+            customPresets = settings.customEnhancePresets,
+            onApplyCustomPreset = { pageId, preset ->
+                val savedFilter = parseScanFilterName(pages.firstOrNull { it.id == pageId }?.filterName)
+                val presetFilter = preset.filter
+                val presetAdj = RealTimeFilterAdjustments(
+                    brightness = preset.brightness,
+                    contrast = preset.contrast,
+                    thresholdBias = preset.thresholdBias
+                ).clamped()
+                quickPreviewFilters = if (presetFilter == savedFilter) {
+                    quickPreviewFilters - pageId
+                } else {
+                    quickPreviewFilters + (pageId to presetFilter)
+                }
+                quickPreviewAdjustments = if (presetAdj.isDefault) {
+                    quickPreviewAdjustments - pageId
+                } else {
+                    quickPreviewAdjustments + (pageId to presetAdj)
+                }
+            },
+            onSaveCustomPreset = { name, filter, adj ->
+                val safeAdj = adj.clamped()
+                onSaveCustomPreset(
+                    name,
+                    filter,
+                    safeAdj.brightness,
+                    safeAdj.contrast,
+                    shouldEnableShadowCleanupForQuickFilter(filter),
+                    safeAdj.thresholdBias
+                )
+            },
+            onAutoExtractedPageText = { _, pageNum, plainText ->
+                onAutoExtractedPageText(pageNum, plainText)
+            },
             onDismiss = { readerPageIndex = null }
         )
     }
@@ -2016,8 +2812,11 @@ fun DocumentDetailScreen(
                 Surface(
                     onClick = {
                         showAddSheet = false
-                        galleryPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        safeLaunchActivityResult(
+                            context = detailContext,
+                            launcher = galleryPicker,
+                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            source = "Belge Detay Görsel Ekle"
                         )
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -2036,7 +2835,12 @@ fun DocumentDetailScreen(
                 Surface(
                     onClick = {
                         showAddSheet = false
-                        pdfAppendLauncher.launch(arrayOf("application/pdf"))
+                        safeLaunchActivityResult(
+                            context = detailContext,
+                            launcher = pdfAppendLauncher,
+                            input = arrayOf("application/pdf"),
+                            source = "Belge Detay PDF Ekle"
+                        )
                     },
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -2058,6 +2862,13 @@ fun DocumentDetailScreen(
 
     // Reorder Pages Sheet
     if (showReorderSheet) {
+        var selectedPageIds by remember(pages) { mutableStateOf(emptySet<Long>()) }
+        var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+        val selectedPages = remember(pages, selectedPageIds) {
+            pages.filter { it.id in selectedPageIds }
+        }
+        val allSelected = pages.isNotEmpty() && selectedPageIds.size == pages.size
+
         ModalBottomSheet(onDismissRequest = { showReorderSheet = false }) {
             Column(
                 modifier = Modifier
@@ -2065,24 +2876,89 @@ fun DocumentDetailScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
-                Text("Sayfa Sırasını Düzenle", style = MaterialTheme.typography.titleLarge)
-                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sayfa Sırasını Düzenle", style = MaterialTheme.typography.titleLarge)
+                    TextButton(
+                        onClick = {
+                            selectedPageIds = if (allSelected) emptySet() else pages.map { it.id }.toSet()
+                        },
+                        modifier = Modifier.testTag("detail_reorder_select_all")
+                    ) {
+                        Text(if (allSelected) "Temizle" else "Tümünü Seç")
+                    }
+                }
+                if (selectedPages.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${selectedPages.size} seçili",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                onRotatePagesBatch(selectedPages)
+                                selectedPageIds = emptySet()
+                            },
+                            modifier = Modifier.testTag("detail_reorder_batch_rotate")
+                        ) {
+                            Text("+90° Döndür")
+                        }
+                        TextButton(
+                            onClick = { showBatchDeleteConfirm = true },
+                            modifier = Modifier.testTag("detail_reorder_batch_delete")
+                        ) {
+                            Text("Sil", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.height(320.dp)
                 ) {
                     itemsIndexed(pages, key = { _, p -> p.id }) { idx, page ->
+                        val isSelected = page.id in selectedPageIds
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            color = MaterialTheme.colorScheme.surface
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            }
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
+                                    .padding(horizontal = 6.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked ->
+                                        selectedPageIds = if (checked) {
+                                            selectedPageIds + page.id
+                                        } else {
+                                            selectedPageIds - page.id
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("detail_reorder_checkbox_${idx + 1}")
+                                )
                                 val itemContext = LocalContext.current
                                 val thumbPath by produceState<String?>(initialValue = null, page.processedPath) {
                                     value = withContext(Dispatchers.IO) {
@@ -2131,131 +3007,46 @@ fun DocumentDetailScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+
+        if (showBatchDeleteConfirm && selectedPages.isNotEmpty()) {
+            val count = selectedPages.size
+            AlertDialog(
+                onDismissRequest = { showBatchDeleteConfirm = false },
+                title = { Text("Seçili sayfaları sil?") },
+                text = { Text("$count sayfa bu belgeden kalıcı olarak kaldırılacak.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onDeletePagesBatch(selectedPages)
+                            selectedPageIds = emptySet()
+                            showBatchDeleteConfirm = false
+                        }
+                    ) {
+                        Text("Sil", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("İptal") }
+                }
+            )
+        }
     }
 
     // AI Summary Sheet
     if (showSummarySheet) {
-        ModalBottomSheet(
-            onDismissRequest = {
+        DocumentAiSummarySheet(
+            documentTitle = docWithPages.document.title,
+            summaryState = summaryState,
+            onApplySuggestedTitle = { suggestedTitle ->
+                onRename(suggestedTitle)
+                showSummarySheet = false
+                onDismissAiSummary()
+            },
+            onDismiss = {
                 showSummarySheet = false
                 onDismissAiSummary()
             }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Yapay Zeka Belge Özeti", style = MaterialTheme.typography.titleLarge)
-                }
-
-                when (summaryState) {
-                    AiSummaryUiState.Idle, AiSummaryUiState.Loading -> {
-                        Row(
-                            modifier = Modifier.padding(vertical = 24.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("Belge içeriği analiz ediliyor…", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    is AiSummaryUiState.Error -> {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = summaryState.message,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
-                    is AiSummaryUiState.Success -> {
-                        val s = summaryState.summary
-                        if (s.title.isNotBlank()) {
-                            Text(
-                                text = s.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        if (s.detectedDate.isNotBlank() || s.detectedAmount.isNotBlank()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (s.detectedDate.isNotBlank()) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Tarih: ${s.detectedDate}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                if (s.detectedAmount.isNotBlank()) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Tutar: ${s.detectedAmount}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Text(text = s.summary, style = MaterialTheme.typography.bodyMedium)
-                        if (s.keyPoints.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                s.keyPoints.forEach { point ->
-                                    Text(
-                                        text = "• $point",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                        if (s.title.isNotBlank() && s.title != docWithPages.document.title) {
-                            TextButton(
-                                onClick = {
-                                    onRename(s.title)
-                                    showSummarySheet = false
-                                    onDismissAiSummary()
-                                }
-                            ) {
-                                Text("Önerilen başlığı uygula: \"${s.title}\"")
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-        }
+        )
     }
     // Watermark Dialog
     if (showWatermarkDialog) {
@@ -2388,7 +3179,12 @@ fun DocumentDetailScreen(
                     category,
                     opts.filenameTemplate
                 )
-                createPdfLauncher.launch("$exportName.pdf")
+                safeLaunchActivityResult(
+                    context = detailContext,
+                    launcher = createPdfLauncher,
+                    input = "$exportName.pdf",
+                    source = "Belge Detay PDF Kaydet"
+                )
             },
             onShare = { opts ->
                 activePdfOptions = opts
@@ -2397,6 +3193,9 @@ fun DocumentDetailScreen(
             },
             onDismiss = { showPdfExportSheet = false },
             hasOcrText = docWithPages.document.extractedText.isNotBlank(),
+            savedProfiles = settings.savedPdfProfiles,
+            onSaveCustomProfile = onSaveCustomPdfProfile,
+            onDeleteCustomProfile = onDeleteCustomPdfProfile,
             onRunBatchOcr = {
                 showPdfExportSheet = false
                 onBatchOcrDocument()
@@ -2425,9 +3224,12 @@ fun DocumentDetailScreen(
     if (showBatchFilterSheet) {
         BatchFilterBottomSheet(
             pageCount = pages.size,
-            onApply = { filter, brightness, contrast ->
+            currentPage = currentPage,
+            initialApplyToAllPages = batchFilterInitialAllPages,
+            customPresets = settings.customEnhancePresets,
+            onApply = { filter, brightness, contrast, cleanShadows, shadowStrength, thresholdBias, targetPageId ->
                 showBatchFilterSheet = false
-                onApplyFilterToAllPages(filter, brightness, contrast)
+                onApplyFilterToAllPages(filter, brightness, contrast, cleanShadows, shadowStrength, thresholdBias, targetPageId)
             },
             onDismiss = { showBatchFilterSheet = false }
         )
@@ -2435,117 +3237,20 @@ fun DocumentDetailScreen(
 
     // Document Notes & Saved OCR Text Sheet
     if (showNotesSheet) {
-        var noteDraft by remember(docWithPages.document.extractedText) {
-            mutableStateOf(docWithPages.document.extractedText)
-        }
-        ModalBottomSheet(
-            onDismissRequest = { showNotesSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.NoteAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Belge Notları / OCR Metni", style = MaterialTheme.typography.titleLarge)
-                    }
-                    if (noteDraft.isNotBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(noteDraft))
-                                    Toast.makeText(detailContext, "Metin kopyalandı", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.testTag("doc_notes_copy_button")
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Metni kopyala")
-                            }
-                            IconButton(
-                                onClick = {
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, docWithPages.document.title)
-                                        putExtra(Intent.EXTRA_TEXT, noteDraft)
-                                    }
-                                    detailContext.startActivity(Intent.createChooser(sendIntent, "Metni Paylaş"))
-                                },
-                                modifier = Modifier.testTag("doc_notes_share_button")
-                            ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Metni paylaş")
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = noteDraft,
-                    onValueChange = { noteDraft = it },
-                    placeholder = { Text("Bu belgeye ait notlar veya OCR metni…") },
-                    minLines = 5,
-                    maxLines = 10,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("doc_notes_input")
-                )
-
-                Text(
-                    text = "Kaydedilen notlar ve OCR metinleri ana ekran ile Dosyalar aramasında otomatik taranır.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (currentPage != null) {
-                    TextButton(
-                        onClick = {
-                            showNotesSheet = false
-                            onOpenOcrForPage(currentPage)
-                        },
-                        modifier = Modifier.testTag("doc_notes_rescan_page_ocr_button")
-                    ) {
-                        Icon(Icons.Rounded.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Aktif Sayfayı OCR ile Yeniden Tara")
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TextButton(
-                        onClick = { showNotesSheet = false },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("İptal") }
-                    Button(
-                        onClick = {
-                            onUpdateNotes(noteDraft)
-                            showNotesSheet = false
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("doc_notes_save_button")
-                    ) { Text("Kaydet") }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-        }
+        DocumentNotesBottomSheet(
+            documentTitle = docWithPages.document.title,
+            initialNotes = docWithPages.document.extractedText,
+            currentPage = currentPage,
+            onSaveNotes = { updated ->
+                onUpdateNotes(updated)
+                showNotesSheet = false
+            },
+            onRescanPageOcr = { targetPage ->
+                showNotesSheet = false
+                onOpenOcrForPage(targetPage)
+            },
+            onDismiss = { showNotesSheet = false }
+        )
     }
 
     // Custom Tags Dialog
@@ -2566,8 +3271,18 @@ fun DocumentDetailScreen(
             initialTags = docWithPages.document.tagList,
             initialNotes = docWithPages.document.extractedText,
             onCopyNotes = { text ->
-                clipboard.setText(AnnotatedString(text))
-                Toast.makeText(detailContext, "Not/OCR metni kopyalandı", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    safeCopyPlainText(
+                        context = detailContext,
+                        clipboard = clipboard,
+                        label = "Not/OCR Metni",
+                        text = text,
+                        source = "Hızlı Not Kopyalama",
+                        onSuccess = {
+                            Toast.makeText(detailContext, "Not/OCR metni kopyalandı", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
             },
             onSave = { cat, tags, notes ->
                 onChangeCategory(cat)
@@ -2594,94 +3309,94 @@ fun DocumentDetailScreen(
         )
     }
 
+    if (showBatchDeletePagesConfirm && selectedPageIds.isNotEmpty()) {
+        val countToDelete = selectedPageIds.size
+        AlertDialog(
+            onDismissRequest = { showBatchDeletePagesConfirm = false },
+            title = { Text("$countToDelete Sayfa Silinsin mi?") },
+            text = {
+                Text(
+                    if (countToDelete >= pages.size) {
+                        "Tüm sayfalar seçili olduğu için bu işlem belgeyi de kaldırır."
+                    } else {
+                        "Seçili $countToDelete sayfa belgeden kalıcı olarak silinecek."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val chosen = pages.filter { it.id in selectedPageIds }
+                        showBatchDeletePagesConfirm = false
+                        isPageSelectionMode = false
+                        selectedPageIds = emptySet()
+                        if (chosen.isNotEmpty()) onDeletePagesBatch(chosen)
+                    },
+                    modifier = Modifier.testTag("detail_batch_delete_confirm_btn")
+                ) {
+                    Text(stringResource(R.string.detail_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeletePagesConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    if (showBatchSplitDialog && selectedPageIds.isNotEmpty()) {
+        var splitTitle by remember(docWithPages.document.title) {
+            mutableStateOf("${docWithPages.document.title} (Bölünmüş)")
+        }
+        AlertDialog(
+            onDismissRequest = { showBatchSplitDialog = false },
+            title = { Text("${selectedPageIds.size} Sayfayı Yeni Belgeye Ayır") },
+            text = {
+                OutlinedTextField(
+                    value = splitTitle,
+                    onValueChange = { splitTitle = it.take(80) },
+                    label = { Text("Yeni belge başlığı") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_batch_split_title_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val orderedIds = pages.filter { it.id in selectedPageIds }.map { it.id }
+                        showBatchSplitDialog = false
+                        isPageSelectionMode = false
+                        selectedPageIds = emptySet()
+                        if (orderedIds.isNotEmpty()) {
+                            onSplitSelectedPages(orderedIds, splitTitle)
+                        }
+                    },
+                    enabled = splitTitle.isNotBlank(),
+                    modifier = Modifier.testTag("detail_batch_split_confirm_btn")
+                ) {
+                    Text("Ayır")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchSplitDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
     // AI Receipt Extraction Sheet
     if (showReceiptSheet) {
-        ModalBottomSheet(
-            onDismissRequest = {
+        DocumentReceiptAnalysisSheet(
+            receiptState = receiptState,
+            onDismiss = {
                 showReceiptSheet = false
                 onDismissReceiptState()
             }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Fiş / Fatura Yapay Zeka Analizi", style = MaterialTheme.typography.titleLarge)
-                }
-
-                when (receiptState) {
-                    ReceiptAnalyzeUiState.Idle, is ReceiptAnalyzeUiState.Loading -> {
-                        Row(
-                            modifier = Modifier.padding(vertical = 24.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("Tutar, KDV ve tarih çıkarılıyor…", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    is ReceiptAnalyzeUiState.Error -> {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = receiptState.message,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    }
-                    is ReceiptAnalyzeUiState.Success -> {
-                        val r = receiptState.data
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                ReceiptFieldRow("Satıcı / Firma", r.merchant.ifBlank { "—" })
-                                ReceiptFieldRow("Tarih", r.dateText.ifBlank { "—" })
-                                ReceiptFieldRow("KDV", if (r.vatAmount.isNotBlank()) "${r.vatAmount} ${r.currency}" else "—")
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                ReceiptFieldRow(
-                                    label = "Toplam Tutar",
-                                    value = if (r.totalAmount.isNotBlank()) "${r.totalAmount} ${r.currency}" else "—",
-                                    emphasized = true
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Bu bilgiler belgeye kaydedildi ve Araçlar > Fiş Raporu bölümüne eklendi.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                Button(
-                    onClick = {
-                        showReceiptSheet = false
-                        onDismissReceiptState()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) { Text("Tamam") }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-        }
+        )
     }
 
     if (showOfficialStampSheet && currentPage != null) {
@@ -2720,779 +3435,49 @@ fun DocumentDetailScreen(
     }
 
     if (qualityAuditState.isRunning || qualityAuditState.result != null || !qualityAuditState.errorMessage.isNullOrBlank()) {
-        ModalBottomSheet(
-            onDismissRequest = onClearQualityAudit,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = "Tarama Kalitesi & Belge Kontrolü",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                when {
-                    qualityAuditState.isRunning -> {
-                        Row(
-                            modifier = Modifier.padding(vertical = 24.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                            Text("Sayfa netliği, kontrast, ışık ve arşiv eksikleri denetleniyor…")
-                        }
-                    }
-                    !qualityAuditState.errorMessage.isNullOrBlank() -> {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = qualityAuditState.errorMessage,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    }
-                    qualityAuditState.result != null -> {
-                        val res = qualityAuditState.result
-                        val sevColor = when (res.severity) {
-                            QualityAuditSeverity.PASS -> Color(0xFF15803D)
-                            QualityAuditSeverity.WARN -> Color(0xFFD97706)
-                            QualityAuditSeverity.FAIL -> Color(0xFFDC2626)
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = sevColor.copy(alpha = 0.09f),
-                            border = BorderStroke(1.dp, sevColor.copy(alpha = 0.30f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quality_audit_summary_card")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = sevColor
-                                ) {
-                                    Text(
-                                        text = "${res.overallScore}/100",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = res.severity.label,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = sevColor
-                                    )
-                                    Text(
-                                        text = "${res.pageMetrics.size} sayfa analiz edildi",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            AuditReadinessChip("OCR Metni", res.hasOcrText)
-                            AuditReadinessChip("Durum Etiketi", res.hasWorkflowStatus)
-                            AuditReadinessChip("Etiket / Hatırlatma", res.hasTagsOrReminder)
-                        }
-
-                        if (!res.hasOcrText && pages.isNotEmpty()) {
-                            Button(
-                                onClick = {
-                                    onClearQualityAudit()
-                                    onBatchOcrDocument()
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("quality_audit_run_ocr_button")
-                            ) {
-                                Icon(Icons.Rounded.TextFields, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Eksik OCR Taramasını Başlat")
-                            }
-                        }
-
-                        if (res.recommendations.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Öneriler & Kontroller",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    res.recommendations.forEach { rec ->
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("•", fontWeight = FontWeight.Bold, color = sevColor)
-                                            Text(rec, style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        res.pageMetrics.forEach { pm ->
-                            val pmColor = when (pm.severity) {
-                                QualityAuditSeverity.PASS -> Color(0xFF15803D)
-                                QualityAuditSeverity.WARN -> Color(0xFFD97706)
-                                QualityAuditSeverity.FAIL -> Color(0xFFDC2626)
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("quality_audit_page_${pm.pageNumber}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Sayfa ${pm.pageNumber} (${pm.widthPx}×${pm.heightPx} px)",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = pm.severity.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = pmColor
-                                        )
-                                    }
-                                    Text(
-                                        text = "Netlik %${pm.sharpnessScore} • Kontrast %${pm.contrastScore} • Işık %${pm.brightnessScore}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (pm.issues.isNotEmpty()) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.WarningAmber,
-                                                contentDescription = null,
-                                                tint = pmColor,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = pm.issues.joinToString(" • "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = pmColor
-                                            )
-                                        }
-                                        val targetPage = pages.firstOrNull { it.id == pm.pageId }
-                                        if (targetPage != null) {
-                                            TextButton(
-                                                onClick = {
-                                                    onClearQualityAudit()
-                                                    onEditPage(targetPage)
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                modifier = Modifier.testTag("quality_audit_fix_page_${pm.pageNumber}")
-                                            ) {
-                                                Text("Sayfayı Düzenle / Filtre Uygula")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = onClearQualityAudit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("quality_audit_close_button")
-                ) { Text("Kapat") }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-        }
+        DocumentQualityAuditSheet(
+            qualityAuditState = qualityAuditState,
+            pages = pages,
+            onRunBatchOcr = {
+                onClearQualityAudit()
+                onBatchOcrDocument()
+            },
+            onEditPage = { targetPage ->
+                onClearQualityAudit()
+                onEditPage(targetPage)
+            },
+            onDismiss = onClearQualityAudit
+        )
     }
 
     if (showStatusDialog) {
-        AlertDialog(
-            onDismissRequest = { showStatusDialog = false },
-            title = { Text("Belge Durum Etiketi") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DocumentWorkflowStatus.entries.forEach { st ->
-                        val isSelected = st == workflowStatus
-                        val dotColor = Color(st.colorArgb)
-                        Surface(
-                            onClick = {
-                                onChangeWorkflowStatus(st)
-                                showStatusDialog = false
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) dotColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
-                            border = if (isSelected) BorderStroke(1.dp, dotColor.copy(alpha = 0.5f)) else null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("status_option_${st.key.lowercase()}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor)
-                                )
-                                Text(
-                                    text = st.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Seçili",
-                                        tint = dotColor,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        DocumentStatusDialog(
+            workflowStatus = workflowStatus,
+            onSelectStatus = { st ->
+                onChangeWorkflowStatus(st)
+                showStatusDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = { showStatusDialog = false }) {
-                    Text("Kapat")
-                }
-            }
+            onDismiss = { showStatusDialog = false }
         )
     }
 
     // One-Tap Quick Share Presets Sheet
     if (showQuickShareSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showQuickShareSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Tek Dokunuşla Hızlı Paylaş", style = MaterialTheme.typography.titleLarge)
-                }
-                Text(
-                    text = "Seçtiğiniz profil ile PDF otomatik hazırlanır ve paylaşım menüsü açılır.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+        DocumentQuickShareSheet(
+            onSelectPreset = { preset ->
+                showQuickShareSheet = false
+                activePdfOptions = activePdfOptions.applyQuickPreset(
+                    preset = preset,
+                    hasOcrText = docWithPages.document.extractedText.isNotBlank()
                 )
-
-                QuickSharePreset.entries.forEach { preset ->
-                    val icon = when (preset) {
-                        QuickSharePreset.WHATSAPP -> Icons.Rounded.Share
-                        QuickSharePreset.EMAIL -> Icons.Rounded.Description
-                        QuickSharePreset.PRINT -> Icons.Rounded.Print
-                        QuickSharePreset.ECO_TWO_UP -> Icons.Rounded.GridView
-                    }
-                    Surface(
-                        onClick = {
-                            showQuickShareSheet = false
-                            activePdfOptions = activePdfOptions.applyQuickPreset(
-                                preset = preset,
-                                hasOcrText = docWithPages.document.extractedText.isNotBlank()
-                            )
-                            onQuickSharePreset(preset, activePdfOptions)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quick_share_preset_${preset.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = preset.label,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = preset.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = "Paylaş",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun QuickMetadataDialog(
-    initialCategory: DocumentCategory,
-    initialTags: List<String>,
-    initialNotes: String,
-    onCopyNotes: (String) -> Unit,
-    onSave: (DocumentCategory, List<String>, String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
-    var selectedTags by remember(initialTags) { mutableStateOf(initialTags.toSet()) }
-    var customTag by remember { mutableStateOf("") }
-    var notesDraft by remember(initialNotes) { mutableStateOf(initialNotes) }
-    val presetTags = remember { listOf("Acil", "Ödendi", "Muhasebe", "Resmi", "Arşiv") }
-    val tagChoices = remember(selectedTags) { (presetTags + selectedTags).distinct() }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Hızlı Belge Düzenle") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Kategori", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    DocumentCategory.selectableCategories.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat.label) },
-                            modifier = Modifier.testTag("quick_meta_cat_${cat.key.lowercase()}")
-                        )
-                    }
-                }
-                HorizontalDivider()
-                Text("Etiketler", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = customTag,
-                        onValueChange = { customTag = it },
-                        placeholder = { Text("Etiket ekle…") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_meta_tag_input")
-                    )
-                    TextButton(
-                        onClick = {
-                            val clean = customTag.trim().replace(",", "")
-                            if (clean.isNotEmpty()) {
-                                selectedTags = selectedTags + clean
-                                customTag = ""
-                            }
-                        },
-                        enabled = customTag.isNotBlank(),
-                        modifier = Modifier.testTag("quick_meta_tag_add_btn")
-                    ) { Text("Ekle") }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    tagChoices.forEach { tag ->
-                        val isSel = selectedTags.any { it.equals(tag, ignoreCase = true) }
-                        FilterChip(
-                            selected = isSel,
-                            onClick = {
-                                selectedTags = if (isSel) {
-                                    selectedTags.filterNot { it.equals(tag, ignoreCase = true) }.toSet()
-                                } else {
-                                    selectedTags + tag
-                                }
-                            },
-                            label = { Text("#$tag") }
-                        )
-                    }
-                }
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Notlar / OCR Metni", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    if (notesDraft.isNotBlank()) {
-                        TextButton(
-                            onClick = { onCopyNotes(notesDraft) },
-                            modifier = Modifier.testTag("quick_meta_copy_notes_btn")
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Kopyala")
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = notesDraft,
-                    onValueChange = { notesDraft = it },
-                    placeholder = { Text("Kısa not veya OCR metni…") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("quick_meta_notes_input")
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val pending = customTag.trim().replace(",", "")
-                    val finalTags = if (pending.isNotEmpty()) (selectedTags + pending).toList() else selectedTags.toList()
-                    onSave(selectedCategory, finalTags, notesDraft)
-                },
-                modifier = Modifier.testTag("quick_meta_save_button")
-            ) { Text("Kaydet") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
-        }
-    )
-}
-
-@Composable
-private fun PageTransferDocumentDialog(
-    pageNumber: Int,
-    candidateDocuments: List<DocumentWithPages>,
-    onConfirm: (targetDocId: Long, move: Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var moveMode by remember { mutableStateOf(true) }
-    var searchFilter by remember { mutableStateOf("") }
-    val filtered = remember(candidateDocuments, searchFilter) {
-        val q = searchFilter.trim()
-        if (q.isEmpty()) candidateDocuments
-        else candidateDocuments.filter {
-            com.example.ui.components.matchesDocumentTurkishQuery(
-                title = it.document.title,
-                extractedText = "",
-                tags = it.document.tags,
-                merchant = it.document.receiptMerchant,
-                query = q,
-                ocrOnly = false
-            )
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Sayfa $pageNumber Başka Belgeye") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = moveMode,
-                        onClick = { moveMode = true },
-                        label = { Text("Taşı") },
-                        modifier = Modifier.testTag("page_transfer_mode_move")
-                    )
-                    FilterChip(
-                        selected = !moveMode,
-                        onClick = { moveMode = false },
-                        label = { Text("Kopyala") },
-                        modifier = Modifier.testTag("page_transfer_mode_copy")
-                    )
-                }
-                Text(
-                    text = if (moveMode) {
-                        "Sayfa bu belgeden çıkarılıp seçilen belgenin sonuna eklenir."
-                    } else {
-                        "Sayfanın bağımsız bir kopyası seçilen belgenin sonuna eklenir."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (candidateDocuments.size > 4) {
-                    OutlinedTextField(
-                        value = searchFilter,
-                        onValueChange = { searchFilter = it },
-                        placeholder = { Text("Hedef belge ara…") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("page_transfer_search_input")
-                    )
-                }
-                if (filtered.isEmpty()) {
-                    Text(
-                        text = if (candidateDocuments.isEmpty()) {
-                            "Aktarım yapılacak başka belge yok."
-                        } else {
-                            "Eşleşen belge bulunamadı."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        filtered.forEach { target ->
-                            Surface(
-                                onClick = { onConfirm(target.document.id, moveMode) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("page_transfer_target_${target.document.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Description,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = target.document.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${DocumentCategory.fromKey(target.document.categoryKey).label} • ${target.pages.size} sayfa",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
-        }
-    )
-}
-
-@Composable
-private fun ReceiptFieldRow(label: String, value: String, emphasized: Boolean = false) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = if (emphasized) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = if (emphasized) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.SemiBold,
-            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                onQuickSharePreset(preset, activePdfOptions)
+            },
+            onDismiss = { showQuickShareSheet = false }
         )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TagsEditorDialog(
-    initialTags: List<String>,
-    onSave: (List<String>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val presetTags = listOf("Acil", "Ödendi", "Muhasebe", "Resmi", "Arşiv")
-    var selectedTags by remember { mutableStateOf(initialTags.toSet()) }
-    var customInput by remember { mutableStateOf("") }
-
-    val allOptions = remember(selectedTags) {
-        (presetTags + selectedTags).distinct()
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Belge Etiketleri") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = customInput,
-                        onValueChange = { customInput = it },
-                        placeholder = { Text("Yeni etiket…") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tags_custom_input")
-                    )
-                    TextButton(
-                        onClick = {
-                            val clean = customInput.trim().replace(",", "")
-                            if (clean.isNotEmpty()) {
-                                selectedTags = selectedTags + clean
-                                customInput = ""
-                            }
-                        },
-                        enabled = customInput.isNotBlank(),
-                        modifier = Modifier.testTag("tags_add_button")
-                    ) { Text("Ekle") }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    allOptions.forEach { tag ->
-                        val isSel = selectedTags.any { it.equals(tag, ignoreCase = true) }
-                        FilterChip(
-                            selected = isSel,
-                            onClick = {
-                                selectedTags = if (isSel) {
-                                    selectedTags.filterNot { it.equals(tag, ignoreCase = true) }.toSet()
-                                } else {
-                                    selectedTags + tag
-                                }
-                            },
-                            label = { Text("#$tag") },
-                            modifier = Modifier.testTag("tag_chip_${tag.lowercase()}")
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val pending = customInput.trim().replace(",", "")
-                    val finalList = if (pending.isNotEmpty()) (selectedTags + pending).toList() else selectedTags.toList()
-                    onSave(finalList)
-                },
-                modifier = Modifier.testTag("tags_save_button")
-            ) { Text("Kaydet") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
-        }
-    )
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VerticalDocumentPageCard(
     page: PageEntity,
@@ -3500,9 +3485,25 @@ private fun VerticalDocumentPageCard(
     totalPages: Int,
     isFocused: Boolean,
     isBookmarked: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    isTextSelectMode: Boolean = false,
+    selectableLines: List<com.example.ui.components.ViewerSelectableLine> = emptyList(),
+    selectedLineIndices: Set<Int> = emptySet(),
+    searchMatchedLineIndices: Set<Int> = emptySet(),
+    onToggleTextLine: (Int) -> Unit = {},
+    onSelectTextLineRange: (Set<Int>) -> Unit = {},
+    onLongPressSelectText: (Int) -> Unit = {},
     watermarkText: String,
     comfortMode: ReaderVisualComfortMode,
+    previewFilter: ScanFilter? = null,
+    previewAdjustments: RealTimeFilterAdjustments = RealTimeFilterAdjustments(),
+    compareEnabled: Boolean = false,
+    splitRatio: Float = 0.5f,
+    onSplitRatioChange: (Float) -> Unit = {},
     onZoomClick: () -> Unit,
+    onInlineZoomChanged: (Boolean) -> Unit = {},
+    onLongClick: () -> Unit = {},
     onAnnotateClick: () -> Unit,
     onEditClick: () -> Unit,
     onToggleBookmark: () -> Unit = {}
@@ -3517,6 +3518,7 @@ private fun VerticalDocumentPageCard(
         val f = File(page.processedPath)
         if (f.exists()) DocumentImageProcessor.formatBytes(f.length()) else ""
     }
+    var pageImageBoxSize by remember { mutableStateOf(IntSize.Zero) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -3526,29 +3528,150 @@ private fun VerticalDocumentPageCard(
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = comfortMode.pageSurfaceColor(),
-            shadowElevation = if (isFocused) 6.dp else 2.dp,
+            shadowElevation = if (isFocused || isSelected) 6.dp else 2.dp,
             border = BorderStroke(
-                width = if (isFocused && totalPages > 1) 1.5.dp else 1.dp,
-                color = if (isFocused && totalPages > 1) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
+                width = when {
+                    isSelected -> 2.5.dp
+                    isFocused && totalPages > 1 -> 1.5.dp
+                    else -> 1.dp
+                },
+                color = when {
+                    isSelected -> MaterialTheme.colorScheme.primary
+                    isFocused && totalPages > 1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.outlineVariant
                 }
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onZoomClick() }
+                .then(
+                    if (readablePath == null && !isTextSelectMode) {
+                        Modifier.combinedClickable(
+                            onClick = onZoomClick,
+                            onLongClick = onLongClick
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .testTag("doc_page_card_$pageNumber")
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (readablePath != null) {
-                    AsyncImage(
-                        model = File(readablePath!!),
-                        contentDescription = "Belge sayfası $pageNumber",
-                        contentScale = ContentScale.FillWidth,
-                        colorFilter = comfortMode.toColorFilter(),
+                    ZoomableDocumentContainer(
+                        resetKey = Triple(page.id, page.processedPath, page.rotationDegrees),
+                        maxScale = 4.5f,
+                        doubleTapScale = 2.4f,
+                        enablePinch = !isSelectionMode,
+                        enableDoubleTap = false,
+                        enableSingleFingerPan = !isTextSelectMode,
+                        fillViewport = false,
+                        showZoomControlsOverlay = !isSelectionMode,
+                        showIdleFinePrintChip = false,
+                        testTagPrefix = "doc_page_zoom_$pageNumber",
+                        onScaleChange = { scale ->
+                            onInlineZoomChanged(scale > 1.03f)
+                        },
+                        onSingleTap = if (!isTextSelectMode) onZoomClick else null,
+                        onLongPress = if (!isTextSelectMode) {
+                            { pressOffset ->
+                                if (!isSelectionMode && selectableLines.isNotEmpty()) {
+                                    val hitIdx = findLineIndexAtContainerPoint(
+                                        lines = selectableLines,
+                                        offsetX = pressOffset.x,
+                                        offsetY = pressOffset.y,
+                                        containerWidth = pageImageBoxSize.width.toFloat(),
+                                        containerHeight = pageImageBoxSize.height.toFloat(),
+                                        imageWidth = 0,
+                                        imageHeight = 0,
+                                        useFitBounds = false
+                                    )
+                                    if (hitIdx != null) {
+                                        onLongPressSelectText(hitIdx)
+                                    } else {
+                                        onLongClick()
+                                    }
+                                } else {
+                                    onLongClick()
+                                }
+                            }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.fillMaxWidth()
-                    )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { pageImageBoxSize = it }
+                        ) {
+                            val savedFilter = remember(page.filterName) { parseScanFilterName(page.filterName) }
+                            val effectivePreviewFilter = resolveEffectivePreviewFilter(savedFilter, previewFilter)
+                            val pageHasPending = effectivePreviewFilter != null || !previewAdjustments.isDefault
+                            val composedColorFilter = remember(effectivePreviewFilter, previewAdjustments, comfortMode) {
+                                buildScanFilterColorFilter(
+                                    filter = effectivePreviewFilter,
+                                    adjustments = previewAdjustments,
+                                    secondaryMatrix = comfortMode.toMatrixValues()
+                                )
+                            }
+                            val baselineColorFilter = remember(comfortMode) {
+                                comfortMode.toColorFilter()
+                            }
+                            if (compareEnabled && pageHasPending) {
+                                SplitCompareDocumentImage(
+                                    imageFile = File(readablePath!!),
+                                    contentDescription = "Belge sayfası $pageNumber",
+                                    beforeColorFilter = baselineColorFilter,
+                                    afterColorFilter = composedColorFilter,
+                                    splitRatio = splitRatio,
+                                    onSplitRatioChange = onSplitRatioChange,
+                                    contentScale = ContentScale.FillWidth,
+                                    testTagPrefix = "doc_page_split_$pageNumber",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                AsyncImage(
+                                    model = File(readablePath!!),
+                                    contentDescription = "Belge sayfası $pageNumber",
+                                    contentScale = ContentScale.FillWidth,
+                                    colorFilter = composedColorFilter,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            if ((isTextSelectMode || searchMatchedLineIndices.isNotEmpty()) && selectableLines.isNotEmpty()) {
+                                ViewerSelectableTextOverlay(
+                                    lines = selectableLines,
+                                    selectedLineIndices = selectedLineIndices,
+                                    enabled = isTextSelectMode,
+                                    imageWidth = 0,
+                                    imageHeight = 0,
+                                    useFitBounds = false,
+                                    searchMatchedLineIndices = searchMatchedLineIndices,
+                                    onToggleLine = onToggleTextLine,
+                                    onSelectRange = onSelectTextLineRange,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    testTagPrefix = "doc_page_selectable_text_$pageNumber",
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+
+                            if (watermarkText.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier.matchParentSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = watermarkText.uppercase(),
+                                        style = MaterialTheme.typography.displaySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+                                        modifier = Modifier.rotate(-28f)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } else {
                     Box(
                         modifier = Modifier
@@ -3560,59 +3683,75 @@ private fun VerticalDocumentPageCard(
                     }
                 }
 
-                if (watermarkText.isNotBlank()) {
-                    Box(
-                        modifier = Modifier.matchParentSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = watermarkText.uppercase(),
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A).copy(alpha = 0.16f),
-                            modifier = Modifier.rotate(-28f)
-                        )
-                    }
-                }
-
-                // Top-left bookmark toggle (48dp touch target)
-                IconButton(
-                    onClick = onToggleBookmark,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(4.dp)
-                        .testTag("doc_page_bookmark_$pageNumber")
-                ) {
-                    Box(
+                if (isSelectionMode) {
+                    Surface(
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isBookmarked) Color(0xFFD97706).copy(alpha = 0.92f)
-                                else Color.Black.copy(alpha = 0.45f)
-                            ),
-                        contentAlignment = Alignment.Center
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("doc_page_select_badge_$pageNumber")
                     ) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                            contentDescription = if (isBookmarked) "Yer imini kaldır" else "Sayfaya yer imi ekle",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = { onZoomClick() }
+                            )
+                            Text(
+                                text = "S.$pageNumber",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                } else {
+                    // Top-left bookmark toggle (48dp touch target)
+                    IconButton(
+                        onClick = onToggleBookmark,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                            .testTag("doc_page_bookmark_$pageNumber")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isBookmarked) FavoriteGold.copy(alpha = 0.92f)
+                                    else MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = if (isBookmarked) "Yer imini kaldır" else "Sayfaya yer imi ekle",
+                                tint = if (isBookmarked) MaterialTheme.colorScheme.onTertiary else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
-                // Subtle top-right quick-edit pills
+                // Subtle top-right quick-edit pills (48dp minimum interactive touch targets preserved)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Surface(
                         onClick = onAnnotateClick,
                         shape = RoundedCornerShape(10.dp),
-                        color = Color.Black.copy(alpha = 0.48f)
+                        color = Color.Black.copy(alpha = 0.48f),
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Box(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -3629,7 +3768,8 @@ private fun VerticalDocumentPageCard(
                     Surface(
                         onClick = onEditClick,
                         shape = RoundedCornerShape(10.dp),
-                        color = Color.Black.copy(alpha = 0.48f)
+                        color = Color.Black.copy(alpha = 0.48f),
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Box(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -3646,7 +3786,8 @@ private fun VerticalDocumentPageCard(
                     Surface(
                         onClick = onZoomClick,
                         shape = RoundedCornerShape(10.dp),
-                        color = Color.Black.copy(alpha = 0.48f)
+                        color = Color.Black.copy(alpha = 0.48f),
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Box(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -3684,6 +3825,7 @@ private fun DetailActionItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .padding(horizontal = 6.dp, vertical = 8.dp)
@@ -3696,621 +3838,5 @@ private fun DetailActionItem(
             color = tint,
             maxLines = 1
         )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DocumentReminderDialog(
-    initialReminderAt: Long?,
-    initialNote: String,
-    onSave: (Long, String) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val defaultTrigger = remember(initialReminderAt) {
-        initialReminderAt ?: (System.currentTimeMillis() + 7L * 24L * 60L * 60L * 1000L)
-    }
-    var selectedTimeMs by remember(defaultTrigger) { mutableStateOf(defaultTrigger) }
-    var note by remember(initialNote) { mutableStateOf(initialNote) }
-    var pendingSave by remember { mutableStateOf(false) }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) {
-        if (pendingSave) {
-            pendingSave = false
-            onSave(selectedTimeMs, note)
-        }
-    }
-
-    val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("tr", "TR")) }
-
-    fun setOffsetDays(days: Int) {
-        val cal = Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_YEAR, days)
-            set(Calendar.HOUR_OF_DAY, 10)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        selectedTimeMs = cal.timeInMillis
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Alarm, contentDescription = null) },
-        title = { Text("Belge Hatırlatıcısı") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Seçili tarih: ${dateFmt.format(Date(selectedTimeMs))}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val presets = listOf(
-                        "Yarın" to 1,
-                        "1 Hafta" to 7,
-                        "1 Ay" to 30,
-                        "6 Ay" to 180,
-                        "1 Yıl" to 365
-                    )
-                    presets.forEach { (label, days) ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { setOffsetDays(days) },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                TextButton(
-                    onClick = {
-                        val cal = Calendar.getInstance().apply { timeInMillis = selectedTimeMs }
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, dayOfMonth ->
-                                val updated = Calendar.getInstance().apply {
-                                    set(Calendar.YEAR, year)
-                                    set(Calendar.MONTH, month)
-                                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                                    set(Calendar.HOUR_OF_DAY, 10)
-                                    set(Calendar.MINUTE, 0)
-                                    set(Calendar.SECOND, 0)
-                                    set(Calendar.MILLISECOND, 0)
-                                }
-                                selectedTimeMs = updated.timeInMillis
-                            },
-                            cal.get(Calendar.YEAR),
-                            cal.get(Calendar.MONTH),
-                            cal.get(Calendar.DAY_OF_MONTH)
-                        ).show()
-                    },
-                    modifier = Modifier.testTag("reminder_pick_custom_date")
-                ) {
-                    Text("Takvimden Tarih Seç")
-                }
-
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("Hatırlatma notu (isteğe bağlı)") },
-                    placeholder = { Text("Örn: Son ödeme veya garanti bitişi") },
-                    maxLines = 2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("reminder_note_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !ReminderScheduler.hasNotificationPermission(context)
-                    ) {
-                        pendingSave = true
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        onSave(selectedTimeMs, note)
-                    }
-                },
-                modifier = Modifier.testTag("reminder_save_button")
-            ) {
-                Text("Kaydet")
-            }
-        },
-        dismissButton = {
-            Row {
-                if (initialReminderAt != null) {
-                    TextButton(
-                        onClick = onClear,
-                        modifier = Modifier.testTag("reminder_remove_button")
-                    ) {
-                        Text("Kaldır", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("İptal")
-                }
-            }
-        }
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun BatchFilterBottomSheet(
-    pageCount: Int,
-    onApply: (ScanFilter, Float, Float) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var selectedFilter by remember { mutableStateOf(ScanFilter.AUTO) }
-    var brightness by remember { mutableFloatStateOf(0f) }
-    var contrast by remember { mutableFloatStateOf(1f) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoFixHigh,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Tüm Sayfalara Filtre Uygula",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Text(
-                text = "Seçilen filtre ve ton ayarları $pageCount sayfanın tamamına orijinal görüntü üzerinden yeniden uygulanır.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ScanFilter.entries.forEach { filter ->
-                    FilterChip(
-                        selected = selectedFilter == filter,
-                        onClick = { selectedFilter = filter },
-                        label = { Text(filter.shortLabel) },
-                        modifier = Modifier.testTag("batch_filter_chip_${filter.name.lowercase()}")
-                    )
-                }
-            }
-
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Parlaklık", style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        "${(brightness * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Slider(
-                    value = brightness,
-                    onValueChange = { brightness = it },
-                    valueRange = -0.35f..0.35f,
-                    modifier = Modifier.testTag("batch_filter_brightness_slider")
-                )
-            }
-
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Kontrast", style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        "${(contrast * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Slider(
-                    value = contrast,
-                    onValueChange = { contrast = it },
-                    valueRange = 0.7f..1.5f,
-                    modifier = Modifier.testTag("batch_filter_contrast_slider")
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("İptal")
-                }
-                Button(
-                    onClick = { onApply(selectedFilter, brightness, contrast) },
-                    modifier = Modifier
-                        .weight(1.4f)
-                        .height(48.dp)
-                        .testTag("batch_filter_apply_button")
-                ) {
-                    Text("$pageCount Sayfaya Uygula")
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun OfficialStampBottomSheet(
-    page: PageEntity,
-    onApply: (
-        stampText: String,
-        includeDate: Boolean,
-        customDateText: String,
-        colorArgb: Int,
-        centerNormX: Float,
-        centerNormY: Float,
-        scaleFraction: Float,
-        rotationDegrees: Float
-    ) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val readablePath by produceState<String?>(initialValue = null, page.processedPath) {
-        value = withContext(Dispatchers.IO) {
-            VaultSecurityManager.resolveReadablePath(context, page.processedPath)
-        }
-    }
-
-    val todayFormatted = remember {
-        SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date())
-    }
-    var selectedPreset by remember { mutableStateOf<OfficialStampPreset?>(OfficialStampPreset.APPROVED) }
-    var stampText by remember { mutableStateOf(OfficialStampPreset.APPROVED.label) }
-    var includeDate by remember { mutableStateOf(true) }
-    var customDate by remember { mutableStateOf(todayFormatted) }
-    var selectedColorArgb by remember { mutableStateOf(OfficialStampPreset.APPROVED.colorArgb) }
-    var centerX by remember { mutableFloatStateOf(0.70f) }
-    var centerY by remember { mutableFloatStateOf(0.80f) }
-    var scaleFrac by remember { mutableFloatStateOf(0.36f) }
-    var rotationDeg by remember { mutableFloatStateOf(-14f) }
-
-    val colorChoices = listOf(
-        0xFF0F766E.toInt() to "Zümrüt",
-        0xFFDC2626.toInt() to "Kırmızı",
-        0xFF1D4ED8.toInt() to "Lacivert",
-        0xFF15803D.toInt() to "Yeşil",
-        0xFFD97706.toInt() to "Kehribar",
-        0xFF334155.toInt() to "Antrasit"
-    )
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Verified,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Resmi Damga & Tarih Ekle",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // Interactive Page Placement Preview
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            centerX = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0.14f, 0.86f)
-                            centerY = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0.12f, 0.88f)
-                        }
-                    }
-                    .testTag("official_stamp_preview_box")
-            ) {
-                if (readablePath != null) {
-                    AsyncImage(
-                        model = File(readablePath!!),
-                        contentDescription = "Damga önizleme sayfası",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // Live visual rubber stamp indicator positioned by normalized coordinates
-                androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val boxW = maxWidth
-                    val boxH = maxHeight
-                    val stampColor = Color(selectedColorArgb)
-                    val stampLabel = stampText.trim().ifBlank { "ONAYLANDI" }.uppercase(Locale("tr", "TR"))
-                    val xOffset = (boxW * centerX) - (boxW * (scaleFrac * 0.5f))
-                    val yOffset = (boxH * centerY) - 24.dp
-
-                    Surface(
-                        color = stampColor.copy(alpha = 0.12f),
-                        border = BorderStroke(2.dp, stampColor),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .padding(
-                                start = xOffset.coerceIn(4.dp, (boxW - 110.dp).coerceAtLeast(4.dp)),
-                                top = yOffset.coerceIn(4.dp, (boxH - 54.dp).coerceAtLeast(4.dp))
-                            )
-                            .rotate(rotationDeg)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = stampLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = stampColor,
-                                maxLines = 1
-                            )
-                            if (includeDate && customDate.isNotBlank()) {
-                                Text(
-                                    text = customDate.trim(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = stampColor,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    color = Color.Black.copy(alpha = 0.58f),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = "Konumu seçmek için sayfa üzerine dokunun",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            // Preset Stamp Chips
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OfficialStampPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = selectedPreset == preset && stampText.equals(preset.label, ignoreCase = true),
-                        onClick = {
-                            selectedPreset = preset
-                            stampText = preset.label
-                            selectedColorArgb = preset.colorArgb
-                        },
-                        label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.testTag("stamp_preset_${preset.name.lowercase()}")
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = stampText,
-                onValueChange = {
-                    stampText = it.take(24)
-                    selectedPreset = null
-                },
-                label = { Text("Damga Metni") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("official_stamp_text_input")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Switch(
-                        checked = includeDate,
-                        onCheckedChange = { includeDate = it },
-                        modifier = Modifier.testTag("official_stamp_date_switch")
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Tarih ekle", style = MaterialTheme.typography.titleSmall)
-                }
-                if (includeDate) {
-                    OutlinedTextField(
-                        value = customDate,
-                        onValueChange = { customDate = it.take(16) },
-                        label = { Text("Tarih") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .testTag("official_stamp_date_input")
-                    )
-                }
-            }
-
-            // Ink Color Selector (48.dp touch target preserved)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Mürekkep Rengi", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    colorChoices.forEach { (argb, name) ->
-                        val isSelected = selectedColorArgb == argb
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable { selectedColorArgb = argb }
-                                .testTag("stamp_color_$name"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isSelected) 30.dp else 24.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb))
-                                    .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White,
-                                        shape = CircleShape
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
-
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Boyut", style = MaterialTheme.typography.labelMedium)
-                    Text("${(scaleFrac * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
-                }
-                Slider(
-                    value = scaleFrac,
-                    onValueChange = { scaleFrac = it },
-                    valueRange = 0.22f..0.55f
-                )
-            }
-
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Eğim", style = MaterialTheme.typography.labelMedium)
-                    Text("${rotationDeg.toInt()}°", style = MaterialTheme.typography.labelMedium)
-                }
-                Slider(
-                    value = rotationDeg,
-                    onValueChange = { rotationDeg = it },
-                    valueRange = -25f..25f
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("İptal")
-                }
-                Button(
-                    onClick = {
-                        onApply(
-                            stampText,
-                            includeDate,
-                            customDate,
-                            selectedColorArgb,
-                            centerX,
-                            centerY,
-                            scaleFrac,
-                            rotationDeg
-                        )
-                    },
-                    enabled = stampText.isNotBlank(),
-                    modifier = Modifier
-                        .weight(1.5f)
-                        .height(48.dp)
-                        .testTag("official_stamp_apply_button")
-                ) {
-                    Text("Damgayı Uygula")
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-    }
-}
-
-@Composable
-private fun AuditReadinessChip(label: String, isReady: Boolean) {
-    val tint = if (isReady) Color(0xFF15803D) else Color(0xFFD97706)
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = tint.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.25f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = if (isReady) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = if (isReady) "$label: Tamam" else "$label: Eksik",
-                style = MaterialTheme.typography.labelSmall,
-                color = tint,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
     }
 }

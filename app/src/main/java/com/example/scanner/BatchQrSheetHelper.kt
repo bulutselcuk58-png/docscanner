@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import java.io.File
 import java.io.FileOutputStream
@@ -28,7 +29,7 @@ object BatchQrSheetHelper {
     ): QrArchiveLabelData {
         val categoryLabel = DocumentCategory.fromKey(doc.document.categoryKey).label
         val statusLabel = if (workflowStatus == DocumentWorkflowStatus.NONE) "" else workflowStatus.label
-        val dateText = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date(doc.document.createdAt))
+        val dateText = SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date(doc.document.createdAt))
         val archiveCode = "DOC-${doc.document.id.toString().padStart(4, '0')}"
         val cleanShelf = shelfPrefix.trim()
         val payload = buildString {
@@ -63,34 +64,43 @@ object BatchQrSheetHelper {
         includeCutGuides: Boolean
     ): File {
         val pdf = PdfDocument()
-        val chunks = labels.chunked(layout.perPage)
-        chunks.forEachIndexed { pageIndex, chunk ->
-            val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, pageIndex + 1).create()
-            val page = pdf.startPage(pageInfo)
-            drawA4SheetPage(
-                canvas = page.canvas,
-                width = A4_WIDTH_PT.toFloat(),
-                height = A4_HEIGHT_PT.toFloat(),
-                labels = chunk,
-                layout = layout,
-                pageNumber = pageIndex + 1,
-                totalPages = chunks.size,
-                includeCutGuides = includeCutGuides,
-                stickerWidthPx = 900,
-                stickerHeightPx = 480
-            )
-            pdf.finishPage(page)
-        }
+        var outFile: File? = null
+        try {
+            val chunks = labels.chunked(layout.perPage)
+            chunks.forEachIndexed { pageIndex, chunk ->
+                val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, pageIndex + 1).create()
+                val page = pdf.startPage(pageInfo)
+                drawA4SheetPage(
+                    canvas = page.canvas,
+                    width = A4_WIDTH_PT.toFloat(),
+                    height = A4_HEIGHT_PT.toFloat(),
+                    labels = chunk,
+                    layout = layout,
+                    pageNumber = pageIndex + 1,
+                    totalPages = chunks.size,
+                    includeCutGuides = includeCutGuides,
+                    stickerWidthPx = 900,
+                    stickerHeightPx = 480
+                )
+                pdf.finishPage(page)
+            }
 
-        val outFile = File(
-            DocumentImageProcessor.getExportDir(context),
-            "Toplu_QR_Etiket_A4_${System.currentTimeMillis()}.pdf"
-        )
-        FileOutputStream(outFile).use { fos ->
-            pdf.writeTo(fos)
+            val file = File(
+                DocumentImageProcessor.getExportDir(context),
+                "Toplu_QR_Etiket_A4_${System.currentTimeMillis()}.pdf"
+            )
+            outFile = file
+            FileOutputStream(file).use { fos ->
+                pdf.writeTo(fos)
+            }
+            return file
+        } catch (e: Throwable) {
+            runCatching { outFile?.delete() }
+            CrashGuard.recordException(context, "Toplu QR Etiket PDF Dışa Aktarma", e)
+            throw e
+        } finally {
+            runCatching { pdf.close() }
         }
-        pdf.close()
-        return outFile
     }
 
     fun renderFirstPagePreviewFile(
@@ -100,28 +110,39 @@ object BatchQrSheetHelper {
         includeCutGuides: Boolean
     ): File? {
         if (labels.isEmpty()) return null
-        val previewW = 1190
-        val previewH = 1684
-        val bmp = Bitmap.createBitmap(previewW, previewH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        drawA4SheetPage(
-            canvas = canvas,
-            width = previewW.toFloat(),
-            height = previewH.toFloat(),
-            labels = labels.take(layout.perPage),
-            layout = layout,
-            pageNumber = 1,
-            totalPages = ((labels.size - 1) / layout.perPage) + 1,
-            includeCutGuides = includeCutGuides,
-            stickerWidthPx = 760,
-            stickerHeightPx = 405
-        )
-        val previewFile = File(context.cacheDir, "batch_qr_sheet_preview.png")
-        FileOutputStream(previewFile).use { fos ->
-            bmp.compress(Bitmap.CompressFormat.PNG, 92, fos)
+        var bmp: Bitmap? = null
+        var previewFile: File? = null
+        return try {
+            val previewW = 1190
+            val previewH = 1684
+            val canvasBmp = Bitmap.createBitmap(previewW, previewH, Bitmap.Config.ARGB_8888)
+            bmp = canvasBmp
+            val canvas = Canvas(canvasBmp)
+            drawA4SheetPage(
+                canvas = canvas,
+                width = previewW.toFloat(),
+                height = previewH.toFloat(),
+                labels = labels.take(layout.perPage),
+                layout = layout,
+                pageNumber = 1,
+                totalPages = ((labels.size - 1) / layout.perPage) + 1,
+                includeCutGuides = includeCutGuides,
+                stickerWidthPx = 760,
+                stickerHeightPx = 405
+            )
+            val file = File(context.cacheDir, "batch_qr_sheet_preview.png")
+            previewFile = file
+            FileOutputStream(file).use { fos ->
+                canvasBmp.compress(Bitmap.CompressFormat.PNG, 92, fos)
+            }
+            file
+        } catch (e: Throwable) {
+            runCatching { previewFile?.delete() }
+            CrashGuard.recordException(context, "Toplu QR Etiket Önizleme", e)
+            null
+        } finally {
+            runCatching { bmp?.recycle() }
         }
-        bmp.recycle()
-        return previewFile
     }
 
     private fun drawA4SheetPage(

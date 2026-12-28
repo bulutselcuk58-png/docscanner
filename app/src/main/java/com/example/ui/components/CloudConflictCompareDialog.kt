@@ -16,9 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.backup.CloudSyncConflict
+import com.example.ui.theme.AmberHighlightLight
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -55,14 +56,14 @@ fun CloudConflictCompareDialog(
     val localDate = local.updatedAt.takeIf { it > 0L }?.let { dateFormatter.format(Date(it)) } ?: "Bilinmiyor"
     val cloudMs = cloud.updatedAt?.toDate()?.time ?: cloud.clientUpdatedAt.takeIf { it > 0L }
     val cloudDate = cloudMs?.let { dateFormatter.format(Date(it)) } ?: "Bilinmiyor"
-    val amber = Color(0xFFD97706)
+    val amber = AmberHighlightLight
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(22.dp),
         icon = {
             Icon(
-                imageVector = Icons.Rounded.CompareArrows,
+                imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
                 contentDescription = null,
                 tint = amber
             )

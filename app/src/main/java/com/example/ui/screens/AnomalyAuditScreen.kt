@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
@@ -38,10 +40,12 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -68,22 +72,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.AnomalySeverity
 import com.example.scanner.DocumentAnomalyFinding
+import com.example.ui.components.filterAnomalyFindings
 import com.example.viewmodel.AnomalyAuditUiState
 import java.io.File
 
@@ -108,10 +118,13 @@ fun AnomalyAuditScreen(
 ) {
     BackHandler { onBack() }
 
-    val clipboard = LocalClipboardManager.current
-    val accent = Color(0xFFB45309)
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
+    val accent = MaterialTheme.colorScheme.secondary
     var selectedSeverityFilter by remember(state.result) { mutableStateOf<AnomalySeverity?>(null) }
     var selectedReviewFilter by remember(state.result) { mutableStateOf(0) } // 0=All, 1=Open, 2=Reviewed
+    var findingSearchQuery by remember(state.result) { mutableStateOf("") }
 
     val pickImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -158,8 +171,12 @@ fun AnomalyAuditScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            pickImageLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = pickImageLauncher,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Anomali Görsel Seçimi",
+                                fallbackMessage = "Fotoğraf seçici açılamadı."
                             )
                         },
                         enabled = !state.isLoading,
@@ -194,7 +211,9 @@ fun AnomalyAuditScreen(
                             onClick = {
                                 val text = onBuildReportText()
                                 if (text.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(text))
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Denetim raporu", text, "Anomali Rapor Kopyalama")
+                                    }
                                     onNotifyCopied()
                                 }
                             },
@@ -213,7 +232,13 @@ fun AnomalyAuditScreen(
                                 val baseName = state.documentTitle.ifBlank { "Denetim_Raporu" }
                                     .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]"), "_")
                                     .take(28)
-                                savePdfLauncher.launch("${baseName}_Kanitli_Rapor.pdf")
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = savePdfLauncher,
+                                    input = "${baseName}_Kanitli_Rapor.pdf",
+                                    source = "Anomali PDF Kaydetme",
+                                    fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                )
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -243,6 +268,23 @@ fun AnomalyAuditScreen(
             }
         }
     ) { padding ->
+        val visibleFindings = remember(
+            state.result?.findings,
+            state.reviewedFindingIds,
+            selectedSeverityFilter,
+            selectedReviewFilter,
+            findingSearchQuery
+        ) {
+            val all = state.result?.findings.orEmpty()
+            if (all.isEmpty()) emptyList()
+            else filterAnomalyFindings(
+                findings = all,
+                reviewedIds = state.reviewedFindingIds,
+                selectedSeverity = selectedSeverityFilter,
+                reviewFilter = selectedReviewFilter,
+                query = findingSearchQuery
+            )
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -274,8 +316,12 @@ fun AnomalyAuditScreen(
                         } else {
                             Surface(
                                 onClick = {
-                                    pickImageLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = pickImageLauncher,
+                                        input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        source = "Anomali Görsel Seçimi",
+                                        fallbackMessage = "Fotoğraf seçici açılamadı."
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -291,7 +337,7 @@ fun AnomalyAuditScreen(
                                     verticalArrangement = Arrangement.Center,
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = accent, modifier = Modifier.size(30.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, tint = accent, modifier = Modifier.size(30.dp))
                                     Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = "Fatura, ekstre veya sözleşme fotoğrafı seçin",
@@ -353,17 +399,38 @@ fun AnomalyAuditScreen(
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                OutlinedButton(
+                                    onClick = onRunScan,
+                                    enabled = !state.isLoading,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("anomaly_retry_button")
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Tekrar Tara")
+                                }
+                            }
                         }
                     }
                 }
@@ -373,9 +440,9 @@ fun AnomalyAuditScreen(
             if (res != null && res.hasContent) {
                 item {
                     val scoreColor = when {
-                        res.trustScore >= 80 -> Color(0xFF0F766E)
-                        res.trustScore >= 55 -> Color(0xFFD97706)
-                        else -> Color(0xFFDC2626)
+                        res.trustScore >= 80 -> MaterialTheme.colorScheme.tertiary
+                        res.trustScore >= 55 -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.error
                     }
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -506,7 +573,7 @@ fun AnomalyAuditScreen(
                                             text = "$reviewedCount / ${res.findings.size} kontrol edildi",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (reviewedCount == res.findings.size) Color(0xFF0F766E) else accent
+                                            color = if (reviewedCount == res.findings.size) MaterialTheme.colorScheme.tertiary else accent
                                         )
                                     }
                                     LinearProgressIndicator(
@@ -514,7 +581,7 @@ fun AnomalyAuditScreen(
                                             if (res.findings.isEmpty()) 0f
                                             else reviewedCount.toFloat() / res.findings.size.toFloat()
                                         },
-                                        color = Color(0xFF0F766E),
+                                        color = MaterialTheme.colorScheme.tertiary,
                                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -576,7 +643,14 @@ fun AnomalyAuditScreen(
                                 FilterChip(
                                     selected = selectedReviewFilter == 1,
                                     onClick = { selectedReviewFilter = if (selectedReviewFilter == 1) 0 else 1 },
-                                    label = { Text("Açık Kalan ($openCount)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Yalnızca İncelenmeyen ($openCount)") },
                                     modifier = Modifier.testTag("anomaly_status_open")
                                 )
                                 FilterChip(
@@ -586,18 +660,31 @@ fun AnomalyAuditScreen(
                                     modifier = Modifier.testTag("anomaly_status_reviewed")
                                 )
                             }
+
+                            OutlinedTextField(
+                                value = findingSearchQuery,
+                                onValueChange = { findingSearchQuery = it },
+                                placeholder = { Text("Bulgu, kategori, tutar veya alıntı ara…") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (findingSearchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { findingSearchQuery = "" },
+                                            modifier = Modifier.testTag("anomaly_search_clear_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("anomaly_search_input")
+                            )
                         }
                     }
 
-                    val visibleFindings = res.findings.filter { f ->
-                        val sevOk = selectedSeverityFilter == null || f.severity == selectedSeverityFilter
-                        val revOk = when (selectedReviewFilter) {
-                            1 -> f.id !in state.reviewedFindingIds
-                            2 -> f.id in state.reviewedFindingIds
-                            else -> true
-                        }
-                        sevOk && revOk
-                    }
                     if (visibleFindings.isEmpty()) {
                         item(key = "empty_filtered_findings") {
                             Surface(
@@ -689,7 +776,9 @@ fun AnomalyAuditScreen(
                                     if (state.disputeLetterText.isNotBlank()) {
                                         OutlinedButton(
                                             onClick = {
-                                                clipboard.setText(AnnotatedString(state.disputeLetterText))
+                                                clipboardScope.launch {
+                                                    safeCopyPlainText(context, clipboard, "İtiraz metni", state.disputeLetterText, "İtiraz Metni Kopyalama")
+                                                }
                                                 onNotifyDisputeCopied()
                                             },
                                             shape = RoundedCornerShape(12.dp),
@@ -732,8 +821,8 @@ fun AnomalyAuditScreen(
                     item {
                         Card(
                             shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F766E).copy(alpha = 0.08f)),
-                            border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -744,12 +833,12 @@ fun AnomalyAuditScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF0F766E))
+                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                                     Text(
                                         text = "Doğrulanmış Temiz Kalemler",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F766E)
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                 }
                                 res.verifiedCleanPoints.forEach { pt ->
@@ -774,7 +863,7 @@ private fun AnomalyFindingCard(
     isReviewed: Boolean,
     onToggleReviewed: () -> Unit
 ) {
-    val greenAccent = Color(0xFF0F766E)
+    val greenAccent = MaterialTheme.colorScheme.tertiary
     val sevColor = if (isReviewed) greenAccent else Color(finding.severity.colorArgb)
     val sevIcon = when {
         isReviewed -> Icons.Rounded.CheckCircle

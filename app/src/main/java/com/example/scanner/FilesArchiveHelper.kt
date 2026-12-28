@@ -2,9 +2,59 @@ package com.example.scanner
 
 import com.example.data.DocumentWithPages
 import com.example.data.FolderEntity
+import java.util.Locale
 
 private const val WEEK_MS = 7L * 24L * 60L * 60L * 1000L
 private const val FOURTEEN_DAYS_MS = 14L * 24L * 60L * 60L * 1000L
+
+data class OcrLanguageFilterOption(
+    val code: String,
+    val shortCode: String,
+    val displayName: String,
+    val count: Int
+)
+
+fun extractOcrLanguageCode(extractedText: String): String? {
+    val sample = extractedText.trim().take(400)
+    if (sample.isEmpty()) return null
+    val detected = OnDeviceOcrEngine.detectLanguageHeuristic(sample)
+    val base = detected.bcp47Code.trim().substringBefore('-').lowercase(Locale.ROOT)
+    if (base.isEmpty() || base == "und" || detected.confidencePercent < 35) {
+        return null
+    }
+    return base
+}
+
+fun computeAvailableOcrLanguageFilters(
+    docs: List<DocumentWithPages>
+): List<OcrLanguageFilterOption> {
+    if (docs.isEmpty()) return emptyList()
+    val counts = mutableMapOf<String, Int>()
+    docs.forEach { doc ->
+        val code = extractOcrLanguageCode(doc.document.extractedText) ?: return@forEach
+        counts[code] = (counts[code] ?: 0) + 1
+    }
+    if (counts.isEmpty()) return emptyList()
+    return counts.entries
+        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+        .map { (code, count) ->
+            OcrLanguageFilterOption(
+                code = code,
+                shortCode = code.uppercase(Locale.ROOT),
+                displayName = OnDeviceOcrEngine.mapLanguageCodeToTurkishLabel(code),
+                count = count
+            )
+        }
+}
+
+fun matchesOcrLanguageFilter(
+    docWithPages: DocumentWithPages,
+    selectedLanguageCode: String?
+): Boolean {
+    val target = selectedLanguageCode?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        ?: return true
+    return extractOcrLanguageCode(docWithPages.document.extractedText) == target
+}
 
 fun matchesSmartCollection(
     docWithPages: DocumentWithPages,

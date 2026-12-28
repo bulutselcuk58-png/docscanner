@@ -77,7 +77,7 @@ class CloudArchiveFilterTest {
             tags = listOf("Fatura", "Ev"),
             clientUpdatedAt = localTime(2026, Calendar.DECEMBER, 20, 9)
         )
-        val localeTr = Locale("tr", "TR")
+        val localeTr = Locale.forLanguageTag("tr-TR")
 
         assertTrue(matchesCloudQuickSearch(doc, "#fatura", "Finans", "20.12.2026 20 Ara 2026", localeTr))
         assertTrue(matchesCloudQuickSearch(doc, "bedaş #ev", "Finans", "20.12.2026 20 Ara 2026", localeTr))

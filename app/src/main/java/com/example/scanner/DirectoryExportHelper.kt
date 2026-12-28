@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -44,7 +45,7 @@ object DirectoryExportHelper {
             ).joinToString("  •  ")
             Triple(head, meta, it.notes)
         }
-        return writeDirectoryPdf(file, "Ev & Ofis Envanter Defteri", "${items.size} kayıtlı ürün • Garanti ve seri no listesi", Color.parseColor("#0F766E"), rows)
+        return writeDirectoryPdf(context, file, "Ev & Ofis Envanter Defteri", "${items.size} kayıtlı ürün • Garanti ve seri no listesi", Color.parseColor("#0F766E"), rows)
     }
 
     fun exportInventoryCsv(context: Context, items: List<InventoryItem>): File? {
@@ -64,6 +65,7 @@ object DirectoryExportHelper {
             file
         } catch (e: Exception) {
             Log.e(TAG, "Inventory CSV failed", e)
+            CrashGuard.recordException(context, "Envanter CSV Dışa Aktarma", e)
             null
         }
     }
@@ -83,7 +85,7 @@ object DirectoryExportHelper {
             ).joinToString("  •  ")
             Triple(head, meta, c.address.ifBlank { c.notes })
         }
-        return writeDirectoryPdf(file, "Kartvizit & Kişi Rehberi", "${contacts.size} kayıtlı kişi • İletişim dizini", Color.parseColor("#0284C7"), rows)
+        return writeDirectoryPdf(context, file, "Kartvizit & Kişi Rehberi", "${contacts.size} kayıtlı kişi • İletişim dizini", Color.parseColor("#0284C7"), rows)
     }
 
     fun exportContactsCsv(context: Context, contacts: List<SavedContactRecord>): File? {
@@ -103,11 +105,13 @@ object DirectoryExportHelper {
             file
         } catch (e: Exception) {
             Log.e(TAG, "Contacts CSV failed", e)
+            CrashGuard.recordException(context, "Kişi Rehberi CSV Dışa Aktarma", e)
             null
         }
     }
 
     private fun writeDirectoryPdf(
+        context: Context,
         file: File,
         title: String,
         subtitle: String,
@@ -116,7 +120,7 @@ object DirectoryExportHelper {
     ): File? {
         val doc = PdfDocument()
         return try {
-            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
             val textDark = Color.parseColor("#0F172A")
             val textMuted = Color.parseColor("#475569")
             val zebraCol = Color.parseColor("#F8FAFC")
@@ -183,6 +187,7 @@ object DirectoryExportHelper {
             if (file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "writeDirectoryPdf failed", e)
+            CrashGuard.recordException(context, "Rehber/Envanter PDF Dışa Aktarma", e)
             runCatching { file.delete() }
             null
         } finally {

@@ -37,7 +37,8 @@ object FirebaseRuntimeHelper {
         return try {
             FirebaseApp.getInstance()
             true
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            Log.d(TAG, "FirebaseApp not initialized yet: ${e.javaClass.simpleName}")
             false
         }
     }

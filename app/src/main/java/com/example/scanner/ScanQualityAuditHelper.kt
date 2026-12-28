@@ -3,6 +3,7 @@ package com.example.scanner
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import com.example.security.VaultSecurityManager
 import java.io.File
@@ -79,10 +80,140 @@ object ScanQualityAuditHelper {
         pageNumber: Int,
         rawPath: String
     ): PageQualityMetrics {
-        val readablePath = VaultSecurityManager.resolveReadablePath(context, rawPath)
-        val file = File(readablePath)
-        if (!file.exists()) {
-            return PageQualityMetrics(
+        var sampleBmp: android.graphics.Bitmap? = null
+        return try {
+            val readablePath = VaultSecurityManager.resolveReadablePath(context, rawPath)
+            val file = File(readablePath)
+            if (!file.exists()) {
+                return PageQualityMetrics(
+                    pageId = pageId,
+                    pageNumber = pageNumber,
+                    widthPx = 0,
+                    heightPx = 0,
+                    sharpnessScore = 0,
+                    brightnessScore = 0,
+                    contrastScore = 0,
+                    severity = QualityAuditSeverity.FAIL,
+                    issues = listOf("Görsel dosyası bulunamadı")
+                )
+            }
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(readablePath, bounds)
+            val fullW = bounds.outWidth.coerceAtLeast(0)
+            val fullH = bounds.outHeight.coerceAtLeast(0)
+
+            val loaded = DocumentImageProcessor.loadBitmapFromFile(readablePath, 240)
+                ?: return PageQualityMetrics(
+                    pageId = pageId,
+                    pageNumber = pageNumber,
+                    widthPx = fullW,
+                    heightPx = fullH,
+                    sharpnessScore = 0,
+                    brightnessScore = 0,
+                    contrastScore = 0,
+                    severity = QualityAuditSeverity.FAIL,
+                    issues = listOf("Görsel çözümlenemedi")
+                )
+            sampleBmp = loaded
+
+            val w = loaded.width
+            val h = loaded.height
+            val pixels = IntArray(w * h)
+            loaded.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            val lum = FloatArray(pixels.size)
+            var sum = 0.0
+            for (i in pixels.indices) {
+                val c = pixels[i]
+                val y = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+                lum[i] = y
+                sum += y
+            }
+            val mean = (sum / pixels.size.coerceAtLeast(1)).toFloat()
+
+            var varSum = 0.0
+            for (v in lum) {
+                val d = v - mean
+                varSum += d * d
+            }
+            val stdDev = sqrt(varSum / pixels.size.coerceAtLeast(1)).toFloat()
+
+            // Discrete Laplacian variance for edge sharpness
+            var lapSum = 0.0
+            var lapSqSum = 0.0
+            var lapCount = 0
+            if (w > 2 && h > 2) {
+                for (y in 1 until h - 1) {
+                    val rowOffset = y * w
+                    for (x in 1 until w - 1) {
+                        val idx = rowOffset + x
+                        val lap = lum[idx - 1] + lum[idx + 1] + lum[idx - w] + lum[idx + w] - 4f * lum[idx]
+                        lapSum += lap
+                        lapSqSum += lap * lap
+                        lapCount++
+                    }
+                }
+            }
+            val lapMean = if (lapCount > 0) lapSum / lapCount else 0.0
+            val lapVar = if (lapCount > 0) (lapSqSum / lapCount) - lapMean * lapMean else 0.0
+
+            val sharpnessScore = when {
+                lapVar >= 900 -> 96
+                lapVar >= 520 -> 84
+                lapVar >= 280 -> 70
+                lapVar >= 140 -> 52
+                lapVar >= 60 -> 34
+                else -> 18
+            }
+
+            // Ideal scanned document brightness is roughly 145..235 (bright paper)
+            val brightnessScore = when {
+                mean in 145f..235f -> 95
+                mean in 115f..145f -> 78
+                mean in 235f..248f -> 80
+                mean in 85f..115f -> 56
+                mean > 248f -> 50
+                else -> 30
+            }
+
+            val contrastScore = when {
+                stdDev >= 54f -> 94
+                stdDev >= 38f -> 82
+                stdDev >= 25f -> 65
+                stdDev >= 16f -> 46
+                else -> 24
+            }
+
+            val issues = buildList {
+                if (minOf(fullW, fullH) in 1 until 900) add("Düşük çözünürlük (${fullW}×${fullH})")
+                if (sharpnessScore < 50) add("Bulanıklık / düşük netlik")
+                if (mean < 110f) add("Karanlık veya gölgeli pozlama")
+                if (mean > 248f) add("Aşırı parlak / soluk tarama")
+                if (contrastScore < 48) add("Düşük metin kontrastı")
+            }
+
+            val pageComposite = (sharpnessScore * 0.45 + contrastScore * 0.30 + brightnessScore * 0.25).toInt()
+            val severity = when {
+                pageComposite >= 74 && issues.isEmpty() -> QualityAuditSeverity.PASS
+                pageComposite >= 52 -> QualityAuditSeverity.WARN
+                else -> QualityAuditSeverity.FAIL
+            }
+
+            PageQualityMetrics(
+                pageId = pageId,
+                pageNumber = pageNumber,
+                widthPx = fullW,
+                heightPx = fullH,
+                sharpnessScore = sharpnessScore,
+                brightnessScore = brightnessScore,
+                contrastScore = contrastScore,
+                severity = severity,
+                issues = issues
+            )
+        } catch (e: Throwable) {
+            CrashGuard.recordException(context, "Tarama Kalitesi Denetimi", e)
+            PageQualityMetrics(
                 pageId = pageId,
                 pageNumber = pageNumber,
                 widthPx = 0,
@@ -91,122 +222,10 @@ object ScanQualityAuditHelper {
                 brightnessScore = 0,
                 contrastScore = 0,
                 severity = QualityAuditSeverity.FAIL,
-                issues = listOf("Görsel dosyası bulunamadı")
+                issues = listOf("Görsel analiz edilirken hata oluştu")
             )
+        } finally {
+            runCatching { sampleBmp?.recycle() }
         }
-
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(readablePath, bounds)
-        val fullW = bounds.outWidth.coerceAtLeast(0)
-        val fullH = bounds.outHeight.coerceAtLeast(0)
-
-        val sampleBmp = DocumentImageProcessor.loadBitmapFromFile(readablePath, 240)
-            ?: return PageQualityMetrics(
-                pageId = pageId,
-                pageNumber = pageNumber,
-                widthPx = fullW,
-                heightPx = fullH,
-                sharpnessScore = 0,
-                brightnessScore = 0,
-                contrastScore = 0,
-                severity = QualityAuditSeverity.FAIL,
-                issues = listOf("Görsel çözümlenemedi")
-            )
-
-        val w = sampleBmp.width
-        val h = sampleBmp.height
-        val pixels = IntArray(w * h)
-        sampleBmp.getPixels(pixels, 0, w, 0, 0, w, h)
-        sampleBmp.recycle()
-
-        val lum = FloatArray(pixels.size)
-        var sum = 0.0
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val y = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
-            lum[i] = y
-            sum += y
-        }
-        val mean = (sum / pixels.size.coerceAtLeast(1)).toFloat()
-
-        var varSum = 0.0
-        for (v in lum) {
-            val d = v - mean
-            varSum += d * d
-        }
-        val stdDev = sqrt(varSum / pixels.size.coerceAtLeast(1)).toFloat()
-
-        // Discrete Laplacian variance for edge sharpness
-        var lapSum = 0.0
-        var lapSqSum = 0.0
-        var lapCount = 0
-        if (w > 2 && h > 2) {
-            for (y in 1 until h - 1) {
-                val rowOffset = y * w
-                for (x in 1 until w - 1) {
-                    val idx = rowOffset + x
-                    val lap = lum[idx - 1] + lum[idx + 1] + lum[idx - w] + lum[idx + w] - 4f * lum[idx]
-                    lapSum += lap
-                    lapSqSum += lap * lap
-                    lapCount++
-                }
-            }
-        }
-        val lapMean = if (lapCount > 0) lapSum / lapCount else 0.0
-        val lapVar = if (lapCount > 0) (lapSqSum / lapCount) - lapMean * lapMean else 0.0
-
-        val sharpnessScore = when {
-            lapVar >= 900 -> 96
-            lapVar >= 520 -> 84
-            lapVar >= 280 -> 70
-            lapVar >= 140 -> 52
-            lapVar >= 60 -> 34
-            else -> 18
-        }
-
-        // Ideal scanned document brightness is roughly 145..235 (bright paper)
-        val brightnessScore = when {
-            mean in 145f..235f -> 95
-            mean in 115f..145f -> 78
-            mean in 235f..248f -> 80
-            mean in 85f..115f -> 56
-            mean > 248f -> 50
-            else -> 30
-        }
-
-        val contrastScore = when {
-            stdDev >= 54f -> 94
-            stdDev >= 38f -> 82
-            stdDev >= 25f -> 65
-            stdDev >= 16f -> 46
-            else -> 24
-        }
-
-        val issues = buildList {
-            if (minOf(fullW, fullH) in 1 until 900) add("Düşük çözünürlük (${fullW}×${fullH})")
-            if (sharpnessScore < 50) add("Bulanıklık / düşük netlik")
-            if (mean < 110f) add("Karanlık veya gölgeli pozlama")
-            if (mean > 248f) add("Aşırı parlak / soluk tarama")
-            if (contrastScore < 48) add("Düşük metin kontrastı")
-        }
-
-        val pageComposite = (sharpnessScore * 0.45 + contrastScore * 0.30 + brightnessScore * 0.25).toInt()
-        val severity = when {
-            pageComposite >= 74 && issues.isEmpty() -> QualityAuditSeverity.PASS
-            pageComposite >= 52 -> QualityAuditSeverity.WARN
-            else -> QualityAuditSeverity.FAIL
-        }
-
-        return PageQualityMetrics(
-            pageId = pageId,
-            pageNumber = pageNumber,
-            widthPx = fullW,
-            heightPx = fullH,
-            sharpnessScore = sharpnessScore,
-            brightnessScore = brightnessScore,
-            contrastScore = contrastScore,
-            severity = severity,
-            issues = issues
-        )
     }
 }

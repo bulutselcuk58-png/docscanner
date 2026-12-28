@@ -24,9 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,14 +45,20 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
+import com.example.core.safeCopyPlainText
+import com.example.core.safeSharePlainText
 import com.example.data.DocumentWithPages
 import com.example.data.FolderEntity
 import com.example.scanner.ArchiveCategoryStat
@@ -58,6 +66,10 @@ import com.example.scanner.ArchiveMonthStat
 import com.example.scanner.ArchiveStatsPdfPayload
 import com.example.scanner.DocumentCategory
 import com.example.scanner.parseFlexibleAmount
+import com.example.ui.components.ArchiveHealthScoreCard
+import com.example.ui.components.computeArchiveHealthScore
+import com.example.ui.components.formatArchiveStatsShareReport
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -74,25 +86,30 @@ fun ArchiveStatsScreen(
     onGenerateInsight: (String) -> Unit,
     onExportPdf: (ArchiveStatsPdfPayload) -> Unit,
     onDeleteEmptyFolders: () -> Unit,
+    onOpenQuickCommand: () -> Unit = {},
+    pendingDocsCount: Int = 0,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
 
-    val trLocale = remember { Locale("tr", "TR") }
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val trLocale = remember { Locale.forLanguageTag("tr-TR") }
     val currencyFmt = remember { NumberFormat.getCurrencyInstance(trLocale) }
-    val teal = Color(0xFF0F766E)
-    val indigo = Color(0xFF4F46E5)
-    val amber = Color(0xFFD97706)
-    val sky = Color(0xFF0284C7)
-    val rose = Color(0xFFBE123C)
-    val slate = Color(0xFF64748B)
+    val teal = MaterialTheme.colorScheme.primary
+    val indigo = MaterialTheme.colorScheme.secondary
+    val amber = MaterialTheme.colorScheme.tertiary
+    val sky = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+    val rose = MaterialTheme.colorScheme.error
+    val slate = MaterialTheme.colorScheme.onSurfaceVariant
 
     val totalDocs = allDocuments.size
     val totalPages = remember(allDocuments) { allDocuments.sumOf { it.pages.size } }
     val ocrCount = remember(allDocuments) { allDocuments.count { it.document.extractedText.isNotBlank() } }
     val ocrPercent = if (totalDocs > 0) ((ocrCount * 100f) / totalDocs).toInt() else 0
     val totalSpend = remember(allDocuments) {
-        allDocuments.sumOf { parseFlexibleAmount(it.document.receiptTotal) ?: 0.0 }
+        allDocuments.sumOf { parseFlexibleAmount(it.document.receiptTotal) }
     }
     val totalSpendFormatted = remember(totalSpend) {
         if (totalSpend > 0.0) currencyFmt.format(totalSpend) else "0,00 ₺"
@@ -156,6 +173,31 @@ fun ArchiveStatsScreen(
         )
     }
 
+    val categorizedCount = remember(allDocuments) {
+        allDocuments.count { !it.document.categoryKey.equals(DocumentCategory.OTHER.name, ignoreCase = true) }
+    }
+    val archiveHealth = remember(totalDocs, ocrCount, categorizedCount, pendingDocsCount) {
+        computeArchiveHealthScore(
+            totalDocs = totalDocs,
+            ocrReadyDocs = ocrCount,
+            categorizedDocs = categorizedCount,
+            pendingDocs = pendingDocsCount
+        )
+    }
+    val shareReportText = remember(
+        totalDocs, totalPages, ocrCount, pendingDocsCount, totalSpendFormatted, archiveHealth, categoryStats
+    ) {
+        formatArchiveStatsShareReport(
+            totalDocs = totalDocs,
+            totalPages = totalPages,
+            ocrReadyDocs = ocrCount,
+            pendingDocs = pendingDocsCount,
+            totalSpendFormatted = totalSpendFormatted,
+            health = archiveHealth,
+            categoryStats = categoryStats
+        )
+    }
+
     val statsTextSummary = remember(pdfPayload) {
         buildString {
             appendLine("Toplam Belge: $totalDocs, Toplam Sayfa: $totalPages, OCR Oranı: %$ocrPercent")
@@ -196,6 +238,26 @@ fun ArchiveStatsScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = onOpenQuickCommand,
+                        modifier = Modifier.testTag("archive_stats_quick_command_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Hızlı komut ve arama")
+                    }
+                    IconButton(
+                        onClick = {
+                            safeSharePlainText(
+                                context = context,
+                                subject = "docscanner Arşiv İstatistik Özeti",
+                                text = shareReportText,
+                                chooserTitle = "İstatistik Özetini Paylaş",
+                                source = "Arşiv İstatistik Paylaşım"
+                            )
+                        },
+                        modifier = Modifier.testTag("archive_stats_topbar_share_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Özeti paylaş")
+                    }
+                    IconButton(
                         onClick = { onExportPdf(pdfPayload) },
                         modifier = Modifier.testTag("archive_stats_export_pdf_button")
                     ) {
@@ -222,6 +284,36 @@ fun ArchiveStatsScreen(
                     StatsKpiCard("Sayfa", "$totalPages", indigo, Modifier.weight(1f))
                     StatsKpiCard("OCR", "%$ocrPercent", sky, Modifier.weight(1f))
                 }
+            }
+
+            item {
+                ArchiveHealthScoreCard(
+                    health = archiveHealth,
+                    pendingDocs = pendingDocsCount,
+                    onCopyReport = {
+                        scope.launch {
+                            safeCopyPlainText(
+                                context = context,
+                                clipboard = clipboard,
+                                label = "Arşiv İstatistik Özeti",
+                                text = shareReportText,
+                                source = "Arşiv İstatistik Kopyalama",
+                                onSuccess = {
+                                    Toast.makeText(context, "Arşiv özeti kopyalandı", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    },
+                    onShareReport = {
+                        safeSharePlainText(
+                            context = context,
+                            subject = "docscanner Arşiv İstatistik Özeti",
+                            text = shareReportText,
+                            chooserTitle = "İstatistik Özetini Paylaş",
+                            source = "Arşiv İstatistik Paylaşım"
+                        )
+                    }
+                )
             }
 
             item {

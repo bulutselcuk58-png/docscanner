@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.min
@@ -53,9 +54,9 @@ object DocumentToolsUtils {
             textAlign = Paint.Align.CENTER
         }
 
-        val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr", "TR"))
+        val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.forLanguageTag("tr-TR"))
             .format(java.util.Date())
-        val baseWm = watermarkText.trim().uppercase(java.util.Locale("tr", "TR"))
+        val baseWm = watermarkText.trim().uppercase(java.util.Locale.forLanguageTag("tr-TR"))
         val fullWmText = when {
             baseWm.isEmpty() -> ""
             watermarkIncludeDate -> "$baseWm • $todayStr"
@@ -394,16 +395,27 @@ object DocumentToolsUtils {
      * Saves a transparent PNG signature bitmap (auto-trimmed) into permanent filesDir/signatures/.
      */
     fun saveSignaturePng(context: Context, bitmap: Bitmap): File {
-        val trimmed = trimTransparentMargins(bitmap)
-        val dir = File(context.filesDir, "signatures").apply { mkdirs() }
-        val file = File(dir, "sig_${System.currentTimeMillis()}.png")
-        FileOutputStream(file).use { out ->
-            trimmed.compress(Bitmap.CompressFormat.PNG, 100, out)
+        var trimmed: Bitmap? = null
+        var file: File? = null
+        try {
+            val outBmp = trimTransparentMargins(bitmap)
+            trimmed = outBmp
+            val dir = File(context.filesDir, "signatures").apply { mkdirs() }
+            val target = File(dir, "sig_${System.currentTimeMillis()}.png")
+            file = target
+            FileOutputStream(target).use { out ->
+                outBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            return target
+        } catch (e: Throwable) {
+            runCatching { file?.delete() }
+            CrashGuard.recordException(context, "İmza PNG Kaydetme", e)
+            throw e
+        } finally {
+            if (trimmed != null && trimmed !== bitmap) {
+                runCatching { trimmed.recycle() }
+            }
         }
-        if (trimmed !== bitmap) {
-            trimmed.recycle()
-        }
-        return file
     }
 
     /**
@@ -548,142 +560,186 @@ object DocumentToolsUtils {
         }
         val totalSpacing = spacingPx * (imagePaths.size + 1)
         val rawTotalH = scaledHeights.sum() + totalSpacing
-        val globalScale = if (rawTotalH > maxTotalHeight) {
+        val maxTotalPixels = 12_000_000f
+        val heightScale = if (rawTotalH > maxTotalHeight) {
             maxTotalHeight.toFloat() / rawTotalH.toFloat()
         } else 1f
+        val projectedPixels = targetWidth.toFloat() * rawTotalH.toFloat()
+        val pixelScale = if (projectedPixels > maxTotalPixels) {
+            kotlin.math.sqrt(maxTotalPixels / projectedPixels)
+        } else 1f
+        val globalScale = minOf(heightScale, pixelScale)
 
         val outW = (targetWidth * globalScale).toInt().coerceAtLeast(320)
         val finalHeights = scaledHeights.map { (it * globalScale).toInt().coerceAtLeast(60) }
         val finalSpacing = (spacingPx * globalScale).toInt().coerceAtLeast(4)
         val outH = (finalHeights.sum() + finalSpacing * (imagePaths.size + 1)).coerceAtLeast(120)
 
-        val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(result)
-        canvas.drawColor(Color.rgb(241, 245, 249))
+        var result: Bitmap? = null
+        var outFile: File? = null
+        try {
+            val canvasBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.RGB_565)
+            result = canvasBmp
+            val canvas = Canvas(canvasBmp)
+            canvas.drawColor(Color.rgb(241, 245, 249))
 
-        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(203, 213, 225)
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-        }
-        val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(42, 15, 118, 110)
-            textSize = (outW * 0.08f).coerceIn(22f, 64f)
-            textAlign = Paint.Align.CENTER
-            isFakeBoldText = true
-        }
-
-        val sidePad = (finalSpacing * 0.5f).coerceAtLeast(4f)
-        var cursorY = finalSpacing.toFloat()
-
-        imagePaths.forEachIndexed { idx, path ->
-            val bmp = DocumentImageProcessor.loadBitmapFromFile(path, maxDimPx = (outW * 1.4f).toInt().coerceAtLeast(800))
-            val h = finalHeights[idx].toFloat()
-            val rect = RectF(sidePad, cursorY, outW - sidePad, cursorY + h)
-            canvas.drawRect(rect, Paint().apply { color = Color.WHITE })
-            if (bmp != null) {
-                canvas.drawBitmap(bmp, null, rect, bmpPaint)
-                bmp.recycle()
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(203, 213, 225)
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
             }
-            canvas.drawRect(rect, borderPaint)
-
-            if (watermarkText.isNotBlank()) {
-                canvas.save()
-                canvas.clipRect(rect)
-                canvas.rotate(-28f, rect.centerX(), rect.centerY())
-                canvas.drawText(watermarkText.uppercase(), rect.centerX(), rect.centerY(), wmPaint)
-                canvas.restore()
+            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(42, 15, 118, 110)
+                textSize = (outW * 0.08f).coerceIn(22f, 64f)
+                textAlign = Paint.Align.CENTER
+                isFakeBoldText = true
             }
 
-            cursorY += h + finalSpacing
-        }
+            val sidePad = (finalSpacing * 0.5f).coerceAtLeast(4f)
+            var cursorY = finalSpacing.toFloat()
 
-        val dir = DocumentImageProcessor.getExportDir(context)
-        val safeName = title
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "docscanner_Uzun" }
-            .take(36)
-        val outFile = File(dir, "${safeName}_uzun_${System.currentTimeMillis()}.jpg")
-        FileOutputStream(outFile).use { out ->
-            result.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            imagePaths.forEachIndexed { idx, path ->
+                val bmp = DocumentImageProcessor.loadBitmapFromFile(path, maxDimPx = (outW * 1.4f).toInt().coerceAtLeast(800))
+                val h = finalHeights[idx].toFloat()
+                val rect = RectF(sidePad, cursorY, outW - sidePad, cursorY + h)
+                canvas.drawRect(rect, Paint().apply { color = Color.WHITE })
+                if (bmp != null) {
+                    try {
+                        canvas.drawBitmap(bmp, null, rect, bmpPaint)
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                canvas.drawRect(rect, borderPaint)
+
+                if (watermarkText.isNotBlank()) {
+                    canvas.save()
+                    canvas.clipRect(rect)
+                    canvas.rotate(-28f, rect.centerX(), rect.centerY())
+                    canvas.drawText(watermarkText.uppercase(), rect.centerX(), rect.centerY(), wmPaint)
+                    canvas.restore()
+                }
+
+                cursorY += h + finalSpacing
+            }
+
+            val dir = DocumentImageProcessor.getExportDir(context)
+            val safeName = title
+                .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
+                .trim()
+                .replace(Regex("\\s+"), "_")
+                .ifBlank { "docscanner_Uzun" }
+                .take(36)
+            val target = File(dir, "${safeName}_uzun_${System.currentTimeMillis()}.jpg")
+            outFile = target
+            FileOutputStream(target).use { out ->
+                canvasBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            return target
+        } catch (e: Throwable) {
+            runCatching { outFile?.delete() }
+            CrashGuard.recordException(context, "Uzun Görsel Birleştirme", e)
+            throw e
+        } finally {
+            runCatching { result?.recycle() }
         }
-        result.recycle()
-        return outFile
     }
 
     /**
      * Saves plain extracted/translated text as a shareable UTF-8 .txt file.
      */
     fun saveTextFile(context: Context, title: String, content: String): File {
-        val dir = DocumentImageProcessor.getExportDir(context)
-        val safeName = title
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "docscanner_Metin" }
-            .take(40)
-        val file = File(dir, "${safeName}_${System.currentTimeMillis()}.txt")
-        file.writeText(content, Charsets.UTF_8)
-        return file
+        var file: File? = null
+        try {
+            val dir = DocumentImageProcessor.getExportDir(context)
+            val safeName = title
+                .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
+                .trim()
+                .replace(Regex("\\s+"), "_")
+                .ifBlank { "docscanner_Metin" }
+                .take(40)
+            val target = File(dir, "${safeName}_${System.currentTimeMillis()}.txt")
+            file = target
+            target.writeText(content, Charsets.UTF_8)
+            return target
+        } catch (e: Throwable) {
+            runCatching { file?.delete() }
+            CrashGuard.recordException(context, "Metin Dosyası Kaydetme", e)
+            throw e
+        }
     }
 
     /**
      * Saves CSV report content with UTF-8 BOM so Turkish characters open properly in Excel/Sheets.
      */
     fun saveCsvFile(context: Context, title: String, csvContent: String): File {
-        val dir = DocumentImageProcessor.getExportDir(context)
-        val safeName = title
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "docscanner_Rapor" }
-            .take(40)
-        val file = File(dir, "${safeName}_${System.currentTimeMillis()}.csv")
-        val contentWithBom = if (csvContent.startsWith("\uFEFF")) csvContent else "\uFEFF$csvContent"
-        file.writeText(contentWithBom, Charsets.UTF_8)
-        return file
+        var file: File? = null
+        try {
+            val dir = DocumentImageProcessor.getExportDir(context)
+            val safeName = title
+                .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
+                .trim()
+                .replace(Regex("\\s+"), "_")
+                .ifBlank { "docscanner_Rapor" }
+                .take(40)
+            val target = File(dir, "${safeName}_${System.currentTimeMillis()}.csv")
+            file = target
+            val contentWithBom = if (csvContent.startsWith("\uFEFF")) csvContent else "\uFEFF$csvContent"
+            target.writeText(contentWithBom, Charsets.UTF_8)
+            return target
+        } catch (e: Throwable) {
+            runCatching { file?.delete() }
+            CrashGuard.recordException(context, "CSV Dosyası Kaydetme", e)
+            throw e
+        }
     }
 
     /**
      * Exports a contact card as a UTF-8 vCard 3.0 (.vcf) file for easy sharing or importing.
      */
     fun saveVCardFile(context: Context, card: AiBusinessCardData): File {
-        fun esc(value: String): String = value
-            .replace("\\", "\\\\")
-            .replace(";", "\\;")
-            .replace(",", "\\,")
-            .replace("\r\n", "\\n")
-            .replace("\n", "\\n")
+        var file: File? = null
+        try {
+            fun esc(value: String): String = value
+                .replace("\\", "\\\\")
+                .replace(";", "\\;")
+                .replace(",", "\\,")
+                .replace("\r\n", "\\n")
+                .replace("\n", "\\n")
 
-        val lines = buildList {
-            add("BEGIN:VCARD")
-            add("VERSION:3.0")
-            val displayName = card.fullName.ifBlank { card.company.ifBlank { "Kisi" } }
-            add("FN:${esc(displayName)}")
-            add("N:${esc(displayName)};;;;")
-            if (card.company.isNotBlank()) add("ORG:${esc(card.company)}")
-            if (card.jobTitle.isNotBlank()) add("TITLE:${esc(card.jobTitle)}")
-            if (card.phone.isNotBlank()) add("TEL;TYPE=CELL,VOICE:${esc(card.phone)}")
-            if (card.secondaryPhone.isNotBlank()) add("TEL;TYPE=WORK,VOICE:${esc(card.secondaryPhone)}")
-            if (card.email.isNotBlank()) add("EMAIL;TYPE=INTERNET:${esc(card.email)}")
-            if (card.website.isNotBlank()) add("URL:${esc(card.website)}")
-            if (card.address.isNotBlank()) add("ADR;TYPE=WORK:;;${esc(card.address)};;;;")
-            add("END:VCARD")
+            val lines = buildList {
+                add("BEGIN:VCARD")
+                add("VERSION:3.0")
+                val displayName = card.fullName.ifBlank { card.company.ifBlank { "Kisi" } }
+                add("FN:${esc(displayName)}")
+                add("N:${esc(displayName)};;;;")
+                if (card.company.isNotBlank()) add("ORG:${esc(card.company)}")
+                if (card.jobTitle.isNotBlank()) add("TITLE:${esc(card.jobTitle)}")
+                if (card.phone.isNotBlank()) add("TEL;TYPE=CELL,VOICE:${esc(card.phone)}")
+                if (card.secondaryPhone.isNotBlank()) add("TEL;TYPE=WORK,VOICE:${esc(card.secondaryPhone)}")
+                if (card.email.isNotBlank()) add("EMAIL;TYPE=INTERNET:${esc(card.email)}")
+                if (card.website.isNotBlank()) add("URL:${esc(card.website)}")
+                if (card.address.isNotBlank()) add("ADR;TYPE=WORK:;;${esc(card.address)};;;;")
+                add("END:VCARD")
+            }
+
+            val dir = DocumentImageProcessor.getExportDir(context)
+            val safeName = (card.fullName.ifBlank { card.company }.ifBlank { "Kartvizit" })
+                .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
+                .trim()
+                .replace(Regex("\\s+"), "_")
+                .ifBlank { "Kartvizit" }
+                .take(36)
+            val target = File(dir, "${safeName}_${System.currentTimeMillis()}.vcf")
+            file = target
+            target.writeText(lines.joinToString("\r\n") + "\r\n", Charsets.UTF_8)
+            return target
+        } catch (e: Throwable) {
+            runCatching { file?.delete() }
+            CrashGuard.recordException(context, "vCard Dosyası Kaydetme", e)
+            throw e
         }
-
-        val dir = DocumentImageProcessor.getExportDir(context)
-        val safeName = (card.fullName.ifBlank { card.company }.ifBlank { "Kartvizit" })
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Kartvizit" }
-            .take(36)
-        val file = File(dir, "${safeName}_${System.currentTimeMillis()}.vcf")
-        file.writeText(lines.joinToString("\r\n") + "\r\n", Charsets.UTF_8)
-        return file
     }
 
     /**
@@ -705,7 +761,7 @@ object DocumentToolsUtils {
         val w = out.width.toFloat().coerceAtLeast(1f)
         val h = out.height.toFloat().coerceAtLeast(1f)
 
-        val mainLabel = stampText.trim().ifBlank { "ONAYLANDI" }.uppercase(java.util.Locale("tr", "TR"))
+        val mainLabel = stampText.trim().ifBlank { "ONAYLANDI" }.uppercase(java.util.Locale.forLanguageTag("tr-TR"))
         val cleanDate = dateText?.trim()?.takeIf { it.isNotEmpty() }
 
         val targetWidth = (w * scaleFraction.coerceIn(0.18f, 0.70f)).coerceAtLeast(150f)

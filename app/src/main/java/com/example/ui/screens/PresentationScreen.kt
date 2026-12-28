@@ -1,8 +1,7 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import com.example.ui.theme.ToolAccentTeal
+
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -64,20 +63,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.scanner.PresentationSlideCount
 import com.example.viewmodel.PresentationUiState
+import kotlinx.coroutines.launch
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,6 +102,8 @@ fun PresentationScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var showSpeakerNotes by remember { mutableStateOf(true) }
 
     val galleryPicker = rememberLauncherForActivityResult(
@@ -113,7 +119,7 @@ fun PresentationScreen(
     }
 
     val hasSource = !state.sourcePreviewPath.isNullOrBlank() || state.extraText.isNotBlank()
-    val accent = Color(0xFF0F766E)
+    val accent = ToolAccentTeal
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -212,8 +218,11 @@ fun PresentationScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = galleryPicker,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Sunum Görsel Seç"
                                         )
                                     },
                                     modifier = Modifier.testTag("presentation_pick_image_button")
@@ -393,9 +402,18 @@ fun PresentationScreen(
                                     OutlinedButton(
                                         onClick = {
                                             val text = onBuildExportText()
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Sunum Notları", text))
-                                            Toast.makeText(context, "Sunum metni kopyalandı", Toast.LENGTH_SHORT).show()
+                                            scope.launch {
+                                                safeCopyPlainText(
+                                                    context = context,
+                                                    clipboard = clipboard,
+                                                    label = "Sunum Notları",
+                                                    text = text,
+                                                    source = "Sunum Notları Kopyalama",
+                                                    onSuccess = {
+                                                        Toast.makeText(context, "Sunum metni kopyalandı", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -435,7 +453,12 @@ fun PresentationScreen(
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            savePdfLauncher.launch("${res.title.take(24).ifBlank { "Sunum" }}_Slaytlar.pdf")
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = savePdfLauncher,
+                                                input = "${res.title.take(24).ifBlank { "Sunum" }}_Slaytlar.pdf",
+                                                source = "Sunum PDF Kaydet"
+                                            )
                                         },
                                         enabled = !state.isExporting,
                                         modifier = Modifier

@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,6 +53,7 @@ class MeetingAudioRecorder(private val context: Context) {
             target
         } catch (e: Exception) {
             Log.e("MeetingAudioRecorder", "Failed to start recording", e)
+            CrashGuard.recordException(context, "Toplantı Ses Kaydı Başlatma", e)
             runCatching { target.delete() }
             recorder = null
             outputFile = null
@@ -72,6 +74,7 @@ class MeetingAudioRecorder(private val context: Context) {
             if (file != null && file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e("MeetingAudioRecorder", "Failed to stop recording cleanly", e)
+            CrashGuard.recordException(context, "Toplantı Ses Kaydı Durdurma", e)
             runCatching { mr.release() }
             runCatching { file?.delete() }
             recorder = null

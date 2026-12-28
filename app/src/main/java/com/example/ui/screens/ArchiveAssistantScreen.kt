@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -63,17 +64,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -81,6 +85,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.TextButton
+import com.example.core.safeCopyPlainText
 import com.example.data.FolderEntity
 import com.example.scanner.ArchiveChatMessage
 import com.example.scanner.ArchiveCitation
@@ -116,7 +121,9 @@ fun ArchiveAssistantScreen(
 ) {
     BackHandler { onBack() }
 
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var inputText by remember { mutableStateOf("") }
     var folderMenuExpanded by remember { mutableStateOf(false) }
@@ -196,7 +203,9 @@ fun ArchiveAssistantScreen(
                                         }
                                     }
                                 }
-                                clipboard.setText(AnnotatedString(transcript))
+                                clipboardScope.launch {
+                                    safeCopyPlainText(context, clipboard, "Arşiv sohbet özeti", transcript, "Arşiv Sohbet Özeti Kopyalama")
+                                }
                                 onCopiedNotice()
                             },
                             modifier = Modifier.testTag("archive_ai_copy_all_button")
@@ -534,7 +543,9 @@ fun ArchiveAssistantScreen(
                         ArchiveChatBubble(
                             message = msg,
                             onCopy = {
-                                clipboard.setText(AnnotatedString(msg.text))
+                                clipboardScope.launch {
+                                    safeCopyPlainText(context, clipboard, "Yanıt", msg.text, "Arşiv Yanıt Kopyalama")
+                                }
                                 onCopiedNotice()
                             },
                             onOpenDocument = onOpenDocument

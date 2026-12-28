@@ -5,6 +5,8 @@ import android.content.Intent
 import android.provider.CalendarContract
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.example.core.CrashGuard
+import com.example.core.safeStartActivity
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -44,7 +46,7 @@ object CalendarEventHelper {
 
     fun formatDisplayDate(dateIso: String): String {
         val millis = parseIsoDateToMillis(dateIso) ?: return dateIso
-        val fmt = SimpleDateFormat("d MMMM yyyy, EEEE", Locale("tr", "TR"))
+        val fmt = SimpleDateFormat("d MMMM yyyy, EEEE", Locale.forLanguageTag("tr-TR"))
         return fmt.format(millis)
     }
 
@@ -71,10 +73,15 @@ object CalendarEventHelper {
                 putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, !hasExplicitTime)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            true
+            safeStartActivity(
+                context = context,
+                intent = intent,
+                source = "Takvim Etkinliği Açma",
+                fallbackMessage = "Cihazda takvim uygulaması bulunamadı."
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Unable to open calendar insert intent", e)
+            CrashGuard.recordException(context, "Takvim Etkinliği Açma", e)
             false
         }
     }
@@ -155,21 +162,24 @@ object CalendarEventHelper {
                 putExtra(Intent.EXTRA_SUBJECT, baseName)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(
-                Intent.createChooser(intent, "Takvim Dosyası (.ics) Paylaş").apply {
+            safeStartActivity(
+                context = context,
+                intent = Intent.createChooser(intent, "Takvim Dosyası (.ics) Paylaş").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
+                },
+                source = "Takvim ICS Paylaşımı",
+                fallbackMessage = "Takvim dosyasını paylaşabilecek uygulama bulunamadı."
             )
-            true
         } catch (e: Exception) {
             Log.e(TAG, "shareIcsFile failed", e)
+            CrashGuard.recordException(context, "Takvim ICS Paylaşımı", e)
             false
         }
     }
 
     fun formatShortTurkishDate(dateIso: String): String {
         val millis = parseIsoDateToMillis(dateIso) ?: return dateIso
-        return SimpleDateFormat("d MMM", Locale("tr", "TR")).format(millis)
+        return SimpleDateFormat("d MMM", Locale.forLanguageTag("tr-TR")).format(millis)
     }
 
     /**
@@ -180,7 +190,7 @@ object CalendarEventHelper {
         rawText: String,
         baseMillis: Long = System.currentTimeMillis()
     ): String? {
-        val tr = Locale("tr", "TR")
+        val tr = Locale.forLanguageTag("tr-TR")
         val clean = rawText.trim()
         if (clean.isEmpty()) return null
         val lower = clean.lowercase(tr)

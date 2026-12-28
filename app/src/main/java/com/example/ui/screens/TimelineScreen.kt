@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -26,18 +28,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -52,16 +62,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeSharePlainText
 import com.example.data.DocumentWithPages
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentWorkflowStatus
 import com.example.security.VaultSecurityManager
+import com.example.ui.components.TimelineSortOrder
+import com.example.ui.components.formatTimelinePeriodSummary
+import com.example.ui.components.matchesTimelineQuery
+import com.example.ui.components.sortTimelineDocuments
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,13 +94,14 @@ private data class TimelineMonthGroup(
     val totalPages: Int
 )
 
+@Composable
 private fun categoryAccentColor(cat: DocumentCategory): Color = when (cat) {
-    DocumentCategory.INVOICE -> Color(0xFF0F766E)
-    DocumentCategory.CONTRACT -> Color(0xFFB45309)
-    DocumentCategory.ID -> Color(0xFF0284C7)
-    DocumentCategory.NOTES -> Color(0xFF7C3AED)
-    DocumentCategory.REPORT -> Color(0xFF2563EB)
-    else -> Color(0xFF475569)
+    DocumentCategory.INVOICE -> MaterialTheme.colorScheme.primary
+    DocumentCategory.CONTRACT -> MaterialTheme.colorScheme.tertiary
+    DocumentCategory.ID -> MaterialTheme.colorScheme.secondary
+    DocumentCategory.NOTES -> MaterialTheme.colorScheme.onPrimaryContainer
+    DocumentCategory.REPORT -> MaterialTheme.colorScheme.onSecondaryContainer
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,49 +110,62 @@ fun TimelineScreen(
     allDocuments: List<DocumentWithPages>,
     allStatuses: Map<Long, DocumentWorkflowStatus> = emptyMap(),
     onBack: () -> Unit,
-    onOpenDocument: (Long) -> Unit
+    onOpenDocument: (Long) -> Unit,
+    onOpenQuickCommand: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(DocumentCategory.ALL) }
+    var sortOrder by remember { mutableStateOf(TimelineSortOrder.NEWEST) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    val trLocale = remember { Locale("tr", "TR") }
+    val trLocale = remember { Locale.forLanguageTag("tr-TR") }
     val monthKeyFmt = remember(trLocale) { SimpleDateFormat("yyyy-MM", trLocale) }
     val monthLabelFmt = remember(trLocale) { SimpleDateFormat("MMMM yyyy", trLocale) }
     val dayFmt = remember(trLocale) { SimpleDateFormat("d MMM", trLocale) }
 
-    val groups = remember(allDocuments, searchQuery, selectedCategory) {
-        val q = searchQuery.trim().lowercase(trLocale)
-        allDocuments
-            .asSequence()
-            .filter { selectedCategory == DocumentCategory.ALL || it.document.categoryKey == selectedCategory.key }
-            .filter { doc ->
-                q.isEmpty() ||
-                    doc.document.title.lowercase(trLocale).contains(q) ||
-                    doc.document.tags.lowercase(trLocale).contains(q) ||
-                    doc.document.receiptMerchant.lowercase(trLocale).contains(q) ||
-                    doc.document.extractedText.lowercase(trLocale).contains(q)
+    val groups = remember(allDocuments, searchQuery, selectedCategory, sortOrder) {
+        val filtered = allDocuments.filter { doc ->
+            val catOk = selectedCategory == DocumentCategory.ALL || doc.document.categoryKey == selectedCategory.key
+            val queryOk = matchesTimelineQuery(
+                title = doc.document.title,
+                tags = doc.document.tags,
+                merchant = doc.document.receiptMerchant,
+                extractedText = doc.document.extractedText,
+                query = searchQuery
+            )
+            catOk && queryOk
+        }
+        val sortedDocs = sortTimelineDocuments(filtered, sortOrder)
+        val groupedEntries = sortedDocs.groupBy { monthKeyFmt.format(Date(it.document.createdAt)) }.entries
+        val orderedEntries = when (sortOrder) {
+            TimelineSortOrder.NEWEST -> groupedEntries.sortedByDescending { it.key }
+            TimelineSortOrder.OLDEST -> groupedEntries.sortedBy { it.key }
+        }
+        orderedEntries.map { (key, docs) ->
+            val sampleDate = Date(docs.first().document.createdAt)
+            val label = monthLabelFmt.format(sampleDate).replaceFirstChar {
+                if (it.isLowerCase()) it.titlecase(trLocale) else it.toString()
             }
-            .sortedByDescending { it.document.createdAt }
-            .groupBy { monthKeyFmt.format(Date(it.document.createdAt)) }
-            .entries
-            .sortedByDescending { it.key }
-            .map { (key, docs) ->
-                val sampleDate = Date(docs.first().document.createdAt)
-                val label = monthLabelFmt.format(sampleDate).replaceFirstChar {
-                    if (it.isLowerCase()) it.titlecase(trLocale) else it.toString()
-                }
-                TimelineMonthGroup(
-                    key = key,
-                    label = label,
-                    documents = docs,
-                    totalPages = docs.sumOf { it.pages.size }
-                )
-            }
+            TimelineMonthGroup(
+                key = key,
+                label = label,
+                documents = docs,
+                totalPages = docs.sumOf { it.pages.size }
+            )
+        }
     }
+
+    val totalDocs = groups.sumOf { it.documents.size }
+    val totalPages = groups.sumOf { it.totalPages }
+    val hasActiveFilters = searchQuery.isNotBlank() ||
+        selectedCategory != DocumentCategory.ALL ||
+        sortOrder != TimelineSortOrder.NEWEST
 
     val headerIndexByMonthKey = remember(groups) {
         val map = mutableMapOf<String, Int>()
@@ -155,7 +186,7 @@ fun TimelineScreen(
                     Column {
                         Text("Zaman Çizelgesi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "${groups.sumOf { it.documents.size }} belge • ${groups.size} ay",
+                            text = "$totalDocs belge • ${groups.size} ay • ${sortOrder.label}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -164,6 +195,63 @@ fun TimelineScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("timeline_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            val summary = formatTimelinePeriodSummary(
+                                totalDocs = totalDocs,
+                                totalPages = totalPages,
+                                monthCount = groups.size,
+                                monthLabels = groups.map { "${it.label} (${it.documents.size})" },
+                                sortOrder = sortOrder
+                            )
+                            scope.launch {
+                                safeCopyPlainText(
+                                    context = context,
+                                    clipboard = clipboard,
+                                    label = "Dönem Özeti",
+                                    text = summary,
+                                    source = "Zaman Çizelgesi Özet Kopyalama",
+                                    onSuccess = {
+                                        Toast.makeText(context, "Dönem özeti kopyalandı", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                        },
+                        enabled = totalDocs > 0,
+                        modifier = Modifier.testTag("timeline_copy_summary_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Dönem özetini kopyala")
+                    }
+                    IconButton(
+                        onClick = {
+                            val summary = formatTimelinePeriodSummary(
+                                totalDocs = totalDocs,
+                                totalPages = totalPages,
+                                monthCount = groups.size,
+                                monthLabels = groups.map { "${it.label} (${it.documents.size})" },
+                                sortOrder = sortOrder
+                            )
+                            safeSharePlainText(
+                                context = context,
+                                subject = "docscanner Dönem Özeti",
+                                text = summary,
+                                chooserTitle = "Dönem Özetini Paylaş",
+                                source = "Zaman Çizelgesi Özet Paylaşımı"
+                            )
+                        },
+                        enabled = totalDocs > 0,
+                        modifier = Modifier.testTag("timeline_share_summary_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Dönem özetini paylaş")
+                    }
+                    IconButton(
+                        onClick = onOpenQuickCommand,
+                        modifier = Modifier.testTag("timeline_quick_command_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Hızlı komut ve arama")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -193,6 +281,16 @@ fun TimelineScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = { Text("Zaman çizelgesinde ara…") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("timeline_search_clear")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                }
+                            }
+                        } else null,
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -206,8 +304,50 @@ fun TimelineScreen(
                                 selected = selectedCategory == cat,
                                 onClick = { selectedCategory = cat },
                                 label = { Text(cat.label) },
-                                modifier = Modifier.testTag("timeline_cat_${cat.key.lowercase()}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("timeline_cat_${cat.key.lowercase()}")
                             )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        FilterChip(
+                            selected = sortOrder == TimelineSortOrder.OLDEST,
+                            onClick = {
+                                sortOrder = if (sortOrder == TimelineSortOrder.NEWEST) {
+                                    TimelineSortOrder.OLDEST
+                                } else {
+                                    TimelineSortOrder.NEWEST
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            label = { Text("Sıralama: ${sortOrder.label}") },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("timeline_sort_toggle")
+                        )
+                        if (hasActiveFilters) {
+                            TextButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    selectedCategory = DocumentCategory.ALL
+                                    sortOrder = TimelineSortOrder.NEWEST
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("timeline_reset_filters_button")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sıfırla")
+                            }
                         }
                     }
 
@@ -221,15 +361,21 @@ fun TimelineScreen(
                                     },
                                     shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.testTag("timeline_jump_${group.key}")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("timeline_jump_${group.key}")
                                 ) {
-                                    Text(
-                                        text = "${group.label} (${group.documents.size})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = "${group.label} (${group.documents.size})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -258,6 +404,20 @@ fun TimelineScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
+                            if (hasActiveFilters) {
+                                OutlinedButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedCategory = DocumentCategory.ALL
+                                        sortOrder = TimelineSortOrder.NEWEST
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("timeline_empty_reset_filters_button")
+                                ) {
+                                    Text("Filtreleri Sıfırla")
+                                }
+                            }
                         }
                     }
                 } else {
@@ -426,7 +586,7 @@ fun TimelineScreen(
                                                     Text(
                                                         text = "${doc.receiptMerchant.ifBlank { "Tutar" }}: ${doc.receiptTotal} ${doc.receiptCurrency}",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = Color(0xFF0F766E),
+                                                        color = MaterialTheme.colorScheme.primary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )

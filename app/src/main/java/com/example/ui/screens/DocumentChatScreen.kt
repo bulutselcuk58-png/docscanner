@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -55,30 +56,36 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
+import kotlinx.coroutines.launch
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
+import com.example.core.safeCopyPlainText
 import com.example.scanner.AiFormValidationResult
 import com.example.scanner.DocumentChatMessage
 import com.example.ui.components.SecureScreenEffect
+import com.example.ui.components.findRetryableChatQuestion
+import com.example.ui.components.formatChatTranscriptForCopy
 import com.example.viewmodel.DocumentChatUiState
 
 private val SuggestedQuestions = listOf(
@@ -96,6 +103,7 @@ fun DocumentChatScreen(
     state: DocumentChatUiState,
     isLocked: Boolean = false,
     onSendQuestion: (String) -> Unit,
+    onRetryLastQuestion: () -> Unit = {},
     onClearChat: () -> Unit,
     onCopiedNotice: () -> Unit,
     onRunFormAudit: () -> Unit = {},
@@ -106,7 +114,9 @@ fun DocumentChatScreen(
     BackHandler { onBack() }
     SecureScreenEffect(enabled = isLocked)
 
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var inputText by remember { mutableStateOf("") }
 
@@ -165,11 +175,34 @@ fun DocumentChatScreen(
                         modifier = Modifier.testTag("doc_chat_form_audit_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.FactCheck,
+                            imageVector = Icons.AutoMirrored.Rounded.FactCheck,
                             contentDescription = "Form eksik alan kontrolü"
                         )
                     }
                     if (state.messages.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                val transcript = formatChatTranscriptForCopy(state.documentTitle, state.messages)
+                                if (transcript.isNotBlank()) {
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Belge sohbeti",
+                                            text = transcript,
+                                            source = "Belge Sohbeti Tümünü Kopyalama",
+                                            onSuccess = onCopiedNotice
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("doc_chat_copy_all_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Tüm sohbeti kopyala"
+                            )
+                        }
                         IconButton(
                             onClick = onClearChat,
                             modifier = Modifier.testTag("doc_chat_clear_button")
@@ -253,6 +286,7 @@ fun DocumentChatScreen(
                 .padding(innerPadding)
         ) {
             if (!state.errorMessage.isNullOrBlank()) {
+                val canRetry = !state.isSending && findRetryableChatQuestion(state.messages) != null
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
@@ -262,7 +296,7 @@ fun DocumentChatScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -274,8 +308,23 @@ fun DocumentChatScreen(
                         Text(
                             text = state.errorMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (canRetry) {
+                            TextButton(
+                                onClick = onRetryLastQuestion,
+                                modifier = Modifier.testTag("doc_chat_retry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Tekrar Dene", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
@@ -368,7 +417,9 @@ fun DocumentChatScreen(
                         ChatBubble(
                             message = msg,
                             onCopy = {
-                                clipboard.setText(AnnotatedString(msg.text))
+                                clipboardScope.launch {
+                                    safeCopyPlainText(context, clipboard, "Yanıt", msg.text, "Belge Sohbet Yanıt Kopyalama")
+                                }
                                 onCopiedNotice()
                             }
                         )

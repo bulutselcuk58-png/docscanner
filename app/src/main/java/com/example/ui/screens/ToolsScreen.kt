@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -23,19 +24,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MergeType
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.BrandingWatermark
-import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Collections
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.CoPresent
@@ -46,7 +52,6 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.EventAvailable
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GppMaybe
@@ -56,9 +61,6 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.ManageSearch
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.MergeType
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -71,7 +73,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.QuestionAnswer
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -99,20 +100,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.data.DocumentWithPages
 import com.example.scanner.CaptureMode
+import com.example.ui.theme.FavoriteGold
 import com.example.scanner.ToolCatalogCategory
 import com.example.viewmodel.QrResultState
 
@@ -241,9 +248,14 @@ fun ToolsScreen(
     onTogglePinTool: (String) -> Unit = {},
     onRecordToolUsed: (String) -> Unit = {},
     onClearRecentTools: () -> Unit = {},
+    onOpenQuickCommand: () -> Unit = {},
+    usageProfile: String = "BUSINESS",
+    onChangeUsageProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var showMergeDialog by remember { mutableStateOf(false) }
     var showDocPickerFor by remember { mutableStateOf<String?>(null) }
     var showPinManagerDialog by remember { mutableStateOf(false) }
@@ -274,65 +286,70 @@ fun ToolsScreen(
         if (uri != null) onScanQrGallery(uri)
     }
 
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val secondaryAccent = MaterialTheme.colorScheme.secondary
+    val tertiaryAccent = MaterialTheme.colorScheme.tertiary
+    val errorAccent = MaterialTheme.colorScheme.error
+    val neutralAccent = MaterialTheme.colorScheme.onSurfaceVariant
     val catalog = listOf(
-        CatalogToolEntry("archive_assistant", "Tüm Arşiv YZ Asistanı", "Tüm belgelerinizi tarayıp kanıtlı Türkçe yanıt üretir", "arsiv asistan soru sor sohbet coklu belge ai tum belgeler", ToolCatalogCategory.AI, Icons.Rounded.QuestionAnswer, Color(0xFF0F766E), onOpenArchiveAssistant),
-        CatalogToolEntry("pdf_target_packager", "Hedef Boyutlu PDF Paketleyici (2/5/10 MB)", "E-posta veya portal sınırının altına otomatik sıkıştır", "hedef boyut pdf paketleyici 1 mb 2 mb 5 mb 10 mb sikistir email portal", ToolCatalogCategory.PDF, Icons.Rounded.Compress, Color(0xFF4F46E5)) { showDocPickerFor = "PDF_TARGET_SIZE" },
-        CatalogToolEntry("anomaly_audit", "Gizli Ücret & Anomali Tarama", "Fatura ve sözleşmelerde gizli komisyon, KDV ve yenileme tuzakları", "gizli ucret anomali fatura kdv matematik hata komisyon yenileme tuzak ai", ToolCatalogCategory.AI, Icons.Rounded.GppMaybe, Color(0xFFB45309)) { showDocPickerFor = "ANOMALY_AUDIT" },
-        CatalogToolEntry("pdf_privacy_packager", "PDF Meta Veri & Güvenli Paketleme", "Paylaşım öncesi yazar, XMP ve not izlerini tek adımda temizle", "pdf meta veri gizlilik temizle xmp yazar cihaz guvenli paketle sifre", ToolCatalogCategory.PDF, Icons.Rounded.VerifiedUser, Color(0xFF0F766E)) { showDocPickerFor = "PDF_PRIVACY" },
-        CatalogToolEntry("pdf_nup_layout", "Çoklu Sayfa A4 Dizim (2'li/4'lü/6'lı)", "Birden fazla sayfayı kesim çizgili tek A4 yaprağa dizer", "coklu sayfa a4 dizim 2li 4lu 6li nup kagit tasarruf kesim", ToolCatalogCategory.PDF, Icons.Rounded.GridView, Color(0xFF4F46E5)) { showDocPickerFor = "PDF_NUP" },
-        CatalogToolEntry("pdf_booklet_trim", "PDF Kenar Kırpma & Kitapçık", "Boş kenarları kırpıp yazdırılabilir A4 kitapçık dizer", "pdf kenar boslugu kirpma kitapcik baski booklet cift yonlu katlama", ToolCatalogCategory.PDF, Icons.Rounded.AutoStories, Color(0xFF0284C7)) { showDocPickerFor = "PDF_BOOKLET" },
-        CatalogToolEntry("pdf_form_fill", "PDF Form Doldur & Damga", "PDF üzerine metin, tik ✓, çarpı ✗, tarih ve damga yerleştir", "pdf form doldur metin tik onay carpi tarih damga imza kase", ToolCatalogCategory.PDF, Icons.Rounded.EditNote, Color(0xFF0F766E)) { showDocPickerFor = "PDF_FORM_FILL" },
-        CatalogToolEntry("bilingual_translate", "İki Dilli Çeviri & Karşılaştırmalı Özet", "Yan yana orijinal/çeviri sütunları ve nüans özeti", "iki dilli yan yana ceviri karsilastirmali ozet tercume ai", ToolCatalogCategory.AI, Icons.Rounded.Translate, Color(0xFF0891B2)) { showDocPickerFor = "BILINGUAL_TRANSLATE" },
-        CatalogToolEntry("pdf_a4_normalizer", "Tek Tip A4 PDF Hizalama", "Karışık boyuttaki sayfaları tek tip A4'e eşitler", "tek tip a4 hizalama pdf boyut esitle sayfa yonu baski", ToolCatalogCategory.PDF, Icons.Rounded.AspectRatio, Color(0xFF0F766E)) { showDocPickerFor = "PDF_NORMALIZER" },
-        CatalogToolEntry("form_extractor", "Kimlik, Pasaport & Form Okuyucu", "T.C., ad, tarih, MRZ ve form alanlarını ayıkla", "kimlik pasaport ehliyet form basvuru tc ad soyad mrz csv ai", ToolCatalogCategory.AI, Icons.Rounded.Badge, Color(0xFF0284C7)) { showDocPickerFor = "FORM_EXTRACTOR" },
-        CatalogToolEntry("pdf_watermark_stamp", "PDF Filigran, Damga & Bates", "GİZLİDİR filigranı, tarih damgası ve sayfa numarası", "pdf filigran damga watermark bates sayfa numarasi onay gizlidir taslak", ToolCatalogCategory.PDF, Icons.Rounded.BrandingWatermark, Color(0xFFB91C1C)) { showDocPickerFor = "PDF_WATERMARK" },
-        CatalogToolEntry("quality_audit", "Tarama Kalitesi & Belge Kontrolü", "Netlik, ışık, çözünürlük ve OCR denetimi", "kalite netlik cozunurluk isik kontrol denetim bulanik ocr", ToolCatalogCategory.ARCHIVE, Icons.Rounded.FactCheck, Color(0xFF0F766E)) { showDocPickerFor = "QUALITY_AUDIT" },
-        CatalogToolEntry("multi_doc_briefing", "Çoklu Belge Yönetici Brifingi", "2–6 belgeyi karşılaştır ve yönetici özeti üret", "coklu belge yonetici brifing ozet karsilastir risk aksiyon ai", ToolCatalogCategory.AI, Icons.Rounded.Summarize, Color(0xFF4F46E5), onOpenMultiDocBriefing),
-        CatalogToolEntry("portfolio_pdf", "Kapaklı & İçindekilerli Dosya PDF", "Seçili belgeleri kapak + içindekilerle tek PDF yap", "kapak icindekiler portfoy dosya paketi pdf birlestir sayfa numarasi", ToolCatalogCategory.PDF, Icons.Rounded.MenuBook, Color(0xFF0F766E), onOpenPortfolioPdf),
-        CatalogToolEntry("presentation_deck", "Sunum Slayt Özeti & Notlar", "Belgeden 16:9 slayt ve konuşma metni", "sunum slayt powerpoint konusma notu ozet pdf", ToolCatalogCategory.AI, Icons.Rounded.CoPresent, Color(0xFF0F766E)) { showDocPickerFor = "PRESENTATION_DECK" },
-        CatalogToolEntry("batch_qr_sheet", "Toplu QR Etiketi (A4)", "Seçili belgeleri tek A4'te bas", "toplu qr etiket a4 yazdir arsiv klasor", ToolCatalogCategory.EXPORT, Icons.Rounded.Print, Color(0xFF334155), onOpenBatchQrSheet),
-        CatalogToolEntry("smart_redact", "YZ Otomatik Sansürleme", "T.C., IBAN, adres, imza gizle", "sansur gizle pii tc iban adres imza karart blur mozaik", ToolCatalogCategory.AI, Icons.Rounded.PrivacyTip, Color(0xFFB91C1C)) { showDocPickerFor = "SMART_REDACT" },
-        CatalogToolEntry("pdf_hires_img", "PDF → HD Görsel (DPI)", "150/300/450 DPI PNG veya JPEG", "pdf gorsel png jpg dpi yuksek cozunurluk baski hd", ToolCatalogCategory.EXPORT, Icons.Rounded.Hd, Color(0xFF0284C7)) { showDocPickerFor = "PDF_HIRES_IMG" },
-        CatalogToolEntry("warranty", "Garanti & İade Rehberi", "Haklar ve yetkili servis adımları", "garanti fatura iade servis tuketici", ToolCatalogCategory.AI, Icons.Rounded.VerifiedUser, Color(0xFF0F766E)) { showDocPickerFor = "WARRANTY_GUIDE" },
-        CatalogToolEntry("qr_label", "QR Arşiv Etiketi", "Yazdırılabilir klasör etiketi", "qr kod etiket arsiv yazdir kapak", ToolCatalogCategory.EXPORT, Icons.Rounded.QrCode2, Color(0xFF334155)) { showDocPickerFor = "QR_LABEL" },
-        CatalogToolEntry("meeting", "Toplantı Özeti & Görevler", "Kararlar, katılımcılar ve aksiyonlar", "toplanti tutanak karar gorev ozet", ToolCatalogCategory.AI, Icons.Rounded.Groups, Color(0xFF7C3AED)) { showDocPickerFor = "MEETING_MINUTES" },
-        CatalogToolEntry("quick_msg", "Hızlı Mesaj Özeti", "WhatsApp, e-posta ve kısa not", "whatsapp eposta email mesaj ozet sms", ToolCatalogCategory.AI, Icons.Rounded.Chat, Color(0xFF16A34A)) { showDocPickerFor = "QUICK_MESSAGE" },
-        CatalogToolEntry("plain", "Sade Türkçeye Çevir", "Hukuki/tıbbi metni anlaşılır yap", "sade turkce hukuki tibbi rapor ozet", ToolCatalogCategory.AI, Icons.Rounded.MenuBook, Color(0xFF0891B2)) { showDocPickerFor = "PLAIN_LANGUAGE" },
-        CatalogToolEntry("audio", "Sesli Oku & Dinleme Özeti", "Türkçe seslendirme ve özet", "sesli okuma dinle tts podcast", ToolCatalogCategory.AI, Icons.Rounded.GraphicEq, Color(0xFF2563EB)) { showDocPickerFor = "AUDIO_READER" },
-        CatalogToolEntry("entities", "Kişi, Tarih & Tutar Çıkar", "Yapılandırılmış bilgi ayıklama", "kisi kurum tarih tutar iban numara", ToolCatalogCategory.AI, Icons.Rounded.ManageSearch, Color(0xFF0D9488)) { showDocPickerFor = "KEY_ENTITIES" },
-        CatalogToolEntry("contract", "Sözleşme Risk Analizi", "Kritik maddeler ve uyarılar", "sozlesme risk hukuk madde analiz", ToolCatalogCategory.AI, Icons.Rounded.Gavel, Color(0xFFB45309)) { showDocPickerFor = "CONTRACT_RISK" },
-        CatalogToolEntry("compare", "Belge Karşılaştırma", "İki sürüm arası fark analizi", "karsilastir fark diff surum", ToolCatalogCategory.AI, Icons.Rounded.CompareArrows, Color(0xFF4F46E5)) { showDocPickerFor = "COMPARE" },
-        CatalogToolEntry("reply", "Dilekçe & Resmi Yanıt", "İtiraz, iptal veya resmi yazı", "dilekce itiraz resmi yanit fesih", ToolCatalogCategory.AI, Icons.Rounded.EditNote, Color(0xFFDC2626)) { showDocPickerFor = "REPLY_DRAFT" },
-        CatalogToolEntry("study", "Çalışma Kartları & Test", "Notlardan soru ve flashcard", "ders kitap soru test calisma karti", ToolCatalogCategory.AI, Icons.Rounded.School, Color(0xFF7C3AED)) { showDocPickerFor = "STUDY_PACK" },
-        CatalogToolEntry("handwriting", "El Yazısı → Metin", "El yazısını dijitale çevir", "el yazisi not ocr dijital", ToolCatalogCategory.AI, Icons.Rounded.Draw, Color(0xFF9333EA)) { showDocPickerFor = "HANDWRITING" },
-        CatalogToolEntry("table", "Tablodan Excel'e", "Tabloyu XLSX/CSV yap", "tablo excel xlsx csv", ToolCatalogCategory.EXPORT, Icons.Rounded.TableChart, Color(0xFF15803D), onOpenTableExtract),
-        CatalogToolEntry("chat", "Belgeye Soru Sor", "Belge içeriğiyle sohbet et", "soru sor sohbet chat ai", ToolCatalogCategory.AI, Icons.Rounded.QuestionAnswer, Color(0xFF0284C7)) { showDocPickerFor = "CHAT" },
-        CatalogToolEntry("deadline", "Son Tarih & Takvim", "Tarihleri bul ve takvime ekle", "son tarih takvim vade odeme hatirlatma", ToolCatalogCategory.ARCHIVE, Icons.Rounded.EventAvailable, Color(0xFFD97706)) { showDocPickerFor = "DEADLINE_CALENDAR" },
-        CatalogToolEntry("pdf_split", "PDF Böl & Sayfa Çıkar", "Aralık seç veya eşit böl", "pdf bol sayfa cikar aralik zip", ToolCatalogCategory.PDF, Icons.Rounded.CallSplit, Color(0xFFB45309), onOpenExternalPdfSplit),
-        CatalogToolEntry("pdf_merge", "PDF Birleştirici", "Harici PDF dosyalarını sırala", "pdf birlestir merge sirala", ToolCatalogCategory.PDF, Icons.Rounded.MergeType, Color(0xFF0284C7), onOpenExternalPdfMerge),
-        CatalogToolEntry("pdf_org", "PDF Sayfa Düzenleyici", "Sırala, döndür veya sayfa sil", "pdf duzenle sirala dondur sil", ToolCatalogCategory.PDF, Icons.Rounded.ViewStream, Color(0xFF4F46E5), onOpenPdfOrganizer),
-        CatalogToolEntry("pdf_comp", "PDF Boyut Küçültme", "Önce/sonra karşılaştırmalı sıkıştır", "pdf boyut kucult sikistir mb", ToolCatalogCategory.PDF, Icons.Rounded.Compress, Color(0xFF0F766E)) { showDocPickerFor = "PDF_COMPRESS" },
-        CatalogToolEntry("pdf_sec", "PDF Şifrele & Kilit Aç", "AES-128 koruma veya kilit aç", "pdf sifre koru kilit ac guvenlik", ToolCatalogCategory.PDF, Icons.Rounded.Lock, Color(0xFFDC2626)) { showDocPickerFor = "PDF_SECURITY" },
-        CatalogToolEntry("pdf_img", "PDF Metin & Görsel Çıkar", "Görselleri veya metni ayrı çıkar", "pdf gorsel resim metin txt cikar png jpg", ToolCatalogCategory.PDF, Icons.Rounded.Collections, Color(0xFF0891B2)) { showDocPickerFor = "PDF_IMAGES" },
-        CatalogToolEntry("searchable_pdf", "Aranabilir PDF", "Görünmez OCR metin katmanı ekle", "aranabilir pdf ocr metin", ToolCatalogCategory.PDF, Icons.Rounded.PictureAsPdf, Color(0xFF0D9488)) { showDocPickerFor = "SEARCHABLE_PDF" },
-        CatalogToolEntry("zip_export", "ZIP Arşiv Paketi", "Toplu PDF, TXT ve CSV paketle", "zip arsiv toplu disa aktar csv", ToolCatalogCategory.EXPORT, Icons.Rounded.FolderZip, Color(0xFF2563EB), onOpenZipExport),
-        CatalogToolEntry("docx", "Word (DOCX) Aktar", "Düzenlenebilir metin dosyası", "word docx disa aktar metin", ToolCatalogCategory.EXPORT, Icons.Rounded.Description, Color(0xFF1D4ED8)) { showDocPickerFor = "DOCX" },
-        CatalogToolEntry("timeline", "Zaman Çizelgesi", "Aya göre belgeleri gez", "zaman cizelgesi ay tarih arsiv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Timeline, Color(0xFF7C3AED), onOpenTimeline),
-        CatalogToolEntry("hygiene", "Depolama Temizleyici", "Yinelenen ve büyük dosyalar", "temizlik yinelenen buyuk dosya hafiza", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Storage, Color(0xFF0F766E), onOpenStorageHygiene),
-        CatalogToolEntry("control_center", "Akıllı Kontrol Merkezi", "Günlük görev, tarih ve öncelik panosu", "kontrol merkezi gorev tarih bugun oncelik hatirlatma", ToolCatalogCategory.ARCHIVE, Icons.Rounded.FactCheck, Color(0xFF0F766E), onOpenDailyControlCenter),
-        CatalogToolEntry("archive_stats", "Arşiv İstatistik Panosu", "Grafikler, aylık rapor ve temizlik", "istatistik grafik pano analiz aylik rapor klasor", ToolCatalogCategory.ARCHIVE, Icons.Rounded.BarChart, Color(0xFF0369A1), onOpenArchiveStats),
-        CatalogToolEntry("inventory", "Ev & Ofis Envanteri", "Garanti takip defteri, PDF/CSV ve YZ ayıklama", "envanter garanti seri no esya demirbas pdf csv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Inventory2, Color(0xFF0F766E), onOpenInventory),
-        CatalogToolEntry("contacts_directory", "Kartvizit Rehberi", "Kişi dizini, arama ve YZ takip mesajı", "kartvizit rehber kisi telefon eposta takip mesaj pdf csv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.ContactPhone, Color(0xFF0284C7), onOpenContactsDirectory),
-        CatalogToolEntry("template_library", "Dilekçe & Şablonlar", "Hazır Türkçe dilekçeler ve resmi A4 PDF", "dilekce sablon kira garanti iptal itiraz resmi yazi pdf", ToolCatalogCategory.AI, Icons.Rounded.Description, Color(0xFF7C3AED), onOpenTemplateLibrary),
-        CatalogToolEntry("catalog_pdf", "Belge Kataloğu PDF", "Özet kartlı, kapak görselli A4 katalog", "katalog pdf ozet kart belge listesi arsiv", ToolCatalogCategory.PDF, Icons.Rounded.MenuBook, Color(0xFF334155), onOpenCatalogPdf),
-        CatalogToolEntry("expiry", "Son Kullanma Paneli", "Yaklaşan vade ve garantiler", "son kullanma garanti vade geri sayim", ToolCatalogCategory.ARCHIVE, Icons.Rounded.CalendarMonth, Color(0xFFD97706), onOpenExpiryDashboard),
-        CatalogToolEntry("reminders", "Hatırlatıcılar", "Aktif bildirim ve takipler", "hatirlatici bildirim alarm", ToolCatalogCategory.ARCHIVE, Icons.Rounded.NotificationsActive, Color(0xFF0284C7), onOpenReminders),
-        CatalogToolEntry("receipts", "Harcama Raporu", "Aylık fiş ve fatura grafikleri", "harcama rapor fatura fis grafik", ToolCatalogCategory.ARCHIVE, Icons.Rounded.ReceiptLong, Color(0xFF15803D), onOpenReceiptReport),
-        CatalogToolEntry("business_card", "Kartvizit Okuyucu", "Kişi bilgilerini rehbere çıkar", "kartvizit rehber iletisim kisi", ToolCatalogCategory.AI, Icons.Rounded.ContactPhone, Color(0xFF0891B2), onOpenBusinessCard),
-        CatalogToolEntry("signatures", "İmza Stüdyosu", "Kayıtlı imzaları yönet", "imza kaydet ciz belge imzala", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Draw, Color(0xFF334155), onOpenSignatures),
-        CatalogToolEntry("backup", "Yedekle & Senkron", "Arşiv ve Drive yedekleme", "yedek drive senkron disa aktar", ToolCatalogCategory.EXPORT, Icons.Rounded.CloudUpload, Color(0xFF2563EB), onOpenBackup),
-        CatalogToolEntry("cloud_archive", "Bulut Arşivi & Etiketler", "Firestore belgelerini listele ve etiketle filtrele", "bulut arsiv firestore etiket filtre senkron cloud archive", ToolCatalogCategory.ARCHIVE, Icons.Rounded.CloudDone, Color(0xFF0284C7), onOpenCloudArchive),
-        CatalogToolEntry("vault", "Gizli Kasa", "PIN korumalı özel belgeler", "gizli kasa pin kilit ozel", ToolCatalogCategory.ARCHIVE, Icons.Rounded.PrivacyTip, Color(0xFF475569), onOpenVault)
+        CatalogToolEntry("archive_assistant", "Tüm Arşiv YZ Asistanı", "Tüm belgelerinizi tarayıp kanıtlı Türkçe yanıt üretir", "arsiv asistan soru sor sohbet coklu belge ai tum belgeler", ToolCatalogCategory.AI, Icons.Rounded.QuestionAnswer, primaryAccent, onOpenArchiveAssistant),
+        CatalogToolEntry("pdf_target_packager", "Hedef Boyutlu PDF Paketleyici (2/5/10 MB)", "E-posta veya portal sınırının altına otomatik sıkıştır", "hedef boyut pdf paketleyici 1 mb 2 mb 5 mb 10 mb sikistir email portal", ToolCatalogCategory.PDF, Icons.Rounded.Compress, secondaryAccent) { showDocPickerFor = "PDF_TARGET_SIZE" },
+        CatalogToolEntry("anomaly_audit", "Gizli Ücret & Anomali Tarama", "Fatura ve sözleşmelerde gizli komisyon, KDV ve yenileme tuzakları", "gizli ucret anomali fatura kdv matematik hata komisyon yenileme tuzak ai", ToolCatalogCategory.AI, Icons.Rounded.GppMaybe, errorAccent) { showDocPickerFor = "ANOMALY_AUDIT" },
+        CatalogToolEntry("pdf_privacy_packager", "PDF Meta Veri & Güvenli Paketleme", "Paylaşım öncesi yazar, XMP ve not izlerini tek adımda temizle", "pdf meta veri gizlilik temizle xmp yazar cihaz guvenli paketle sifre", ToolCatalogCategory.PDF, Icons.Rounded.VerifiedUser, primaryAccent) { showDocPickerFor = "PDF_PRIVACY" },
+        CatalogToolEntry("pdf_nup_layout", "Çoklu Sayfa A4 Dizim (2'li/4'lü/6'lı)", "Birden fazla sayfayı kesim çizgili tek A4 yaprağa dizer", "coklu sayfa a4 dizim 2li 4lu 6li nup kagit tasarruf kesim", ToolCatalogCategory.PDF, Icons.Rounded.GridView, secondaryAccent) { showDocPickerFor = "PDF_NUP" },
+        CatalogToolEntry("pdf_booklet_trim", "PDF Kenar Kırpma & Kitapçık", "Boş kenarları kırpıp yazdırılabilir A4 kitapçık dizer", "pdf kenar boslugu kirpma kitapcik baski booklet cift yonlu katlama", ToolCatalogCategory.PDF, Icons.Rounded.AutoStories, tertiaryAccent) { showDocPickerFor = "PDF_BOOKLET" },
+        CatalogToolEntry("pdf_form_fill", "PDF Form Doldur & Damga", "PDF üzerine metin, tik ✓, çarpı ✗, tarih ve damga yerleştir", "pdf form doldur metin tik onay carpi tarih damga imza kase", ToolCatalogCategory.PDF, Icons.Rounded.EditNote, primaryAccent) { showDocPickerFor = "PDF_FORM_FILL" },
+        CatalogToolEntry("bilingual_translate", "İki Dilli Çeviri & Karşılaştırmalı Özet", "Yan yana orijinal/çeviri sütunları ve nüans özeti", "iki dilli yan yana ceviri karsilastirmali ozet tercume ai", ToolCatalogCategory.AI, Icons.Rounded.Translate, tertiaryAccent) { showDocPickerFor = "BILINGUAL_TRANSLATE" },
+        CatalogToolEntry("pdf_a4_normalizer", "Tek Tip A4 PDF Hizalama", "Karışık boyuttaki sayfaları tek tip A4'e eşitler", "tek tip a4 hizalama pdf boyut esitle sayfa yonu baski", ToolCatalogCategory.PDF, Icons.Rounded.AspectRatio, primaryAccent) { showDocPickerFor = "PDF_NORMALIZER" },
+        CatalogToolEntry("form_extractor", "Kimlik, Pasaport & Form Okuyucu", "T.C., ad, tarih, MRZ ve form alanlarını ayıkla", "kimlik pasaport ehliyet form basvuru tc ad soyad mrz csv ai", ToolCatalogCategory.AI, Icons.Rounded.Badge, tertiaryAccent) { showDocPickerFor = "FORM_EXTRACTOR" },
+        CatalogToolEntry("pdf_watermark_stamp", "PDF Filigran, Damga & Bates", "GİZLİDİR filigranı, tarih damgası ve sayfa numarası", "pdf filigran damga watermark bates sayfa numarasi onay gizlidir taslak", ToolCatalogCategory.PDF, Icons.AutoMirrored.Rounded.BrandingWatermark, errorAccent) { showDocPickerFor = "PDF_WATERMARK" },
+        CatalogToolEntry("quality_audit", "Tarama Kalitesi & Belge Kontrolü", "Netlik, ışık, çözünürlük ve OCR denetimi", "kalite netlik cozunurluk isik kontrol denetim bulanik ocr", ToolCatalogCategory.ARCHIVE, Icons.AutoMirrored.Rounded.FactCheck, primaryAccent) { showDocPickerFor = "QUALITY_AUDIT" },
+        CatalogToolEntry("multi_doc_briefing", "Çoklu Belge Yönetici Brifingi", "2–6 belgeyi karşılaştır ve yönetici özeti üret", "coklu belge yonetici brifing ozet karsilastir risk aksiyon ai", ToolCatalogCategory.AI, Icons.Rounded.Summarize, secondaryAccent, onOpenMultiDocBriefing),
+        CatalogToolEntry("portfolio_pdf", "Kapaklı & İçindekilerli Dosya PDF", "Seçili belgeleri kapak + içindekilerle tek PDF yap", "kapak icindekiler portfoy dosya paketi pdf birlestir sayfa numarasi", ToolCatalogCategory.PDF, Icons.AutoMirrored.Rounded.MenuBook, primaryAccent, onOpenPortfolioPdf),
+        CatalogToolEntry("presentation_deck", "Sunum Slayt Özeti & Notlar", "Belgeden 16:9 slayt ve konuşma metni", "sunum slayt powerpoint konusma notu ozet pdf", ToolCatalogCategory.AI, Icons.Rounded.CoPresent, primaryAccent) { showDocPickerFor = "PRESENTATION_DECK" },
+        CatalogToolEntry("batch_qr_sheet", "Toplu QR Etiketi (A4)", "Seçili belgeleri tek A4'te bas", "toplu qr etiket a4 yazdir arsiv klasor", ToolCatalogCategory.EXPORT, Icons.Rounded.Print, neutralAccent, onOpenBatchQrSheet),
+        CatalogToolEntry("smart_redact", "YZ Otomatik Sansürleme", "T.C., IBAN, adres, imza gizle", "sansur gizle pii tc iban adres imza karart blur mozaik", ToolCatalogCategory.AI, Icons.Rounded.PrivacyTip, errorAccent) { showDocPickerFor = "SMART_REDACT" },
+        CatalogToolEntry("pdf_hires_img", "PDF → HD Görsel (DPI)", "150/300/450 DPI PNG veya JPEG", "pdf gorsel png jpg dpi yuksek cozunurluk baski hd", ToolCatalogCategory.EXPORT, Icons.Rounded.Hd, tertiaryAccent) { showDocPickerFor = "PDF_HIRES_IMG" },
+        CatalogToolEntry("warranty", "Garanti & İade Rehberi", "Haklar ve yetkili servis adımları", "garanti fatura iade servis tuketici", ToolCatalogCategory.AI, Icons.Rounded.VerifiedUser, primaryAccent) { showDocPickerFor = "WARRANTY_GUIDE" },
+        CatalogToolEntry("qr_label", "QR Arşiv Etiketi", "Yazdırılabilir klasör etiketi", "qr kod etiket arsiv yazdir kapak", ToolCatalogCategory.EXPORT, Icons.Rounded.QrCode2, neutralAccent) { showDocPickerFor = "QR_LABEL" },
+        CatalogToolEntry("meeting", "Toplantı Özeti & Görevler", "Kararlar, katılımcılar ve aksiyonlar", "toplanti tutanak karar gorev ozet", ToolCatalogCategory.AI, Icons.Rounded.Groups, secondaryAccent) { showDocPickerFor = "MEETING_MINUTES" },
+        CatalogToolEntry("quick_msg", "Hızlı Mesaj Özeti", "WhatsApp, e-posta ve kısa not", "whatsapp eposta email mesaj ozet sms", ToolCatalogCategory.AI, Icons.AutoMirrored.Rounded.Chat, primaryAccent) { showDocPickerFor = "QUICK_MESSAGE" },
+        CatalogToolEntry("plain", "Sade Türkçeye Çevir", "Hukuki/tıbbi metni anlaşılır yap", "sade turkce hukuki tibbi rapor ozet", ToolCatalogCategory.AI, Icons.AutoMirrored.Rounded.MenuBook, tertiaryAccent) { showDocPickerFor = "PLAIN_LANGUAGE" },
+        CatalogToolEntry("audio", "Sesli Oku & Dinleme Özeti", "Türkçe seslendirme ve özet", "sesli okuma dinle tts podcast", ToolCatalogCategory.AI, Icons.Rounded.GraphicEq, secondaryAccent) { showDocPickerFor = "AUDIO_READER" },
+        CatalogToolEntry("entities", "Kişi, Tarih & Tutar Çıkar", "Yapılandırılmış bilgi ayıklama", "kisi kurum tarih tutar iban numara", ToolCatalogCategory.AI, Icons.AutoMirrored.Rounded.ManageSearch, primaryAccent) { showDocPickerFor = "KEY_ENTITIES" },
+        CatalogToolEntry("contract", "Sözleşme Risk Analizi", "Kritik maddeler ve uyarılar", "sozlesme risk hukuk madde analiz", ToolCatalogCategory.AI, Icons.Rounded.Gavel, errorAccent) { showDocPickerFor = "CONTRACT_RISK" },
+        CatalogToolEntry("compare", "Belge Karşılaştırma", "İki sürüm arası fark analizi", "karsilastir fark diff surum", ToolCatalogCategory.AI, Icons.AutoMirrored.Rounded.CompareArrows, secondaryAccent) { showDocPickerFor = "COMPARE" },
+        CatalogToolEntry("reply", "Dilekçe & Resmi Yanıt", "İtiraz, iptal veya resmi yazı", "dilekce itiraz resmi yanit fesih", ToolCatalogCategory.AI, Icons.Rounded.EditNote, errorAccent) { showDocPickerFor = "REPLY_DRAFT" },
+        CatalogToolEntry("study", "Çalışma Kartları & Test", "Notlardan soru ve flashcard", "ders kitap soru test calisma karti", ToolCatalogCategory.AI, Icons.Rounded.School, secondaryAccent) { showDocPickerFor = "STUDY_PACK" },
+        CatalogToolEntry("handwriting", "El Yazısı → Metin", "El yazısını dijitale çevir", "el yazisi not ocr dijital", ToolCatalogCategory.AI, Icons.Rounded.Draw, secondaryAccent) { showDocPickerFor = "HANDWRITING" },
+        CatalogToolEntry("table", "Tablodan Excel'e", "Tabloyu XLSX/CSV yap", "tablo excel xlsx csv", ToolCatalogCategory.EXPORT, Icons.Rounded.TableChart, primaryAccent, onOpenTableExtract),
+        CatalogToolEntry("chat", "Belgeye Soru Sor", "Belge içeriğiyle sohbet et", "soru sor sohbet chat ai", ToolCatalogCategory.AI, Icons.Rounded.QuestionAnswer, tertiaryAccent) { showDocPickerFor = "CHAT" },
+        CatalogToolEntry("deadline", "Son Tarih & Takvim", "Tarihleri bul ve takvime ekle", "son tarih takvim vade odeme hatirlatma", ToolCatalogCategory.ARCHIVE, Icons.Rounded.EventAvailable, tertiaryAccent) { showDocPickerFor = "DEADLINE_CALENDAR" },
+        CatalogToolEntry("pdf_split", "PDF Böl & Sayfa Çıkar", "Aralık seç veya eşit böl", "pdf bol sayfa cikar aralik zip", ToolCatalogCategory.PDF, Icons.AutoMirrored.Rounded.CallSplit, secondaryAccent, onOpenExternalPdfSplit),
+        CatalogToolEntry("pdf_merge", "PDF Birleştirici", "Harici PDF dosyalarını sırala", "pdf birlestir merge sirala", ToolCatalogCategory.PDF, Icons.AutoMirrored.Rounded.MergeType, tertiaryAccent, onOpenExternalPdfMerge),
+        CatalogToolEntry("pdf_org", "PDF Sayfa Düzenleyici", "Sırala, döndür veya sayfa sil", "pdf duzenle sirala dondur sil", ToolCatalogCategory.PDF, Icons.Rounded.ViewStream, secondaryAccent, onOpenPdfOrganizer),
+        CatalogToolEntry("pdf_comp", "PDF Boyut Küçültme", "Önce/sonra karşılaştırmalı sıkıştır", "pdf boyut kucult sikistir mb", ToolCatalogCategory.PDF, Icons.Rounded.Compress, primaryAccent) { showDocPickerFor = "PDF_COMPRESS" },
+        CatalogToolEntry("pdf_sec", "PDF Şifrele & Kilit Aç", "AES-128 koruma veya kilit aç", "pdf sifre koru kilit ac guvenlik", ToolCatalogCategory.PDF, Icons.Rounded.Lock, errorAccent) { showDocPickerFor = "PDF_SECURITY" },
+        CatalogToolEntry("pdf_img", "PDF Metin & Görsel Çıkar", "Görselleri veya metni ayrı çıkar", "pdf gorsel resim metin txt cikar png jpg", ToolCatalogCategory.PDF, Icons.Rounded.Collections, tertiaryAccent) { showDocPickerFor = "PDF_IMAGES" },
+        CatalogToolEntry("searchable_pdf", "Aranabilir PDF", "Görünmez OCR metin katmanı ekle", "aranabilir pdf ocr metin", ToolCatalogCategory.PDF, Icons.Rounded.PictureAsPdf, primaryAccent) { showDocPickerFor = "SEARCHABLE_PDF" },
+        CatalogToolEntry("zip_export", "ZIP Arşiv Paketi", "Toplu PDF, TXT ve CSV paketle", "zip arsiv toplu disa aktar csv", ToolCatalogCategory.EXPORT, Icons.Rounded.FolderZip, secondaryAccent, onOpenZipExport),
+        CatalogToolEntry("docx", "Word (DOCX) Aktar", "Düzenlenebilir metin dosyası", "word docx disa aktar metin", ToolCatalogCategory.EXPORT, Icons.Rounded.Description, secondaryAccent) { showDocPickerFor = "DOCX" },
+        CatalogToolEntry("timeline", "Zaman Çizelgesi", "Aya göre belgeleri gez", "zaman cizelgesi ay tarih arsiv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Timeline, secondaryAccent, onOpenTimeline),
+        CatalogToolEntry("hygiene", "Depolama Temizleyici", "Yinelenen ve büyük dosyalar", "temizlik yinelenen buyuk dosya hafiza", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Storage, primaryAccent, onOpenStorageHygiene),
+        CatalogToolEntry("control_center", "Akıllı Kontrol Merkezi", "Günlük görev, tarih ve öncelik panosu", "kontrol merkezi gorev tarih bugun oncelik hatirlatma", ToolCatalogCategory.ARCHIVE, Icons.AutoMirrored.Rounded.FactCheck, primaryAccent, onOpenDailyControlCenter),
+        CatalogToolEntry("archive_stats", "Arşiv İstatistik Panosu", "Grafikler, aylık rapor ve temizlik", "istatistik grafik pano analiz aylik rapor klasor", ToolCatalogCategory.ARCHIVE, Icons.Rounded.BarChart, tertiaryAccent, onOpenArchiveStats),
+        CatalogToolEntry("inventory", "Ev & Ofis Envanteri", "Garanti takip defteri, PDF/CSV ve YZ ayıklama", "envanter garanti seri no esya demirbas pdf csv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Inventory2, primaryAccent, onOpenInventory),
+        CatalogToolEntry("contacts_directory", "Kartvizit Rehberi", "Kişi dizini, arama ve YZ takip mesajı", "kartvizit rehber kisi telefon eposta takip mesaj pdf csv", ToolCatalogCategory.ARCHIVE, Icons.Rounded.ContactPhone, tertiaryAccent, onOpenContactsDirectory),
+        CatalogToolEntry("template_library", "Dilekçe & Şablonlar", "Hazır Türkçe dilekçeler ve resmi A4 PDF", "dilekce sablon kira garanti iptal itiraz resmi yazi pdf", ToolCatalogCategory.AI, Icons.Rounded.Description, secondaryAccent, onOpenTemplateLibrary),
+        CatalogToolEntry("catalog_pdf", "Belge Kataloğu PDF", "Özet kartlı, kapak görselli A4 katalog", "katalog pdf ozet kart belge listesi arsiv", ToolCatalogCategory.PDF, Icons.AutoMirrored.Rounded.MenuBook, neutralAccent, onOpenCatalogPdf),
+        CatalogToolEntry("expiry", "Son Kullanma Paneli", "Yaklaşan vade ve garantiler", "son kullanma garanti vade geri sayim", ToolCatalogCategory.ARCHIVE, Icons.Rounded.CalendarMonth, tertiaryAccent, onOpenExpiryDashboard),
+        CatalogToolEntry("reminders", "Hatırlatıcılar", "Aktif bildirim ve takipler", "hatirlatici bildirim alarm", ToolCatalogCategory.ARCHIVE, Icons.Rounded.NotificationsActive, tertiaryAccent, onOpenReminders),
+        CatalogToolEntry("receipts", "Harcama Raporu", "Aylık fiş ve fatura grafikleri", "harcama rapor fatura fis grafik", ToolCatalogCategory.ARCHIVE, Icons.AutoMirrored.Rounded.ReceiptLong, primaryAccent, onOpenReceiptReport),
+        CatalogToolEntry("business_card", "Kartvizit Okuyucu", "Kişi bilgilerini rehbere çıkar", "kartvizit rehber iletisim kisi", ToolCatalogCategory.AI, Icons.Rounded.ContactPhone, tertiaryAccent, onOpenBusinessCard),
+        CatalogToolEntry("signatures", "İmza Stüdyosu", "Kayıtlı imzaları yönet", "imza kaydet ciz belge imzala", ToolCatalogCategory.ARCHIVE, Icons.Rounded.Draw, neutralAccent, onOpenSignatures),
+        CatalogToolEntry("backup", "Yedekle & Senkron", "Arşiv ve Drive yedekleme", "yedek drive senkron disa aktar", ToolCatalogCategory.EXPORT, Icons.Rounded.CloudUpload, secondaryAccent, onOpenBackup),
+        CatalogToolEntry("cloud_archive", "Bulut Arşivi & Etiketler", "Firestore belgelerini listele ve etiketle filtrele", "bulut arsiv firestore etiket filtre senkron cloud archive", ToolCatalogCategory.ARCHIVE, Icons.Rounded.CloudDone, tertiaryAccent, onOpenCloudArchive),
+        CatalogToolEntry("vault", "Gizli Kasa", "PIN korumalı özel belgeler", "gizli kasa pin kilit ozel", ToolCatalogCategory.ARCHIVE, Icons.Rounded.PrivacyTip, neutralAccent, onOpenVault)
     )
     val catalogById = remember(catalog) { catalog.associateBy { it.id } }
     val pinnedEntries = remember(pinnedToolIds, catalogById) {
@@ -368,13 +385,24 @@ fun ToolsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(
-                        onClick = { showPinManagerDialog = true },
-                        modifier = Modifier.testTag("tools_manage_pins_button")
-                    ) {
-                        Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sabitle")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onOpenQuickCommand,
+                            modifier = Modifier.testTag("tools_quick_command_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "Hızlı komut ve arama"
+                            )
+                        }
+                        TextButton(
+                            onClick = { showPinManagerDialog = true },
+                            modifier = Modifier.testTag("tools_manage_pins_button")
+                        ) {
+                            Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sabitle")
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -478,7 +506,7 @@ fun ToolsScreen(
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             width = if (isPinned) 1.5.dp else 1.dp,
-                            color = if (isPinned) Color(0xFFD97706).copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                            color = if (isPinned) FavoriteGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -520,7 +548,7 @@ fun ToolsScreen(
                                 Icon(
                                     imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                     contentDescription = if (isPinned) "Favoriden çıkar" else "Favoriye sabitle",
-                                    tint = if (isPinned) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (isPinned) FavoriteGold else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -528,6 +556,31 @@ fun ToolsScreen(
                 }
             }
         } else {
+        val spotlightItems = com.example.ui.components.resolveRecommendedToolIdsForProfile(usageProfile)
+            .mapNotNull { id -> catalogById[id] }
+            .map { entry ->
+                com.example.ui.components.ProfileSpotlightItem(
+                    id = entry.id,
+                    title = entry.title,
+                    subtitle = entry.subtitle,
+                    icon = entry.icon,
+                    color = entry.color,
+                    onClick = entry.onClick
+                )
+            }
+        if (spotlightItems.isNotEmpty()) {
+            item(key = "tools_profile_spotlight") {
+                com.example.ui.components.ToolsProfileSpotlightSection(
+                    usageProfile = usageProfile,
+                    items = spotlightItems,
+                    onChangeUsageProfile = onChangeUsageProfile,
+                    onSelectItem = { item ->
+                        onRecordToolUsed(item.id)
+                        item.onClick()
+                    }
+                )
+            }
+        }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -559,7 +612,7 @@ fun ToolsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.StarOutline, contentDescription = null, tint = Color(0xFFD97706))
+                            Icon(Icons.Rounded.StarOutline, contentDescription = null, tint = FavoriteGold)
                             Text(
                                 text = "Sık kullandığınız araçları üstte sabitlemek için dokunun.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -601,7 +654,7 @@ fun ToolsScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Star,
                                             contentDescription = "Sabitli",
-                                            tint = Color(0xFFD97706),
+                                            tint = FavoriteGold,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -710,7 +763,7 @@ fun ToolsScreen(
                 },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_pdf_target_packager_banner")
@@ -724,10 +777,14 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Compress, contentDescription = null, tint = Color(0xFF4F46E5))
+                        Icon(
+                            Icons.Rounded.Compress,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Hedef Boyutlu PDF Paketleyici", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -745,7 +802,7 @@ fun ToolsScreen(
                 },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_pdf_form_fill_banner")
@@ -759,10 +816,10 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color(0xFF0F766E))
+                        Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("PDF Form Doldurma & Damga", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -780,7 +837,7 @@ fun ToolsScreen(
                 },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_pdf_privacy_banner")
@@ -794,10 +851,10 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF0F766E))
+                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("PDF Meta Veri Temizleme & Güvenli Paketleme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -815,7 +872,7 @@ fun ToolsScreen(
                 },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_pdf_booklet_banner")
@@ -829,10 +886,10 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.tertiaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = Color(0xFF0284C7))
+                        Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("PDF Kenar Kırpma & Kitapçık Dizimi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -854,7 +911,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_anomaly_audit_banner")
@@ -867,10 +924,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFB45309).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.errorContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.GppMaybe, contentDescription = null, tint = Color(0xFFB45309))
+                            Icon(Icons.Rounded.GppMaybe, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                         }
                         Text("Anomali & Gizli Ücret", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Fatura & sözleşme denetle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -884,7 +941,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_pdf_nup_banner")
@@ -897,10 +954,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.GridView, contentDescription = null, tint = Color(0xFF4F46E5))
+                            Icon(Icons.Rounded.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Text("Çoklu Sayfa A4 Dizim", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Tek A4'e 2'li / 4'lü / 6'lı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -921,7 +978,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0891B2).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_bilingual_translate_banner")
@@ -934,10 +991,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0891B2).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.tertiaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Translate, contentDescription = null, tint = Color(0xFF0891B2))
+                            Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                         }
                         Text("İki Dilli Çeviri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Yan yana & özetli", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -951,7 +1008,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_pdf_normalizer_banner")
@@ -964,10 +1021,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = Color(0xFF0F766E))
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         Text("Tek Tip A4 PDF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Boyutları A4'e eşitle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -988,7 +1045,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_form_extractor_banner")
@@ -1001,10 +1058,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.tertiaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Badge, contentDescription = null, tint = Color(0xFF0284C7))
+                            Icon(Icons.Rounded.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                         }
                         Text("Kimlik & Form Oku", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Alanları otomatik çıkar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1018,7 +1075,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFFB91C1C).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_pdf_watermark_banner")
@@ -1031,10 +1088,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFB91C1C).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.errorContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.BrandingWatermark, contentDescription = null, tint = Color(0xFFB91C1C))
+                            Icon(Icons.AutoMirrored.Rounded.BrandingWatermark, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                         }
                         Text("PDF Filigran & Bates", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Damga ve sayfa no bas", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1055,7 +1112,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_multi_doc_briefing_banner")
@@ -1068,10 +1125,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Summarize, contentDescription = null, tint = Color(0xFF4F46E5))
+                            Icon(Icons.Rounded.Summarize, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Text("Yönetici Brifingi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Çoklu belge özeti & risk", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1085,7 +1142,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_portfolio_pdf_banner")
@@ -1098,10 +1155,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = Color(0xFF0F766E))
+                            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         Text("Kapaklı Dosya PDF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Kapak + İçindekiler + PDF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1118,7 +1175,7 @@ fun ToolsScreen(
                 },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.25f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_quality_audit_banner")
@@ -1132,10 +1189,10 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = Color(0xFF0F766E))
+                        Icon(Icons.AutoMirrored.Rounded.FactCheck, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Tarama Kalitesi & Belge Kontrolü", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -1157,7 +1214,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_presentation_banner")
@@ -1170,10 +1227,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.CoPresent, contentDescription = null, tint = Color(0xFF0F766E))
+                            Icon(Icons.Rounded.CoPresent, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                         Text("Sunum Slayt Özeti", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Slayt + konuşma notu", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1187,7 +1244,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF334155).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_batch_qr_banner")
@@ -1200,10 +1257,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF334155).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Print, contentDescription = null, tint = Color(0xFF334155))
+                            Icon(Icons.Rounded.Print, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         }
                         Text("Toplu QR (A4)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Tek sayfada 6 veya 8 etiket", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1224,7 +1281,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFFB91C1C).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_smart_redact_banner")
@@ -1237,10 +1294,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFB91C1C).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = Color(0xFFB91C1C))
+                            Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         }
                         Text("YZ Sansürleme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("T.C., IBAN, imza gizle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1254,7 +1311,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_pdf_hires_banner")
@@ -1267,10 +1324,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Hd, contentDescription = null, tint = Color(0xFF0284C7))
+                            Icon(Icons.Rounded.Hd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                         Text("PDF → HD Görsel", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("150-450 DPI PNG/JPG", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1291,7 +1348,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_warranty_guide_banner")
@@ -1304,10 +1361,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF0F766E))
+                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                         Text("Garanti & İade", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Hak ve servis rehberi", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1321,7 +1378,7 @@ fun ToolsScreen(
                     },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF334155).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_qr_label_banner")
@@ -1334,10 +1391,10 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF334155).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = Color(0xFF334155))
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         }
                         Text("QR Arşiv Etiketi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text("Klasör etiketi üret", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -1350,13 +1407,13 @@ fun ToolsScreen(
             ToolSection(title = "Tara ve Yakala") {
                 ToolGridRow(
                     listOf(
-                        ToolItem("Belge Tara", Icons.Rounded.DocumentScanner, Color(0xFF0F766E)) {
+                        ToolItem("Belge Tara", Icons.Rounded.DocumentScanner, MaterialTheme.colorScheme.primary) {
                             onStartScan(CaptureMode.SINGLE)
                         },
-                        ToolItem("Kimlik Kartı", Icons.Rounded.Badge, Color(0xFF0284C7)) {
+                        ToolItem("Kimlik Kartı", Icons.Rounded.Badge, MaterialTheme.colorScheme.secondary) {
                             onStartScan(CaptureMode.ID)
                         },
-                        ToolItem("Kitap Modu", Icons.Rounded.MenuBook, Color(0xFF7C3AED)) {
+                        ToolItem("Kitap Modu", Icons.AutoMirrored.Rounded.MenuBook, MaterialTheme.colorScheme.tertiary) {
                             onStartScan(CaptureMode.BOOK)
                         }
                     )
@@ -1364,17 +1421,23 @@ fun ToolsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 ToolGridRow(
                     listOf(
-                        ToolItem("Toplu Tarama", Icons.Rounded.Collections, Color(0xFF0D9488)) {
+                        ToolItem("Toplu Tarama", Icons.Rounded.Collections, MaterialTheme.colorScheme.primary) {
                             onStartScan(CaptureMode.BATCH)
                         },
-                        ToolItem("Görsel Aktar", Icons.Rounded.PhotoLibrary, Color(0xFFD97706)) {
-                            multiGalleryLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        ToolItem("Görsel Aktar", Icons.Rounded.PhotoLibrary, MaterialTheme.colorScheme.tertiary) {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = multiGalleryLauncher,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Araçlar Çoklu Görsel Aktar"
                             )
                         },
-                        ToolItem("QR / Barkod", Icons.Rounded.QrCodeScanner, Color(0xFF334155)) {
-                            qrPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        ToolItem("QR / Barkod", Icons.Rounded.QrCodeScanner, MaterialTheme.colorScheme.secondary) {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = qrPicker,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Araçlar QR Görsel Seçimi"
                             )
                         }
                     )
@@ -1386,15 +1449,18 @@ fun ToolsScreen(
             ToolSection(title = "Dönüştür ve Yapay Zeka") {
                 ToolGridRow(
                     listOf(
-                        ToolItem("Kamera OCR", Icons.Rounded.TextFields, Color(0xFF2563EB)) {
+                        ToolItem("Kamera OCR", Icons.Rounded.TextFields, MaterialTheme.colorScheme.primary) {
                             onStartScan(CaptureMode.OCR)
                         },
-                        ToolItem("Galeriden OCR", Icons.Rounded.AutoAwesome, Color(0xFF0891B2)) {
-                            ocrPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        ToolItem("Galeriden OCR", Icons.Rounded.AutoAwesome, MaterialTheme.colorScheme.secondary) {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = ocrPicker,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Araçlar OCR Görsel Seçimi"
                             )
                         },
-                        ToolItem("Belge Çevir", Icons.Rounded.Translate, Color(0xFF9333EA)) {
+                        ToolItem("Belge Çevir", Icons.Rounded.Translate, MaterialTheme.colorScheme.tertiary) {
                             showDocPickerFor = "TRANSLATE"
                         }
                     )
@@ -1402,13 +1468,13 @@ fun ToolsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 ToolGridRow(
                     listOf(
-                        ToolItem("Toplu OCR", Icons.Rounded.TextFields, Color(0xFF0891B2)) {
+                        ToolItem("Toplu OCR", Icons.Rounded.TextFields, MaterialTheme.colorScheme.primary) {
                             showDocPickerFor = "BATCH_OCR"
                         },
-                        ToolItem("Fiş Raporu", Icons.Rounded.ReceiptLong, Color(0xFF059669)) {
+                        ToolItem("Fiş Raporu", Icons.AutoMirrored.Rounded.ReceiptLong, MaterialTheme.colorScheme.tertiary) {
                             onOpenReceiptReport()
                         },
-                        ToolItem("Kartvizit Tara", Icons.Rounded.ContactPhone, Color(0xFF4F46E5)) {
+                        ToolItem("Kartvizit Tara", Icons.Rounded.ContactPhone, MaterialTheme.colorScheme.secondary) {
                             onOpenBusinessCard()
                         }
                     )
@@ -1417,8 +1483,8 @@ fun ToolsScreen(
                 Surface(
                     onClick = onOpenTableExtract,
                     shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF0F766E).copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("tool_table_to_excel_banner")
@@ -1433,13 +1499,13 @@ fun ToolsScreen(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .background(Color(0xFF0F766E).copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.TableChart,
                                 contentDescription = "Tablo Excel Dönüştürücü",
-                                tint = Color(0xFF0F766E),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -1462,8 +1528,8 @@ fun ToolsScreen(
                 Surface(
                     onClick = { showDocPickerFor = "CONTRACT_RISK" },
                     shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFFB45309).copy(alpha = 0.09f),
-                    border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.3f)),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("tool_contract_risk_banner")
@@ -1478,13 +1544,13 @@ fun ToolsScreen(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .background(Color(0xFFB45309).copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Gavel,
                                 contentDescription = "Sözleşme Risk Analizi",
-                                tint = Color(0xFFB45309),
+                                tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -1511,7 +1577,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "STUDY_PACK" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.3f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_study_pack_banner")
@@ -1525,13 +1591,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.School,
                             contentDescription = null,
-                            tint = Color(0xFF4F46E5),
+                            tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1561,7 +1627,7 @@ fun ToolsScreen(
                     onClick = onOpenPdfOrganizer,
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_pdf_organizer_banner")
@@ -1574,13 +1640,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFDC2626).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapHoriz,
                                 contentDescription = null,
-                                tint = Color(0xFFDC2626),
+                                tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1602,7 +1668,7 @@ fun ToolsScreen(
                     onClick = onOpenStorageHygiene,
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_storage_hygiene_banner")
@@ -1615,13 +1681,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFD97706).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Storage,
                                 contentDescription = null,
-                                tint = Color(0xFFD97706),
+                                tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1651,7 +1717,7 @@ fun ToolsScreen(
                     onClick = { showDocPickerFor = "MEETING_MINUTES" },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_meeting_minutes_banner")
@@ -1664,13 +1730,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF7C3AED).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Groups,
                                 contentDescription = null,
-                                tint = Color(0xFF7C3AED)
+                                tint = MaterialTheme.colorScheme.secondary
                             )
                         }
                         Text(
@@ -1692,7 +1758,7 @@ fun ToolsScreen(
                     onClick = onOpenExternalPdfSplit,
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_external_pdf_split_banner")
@@ -1705,13 +1771,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFB45309).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CallSplit,
+                                imageVector = Icons.AutoMirrored.Rounded.CallSplit,
                                 contentDescription = null,
-                                tint = Color(0xFFB45309)
+                                tint = MaterialTheme.colorScheme.tertiary
                             )
                         }
                         Text(
@@ -1740,7 +1806,7 @@ fun ToolsScreen(
                     onClick = { showDocPickerFor = "QUICK_MESSAGE" },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_quick_message_banner")
@@ -1753,13 +1819,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF16A34A).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Chat,
+                                imageVector = Icons.AutoMirrored.Rounded.Chat,
                                 contentDescription = null,
-                                tint = Color(0xFF16A34A)
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                         Text(
@@ -1781,7 +1847,7 @@ fun ToolsScreen(
                     onClick = onOpenExternalPdfMerge,
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_external_pdf_merge_banner")
@@ -1794,13 +1860,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.MergeType,
+                                imageVector = Icons.AutoMirrored.Rounded.MergeType,
                                 contentDescription = null,
-                                tint = Color(0xFF0284C7)
+                                tint = MaterialTheme.colorScheme.secondary
                             )
                         }
                         Text(
@@ -1829,7 +1895,7 @@ fun ToolsScreen(
                     onClick = onOpenZipExport,
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF2563EB).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_zip_export_banner")
@@ -1842,13 +1908,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF2563EB).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.FolderZip,
                                 contentDescription = null,
-                                tint = Color(0xFF2563EB),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1870,7 +1936,7 @@ fun ToolsScreen(
                     onClick = onOpenTimeline,
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF4F46E5).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_timeline_banner")
@@ -1883,13 +1949,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF4F46E5).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Timeline,
                                 contentDescription = null,
-                                tint = Color(0xFF4F46E5),
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1915,7 +1981,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "KEY_ENTITIES" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0D9488).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_key_entities_banner")
@@ -1929,13 +1995,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0D9488).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ManageSearch,
+                            imageVector = Icons.AutoMirrored.Rounded.ManageSearch,
                             contentDescription = null,
-                            tint = Color(0xFF0D9488),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1965,7 +2031,7 @@ fun ToolsScreen(
                     onClick = { showDocPickerFor = "AUDIO_READER" },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_audio_reader_banner")
@@ -1978,13 +2044,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0284C7).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.GraphicEq,
                                 contentDescription = null,
-                                tint = Color(0xFF0284C7),
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -2006,7 +2072,7 @@ fun ToolsScreen(
                     onClick = { showDocPickerFor = "PDF_COMPRESS" },
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tool_pdf_compressor_banner")
@@ -2019,13 +2085,13 @@ fun ToolsScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Compress,
                                 contentDescription = null,
-                                tint = Color(0xFF0F766E),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -2051,7 +2117,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "PLAIN_LANGUAGE" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_plain_language_banner")
@@ -2065,13 +2131,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF7C3AED).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MenuBook,
+                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                             contentDescription = null,
-                            tint = Color(0xFF7C3AED),
+                            tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -2097,7 +2163,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "COMPARE" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0D9488).copy(alpha = 0.3f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_document_compare_banner")
@@ -2111,13 +2177,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0D9488).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CompareArrows,
+                            imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
                             contentDescription = null,
-                            tint = Color(0xFF0D9488),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -2143,7 +2209,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "REPLY_DRAFT" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_reply_draft_banner")
@@ -2157,13 +2223,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.EditNote,
                             contentDescription = null,
-                            tint = Color(0xFF0F766E),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -2188,27 +2254,32 @@ fun ToolsScreen(
             ToolSection(title = "PDF ve Düzenleme") {
                 ToolGridRow(
                     listOf(
-                        ToolItem("PDF Birleştir", Icons.Rounded.MergeType, Color(0xFFDC2626)) {
+                        ToolItem("PDF Birleştir", Icons.AutoMirrored.Rounded.MergeType, MaterialTheme.colorScheme.error) {
                             showMergeDialog = true
                         },
-                        ToolItem("PDF Böl / Ayır", Icons.Rounded.CallSplit, Color(0xFF7C3AED)) {
+                        ToolItem("PDF Böl / Ayır", Icons.AutoMirrored.Rounded.CallSplit, MaterialTheme.colorScheme.secondary) {
                             showDocPickerFor = "SPLIT_PAGES"
                         },
-                        ToolItem("PDF İçe Aktar", Icons.Rounded.PictureAsPdf, Color(0xFFDC2626)) {
-                            pdfPicker.launch(arrayOf("application/pdf"))
+                        ToolItem("PDF İçe Aktar", Icons.Rounded.PictureAsPdf, MaterialTheme.colorScheme.error) {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = pdfPicker,
+                                input = arrayOf("application/pdf"),
+                                source = "Araçlar PDF İçe Aktar"
+                            )
                         }
                     )
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 ToolGridRow(
                     listOf(
-                        ToolItem("Uzun Görsel", Icons.Rounded.ViewStream, Color(0xFF0284C7)) {
+                        ToolItem("Uzun Görsel", Icons.Rounded.ViewStream, MaterialTheme.colorScheme.primary) {
                             showDocPickerFor = "LONG_IMAGE"
                         },
-                        ToolItem("Kimlik A4", Icons.Rounded.Badge, Color(0xFF0284C7)) {
+                        ToolItem("Kimlik A4", Icons.Rounded.Badge, MaterialTheme.colorScheme.secondary) {
                             onOpenIdCardA4()
                         },
-                        ToolItem("Filigran Ekle", Icons.Rounded.BrandingWatermark, Color(0xFFEA580C)) {
+                        ToolItem("Filigran Ekle", Icons.AutoMirrored.Rounded.BrandingWatermark, MaterialTheme.colorScheme.tertiary) {
                             showDocPickerFor = "WATERMARK"
                         }
                     )
@@ -2216,13 +2287,13 @@ fun ToolsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 ToolGridRow(
                     listOf(
-                        ToolItem("İmza Stüdyosu", Icons.Rounded.Draw, Color(0xFF0F766E)) {
+                        ToolItem("İmza Stüdyosu", Icons.Rounded.Draw, MaterialTheme.colorScheme.primary) {
                             onOpenSignatures()
                         },
-                        ToolItem("Gizli Kasa", Icons.Rounded.Lock, Color(0xFF1E3A5F)) {
+                        ToolItem("Gizli Kasa", Icons.Rounded.Lock, MaterialTheme.colorScheme.secondary) {
                             onOpenVault()
                         },
-                        ToolItem("Drive Yedek", Icons.Rounded.CloudUpload, Color(0xFF0D9488)) {
+                        ToolItem("Drive Yedek", Icons.Rounded.CloudUpload, MaterialTheme.colorScheme.primary) {
                             onOpenBackup()
                         }
                     )
@@ -2247,13 +2318,13 @@ fun ToolsScreen(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .background(Color(0xFF0284C7).copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CloudDone,
                                 contentDescription = "Bulut Arşivi",
-                                tint = Color(0xFF0284C7),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -2275,13 +2346,13 @@ fun ToolsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 ToolGridRow(
                     listOf(
-                        ToolItem("Otomatik Sansür", Icons.Rounded.PrivacyTip, Color(0xFFB91C1C)) {
+                        ToolItem("Otomatik Sansür", Icons.Rounded.PrivacyTip, MaterialTheme.colorScheme.error) {
                             showDocPickerFor = "AUTO_REDACT"
                         },
-                        ToolItem("2'li / 4'lü PDF", Icons.Rounded.GridView, Color(0xFF0F766E)) {
+                        ToolItem("2'li / 4'lü PDF", Icons.Rounded.GridView, MaterialTheme.colorScheme.primary) {
                             showDocPickerFor = "MULTI_UP_PDF"
                         },
-                        ToolItem("Hızlı Paylaş", Icons.Rounded.Bolt, Color(0xFF0284C7)) {
+                        ToolItem("Hızlı Paylaş", Icons.Rounded.Bolt, MaterialTheme.colorScheme.secondary) {
                             showDocPickerFor = "QUICK_PDF"
                         }
                     )
@@ -2306,13 +2377,13 @@ fun ToolsScreen(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .background(Color(0xFF7C3AED).copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.MenuBook,
+                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                 contentDescription = "Kitap Sayfasını İkiye Böl",
-                                tint = Color(0xFF7C3AED),
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -2385,7 +2456,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "PDF_SECURITY" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFFB45309).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_pdf_security_banner")
@@ -2399,13 +2470,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFB45309).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = Color(0xFFB45309),
+                            tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -2431,7 +2502,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "HANDWRITING" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_handwriting_banner")
@@ -2445,13 +2516,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0F766E).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Draw,
                             contentDescription = null,
-                            tint = Color(0xFF0F766E),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -2477,7 +2548,7 @@ fun ToolsScreen(
                 onClick = onOpenExpiryDashboard,
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_expiry_dashboard_banner")
@@ -2491,13 +2562,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFDC2626).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.EventAvailable,
                             contentDescription = null,
-                            tint = Color(0xFFDC2626),
+                            tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -2523,7 +2594,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "DEADLINE_CALENDAR" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF2563EB).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_deadline_calendar_banner")
@@ -2537,13 +2608,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF2563EB).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CalendarMonth,
                             contentDescription = null,
-                            tint = Color(0xFF2563EB),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -2569,7 +2640,7 @@ fun ToolsScreen(
                 onClick = { showDocPickerFor = "PDF_IMAGES" },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.28f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("tool_pdf_images_banner")
@@ -2583,13 +2654,13 @@ fun ToolsScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF7C3AED).copy(alpha = 0.14f)),
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Collections,
                             contentDescription = null,
-                            tint = Color(0xFF7C3AED),
+                            tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -2630,13 +2701,13 @@ fun ToolsScreen(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .background(Color(0xFF1D4ED8).copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Description,
                             contentDescription = "Word (.docx) Olarak Dışa Aktar",
-                            tint = Color(0xFF1D4ED8),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -3153,7 +3224,7 @@ fun ToolsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CompareArrows,
+                                    imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -3229,7 +3300,7 @@ fun ToolsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.MenuBook,
+                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -3381,7 +3452,7 @@ fun ToolsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ManageSearch,
+                                    imageVector = Icons.AutoMirrored.Rounded.ManageSearch,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -3419,7 +3490,7 @@ fun ToolsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Chat,
+                                    imageVector = Icons.AutoMirrored.Rounded.Chat,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -3644,7 +3715,7 @@ fun ToolsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Rounded.BrandingWatermark, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Icon(Icons.AutoMirrored.Rounded.BrandingWatermark, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                                 Column {
                                     Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                                     Text("Herhangi bir PDF'e filigran, damga ve Bates numarası bas", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
@@ -3929,7 +4000,10 @@ fun ToolsScreen(
             confirmButton = {
                 if (qrState.resultText != null) {
                     TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(qrState.resultText))
+                        val text = qrState.resultText
+                        scope.launch {
+                            safeCopyPlainText(context, clipboard, "QR Sonucu", text, "QR Sonuç Kopyalama")
+                        }
                         onClearQrState()
                     }) { Text("Kopyala") }
                 }
@@ -3976,7 +4050,7 @@ fun ToolsScreen(
                                 Icon(
                                     imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                     contentDescription = if (isPinned) "Sabitli" else "Sabitle",
-                                    tint = if (isPinned) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = if (isPinned) FavoriteGold else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

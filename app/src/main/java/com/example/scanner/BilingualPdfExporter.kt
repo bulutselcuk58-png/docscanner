@@ -12,6 +12,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -39,12 +40,13 @@ object BilingualPdfExporter {
         outputStream: OutputStream,
         result: AiBilingualTranslateResult,
         favoriteIndices: Set<Int>,
-        glossary: List<BilingualGlossaryTerm>
+        glossary: List<BilingualGlossaryTerm>,
+        context: Context? = null
     ): Boolean {
         val doc = PdfDocument()
         return try {
             val safeTitle = result.documentTitle.ifBlank { "İki Dilli Çeviri" }
-            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
             val accent = Color.parseColor("#0891B2")
             val accentTint = Color.parseColor("#ECFEFF")
             val srcBg = Color.parseColor("#F8FAFC")
@@ -276,6 +278,7 @@ object BilingualPdfExporter {
             true
         } catch (e: Exception) {
             Log.e(TAG, "writePdf failed", e)
+            context?.let { CrashGuard.recordException(it, "İki Dilli PDF Oluşturma", e) }
             false
         } finally {
             doc.close()
@@ -296,7 +299,7 @@ object BilingualPdfExporter {
             "${cleanName}_Iki_Sutun_${System.currentTimeMillis()}.pdf"
         )
         val ok = FileOutputStream(outFile).use { fos ->
-            writePdf(fos, result, favoriteIndices, glossary)
+            writePdf(fos, result, favoriteIndices, glossary, context)
         }
         return if (ok && outFile.exists() && outFile.length() > 0L) {
             outFile
@@ -315,10 +318,11 @@ object BilingualPdfExporter {
     ): Boolean {
         return try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                writePdf(out, result, favoriteIndices, glossary)
+                writePdf(out, result, favoriteIndices, glossary, context)
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "İki Dilli PDF Kaydetme", e)
             false
         }
     }

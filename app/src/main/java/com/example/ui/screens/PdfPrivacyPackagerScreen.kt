@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.ToolAccentTeal
+
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PdfPrivacyPackageConfig
 import com.example.viewmodel.PdfPrivacyPackagerUiState
 
@@ -89,7 +92,7 @@ fun PdfPrivacyPackagerScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val accent = Color(0xFF0F766E)
+    val accent = ToolAccentTeal
     var showPassword by remember { mutableStateOf(false) }
 
     val openPdfLauncher = rememberLauncherForActivityResult(
@@ -138,7 +141,15 @@ fun PdfPrivacyPackagerScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                        onClick = {
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = openPdfLauncher,
+                                input = arrayOf("application/pdf"),
+                                source = "Gizlilik Paketleme PDF Seçimi",
+                                fallbackMessage = "PDF seçici açılamadı."
+                            )
+                        },
                         modifier = Modifier.testTag("pdf_privacy_pick_action")
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "PDF Seç")
@@ -199,7 +210,15 @@ fun PdfPrivacyPackagerScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = {
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = openPdfLauncher,
+                                    input = arrayOf("application/pdf"),
+                                    source = "Gizlilik Paketleme PDF Seçimi",
+                                    fallbackMessage = "PDF seçici açılamadı."
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -266,38 +285,51 @@ fun PdfPrivacyPackagerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                AssistChip(
-                                    onClick = {},
-                                    label = {
-                                        Text(
-                                            if (state.metadataFields.isNotEmpty()) {
-                                                "${state.metadataFields.size} Kimlik/Info Alanı"
+                                val badgeItems = buildList {
+                                    add(
+                                        (if (state.metadataFields.isNotEmpty()) {
+                                            "${state.metadataFields.size} Kimlik/Info Alanı"
+                                        } else {
+                                            "Info Alanı Temiz"
+                                        }) to state.metadataFields.isNotEmpty()
+                                    )
+                                    add((if (state.hasXmpMetadata) "XMP XML Akışı Var" else "XMP Yok") to state.hasXmpMetadata)
+                                    add(
+                                        (if (state.annotationCount > 0) "${state.annotationCount} Not/Ek Açıklama"
+                                        else "Ek Not Yok") to (state.annotationCount > 0)
+                                    )
+                                    if (state.hasFormFields) {
+                                        add("AcroForm Alanları Var" to true)
+                                    }
+                                }
+                                badgeItems.forEach { (label, hasFinding) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (hasFinding) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (hasFinding) {
+                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
                                             } else {
-                                                "Info Alanı Temiz"
+                                                MaterialTheme.colorScheme.outlineVariant
                                             }
                                         )
-                                    }
-                                )
-                                AssistChip(
-                                    onClick = {},
-                                    label = {
-                                        Text(if (state.hasXmpMetadata) "XMP XML Akışı Var" else "XMP Yok")
-                                    }
-                                )
-                                AssistChip(
-                                    onClick = {},
-                                    label = {
+                                    ) {
                                         Text(
-                                            if (state.annotationCount > 0) "${state.annotationCount} Not/Ek Açıklama"
-                                            else "Ek Not Yok"
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (hasFinding) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }
-                                )
-                                if (state.hasFormFields) {
-                                    AssistChip(
-                                        onClick = {},
-                                        label = { Text("AcroForm Alanları Var") }
-                                    )
                                 }
                             }
 
@@ -473,7 +505,13 @@ fun PdfPrivacyPackagerScreen(
                         OutlinedButton(
                             onClick = {
                                 val base = state.sourceName.removeSuffix(".pdf").ifBlank { "Guvenli_Belge" }
-                                savePdfLauncher.launch("${base}_Temiz.pdf")
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = savePdfLauncher,
+                                    input = "${base}_Temiz.pdf",
+                                    source = "Gizlilik Paketleme PDF Kaydetme",
+                                    fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                )
                             },
                             enabled = readyToPackage,
                             shape = RoundedCornerShape(14.dp),

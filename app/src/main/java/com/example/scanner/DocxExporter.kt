@@ -3,6 +3,7 @@ package com.example.scanner
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.example.core.CrashGuard
 import com.example.security.VaultSecurityManager
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -54,35 +55,46 @@ object DocxExporter {
 
         val embeddedImages = if (includeImages) {
             imagePaths.mapIndexedNotNull { idx, rawPath ->
-                val resolvedPath = VaultSecurityManager.resolveReadablePath(context, rawPath)
-                encodePageImage(resolvedPath, idx + 1)
+                try {
+                    val resolvedPath = VaultSecurityManager.resolveReadablePath(context, rawPath)
+                    encodePageImage(resolvedPath, idx + 1)
+                } catch (e: Throwable) {
+                    CrashGuard.recordException(context, "DOCX Görsel Kodlama", e)
+                    null
+                }
             }
         } else {
             emptyList()
         }
 
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zos ->
-            writeZipString(zos, "[Content_Types].xml", buildContentTypesXml(hasImages = embeddedImages.isNotEmpty()))
-            writeZipString(zos, "_rels/.rels", buildRootRelsXml())
-            writeZipString(zos, "word/_rels/document.xml.rels", buildDocumentRelsXml(embeddedImages))
-            writeZipString(zos, "word/styles.xml", buildStylesXml())
-            writeZipString(
-                zos,
-                "word/document.xml",
-                buildDocumentXml(
-                    title = title.ifBlank { "Taranmış Belge" },
-                    categoryLabel = categoryLabel,
-                    tags = tags,
-                    extractedText = extractedText,
-                    images = embeddedImages,
-                    createdAtMs = createdAtMs
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zos ->
+                writeZipString(zos, "[Content_Types].xml", buildContentTypesXml(hasImages = embeddedImages.isNotEmpty()))
+                writeZipString(zos, "_rels/.rels", buildRootRelsXml())
+                writeZipString(zos, "word/_rels/document.xml.rels", buildDocumentRelsXml(embeddedImages))
+                writeZipString(zos, "word/styles.xml", buildStylesXml())
+                writeZipString(
+                    zos,
+                    "word/document.xml",
+                    buildDocumentXml(
+                        title = title.ifBlank { "Taranmış Belge" },
+                        categoryLabel = categoryLabel,
+                        tags = tags,
+                        extractedText = extractedText,
+                        images = embeddedImages,
+                        createdAtMs = createdAtMs
+                    )
                 )
-            )
-            embeddedImages.forEach { img ->
-                zos.putNextEntry(ZipEntry(img.mediaEntryPath))
-                zos.write(img.jpegBytes)
-                zos.closeEntry()
+                embeddedImages.forEach { img ->
+                    zos.putNextEntry(ZipEntry(img.mediaEntryPath))
+                    zos.write(img.jpegBytes)
+                    zos.closeEntry()
+                }
             }
+        } catch (e: Throwable) {
+            runCatching { outFile.delete() }
+            CrashGuard.recordException(context, "DOCX Dışa Aktarma", e)
+            throw e
         }
 
         return outFile
@@ -215,7 +227,7 @@ object DocxExporter {
         images: List<EmbeddedPageImage>,
         createdAtMs: Long
     ): String = buildString {
-        val dateText = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("tr", "TR")).format(Date(createdAtMs))
+        val dateText = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date(createdAtMs))
         val metaLine = buildString {
             append(categoryLabel)
             append(" • ")

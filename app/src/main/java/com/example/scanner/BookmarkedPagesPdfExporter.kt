@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import com.example.security.VaultSecurityManager
 import java.io.File
@@ -42,7 +43,7 @@ object BookmarkedPagesPdfExporter {
             val amberBg = Color.parseColor("#FEF3C7")
             val darkInk = Color.parseColor("#0F172A")
             val mutedInk = Color.parseColor("#475569")
-            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
 
             val totalPdfPages = selected.size + 1
 
@@ -178,6 +179,7 @@ object BookmarkedPagesPdfExporter {
             if (outFile.exists() && outFile.length() > 0L) outFile else null
         } catch (e: Exception) {
             Log.e(TAG, "exportToFile failed", e)
+            CrashGuard.recordException(context, "Yer İmli Sayfalar PDF", e)
             null
         } finally {
             pdf.close()

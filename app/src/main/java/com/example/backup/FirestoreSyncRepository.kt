@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Base64
 import com.example.R
+import com.example.core.CrashGuard
 import com.example.data.DocumentEntity
 import com.example.data.DocumentRepository
 import com.example.data.DocumentWithPages
@@ -1054,7 +1055,8 @@ class FirestoreSyncRepository(
                 }
             }
             null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(appContext, "Bulut Görsel Kodlama", e)
             null
         } finally {
             if (!working.isRecycled) working.recycle()
@@ -1069,7 +1071,8 @@ class FirestoreSyncRepository(
             val outFile = File(scansDir, "cloud_${UUID.randomUUID()}.jpg")
             FileOutputStream(outFile).use { it.write(bytes) }
             outFile
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(appContext, "Bulut Görsel Çözme", e)
             null
         }
     }

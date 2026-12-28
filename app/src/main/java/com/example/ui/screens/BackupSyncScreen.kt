@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -70,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -79,7 +81,9 @@ import androidx.compose.ui.unit.dp
 import com.example.backup.CloudDocument
 import com.example.backup.DriveBackupFile
 import com.example.backup.FirestoreSyncUiState
+import com.example.core.safeLaunchActivityResult
 import com.example.data.AppSettings
+import com.example.data.formatLastSettingsBackupLabel
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
 import com.example.viewmodel.BackupUiState
@@ -122,9 +126,12 @@ fun BackupSyncScreen(
     onDeleteCloudDocument: (String) -> Unit = {},
     onToggleAutoFirestoreSync: (Boolean) -> Unit = {},
     onOpenCloudArchive: () -> Unit = {},
+    onOpenQuickCommand: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
+
+    val backupContext = LocalContext.current
 
     LaunchedEffect(Unit) {
         if (!firestoreSyncState.isAuthenticated) {
@@ -132,7 +139,7 @@ fun BackupSyncScreen(
         }
     }
 
-    val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("tr", "TR")) }
+    val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")) }
     val defaultZipName = remember {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
         "docscanner_yedek_$stamp.zip"
@@ -156,7 +163,13 @@ fun BackupSyncScreen(
         val pendingIntent = backupState.pendingConsentIntent ?: return@LaunchedEffect
         onConsumeConsentIntent()
         val request = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-        consentLauncher.launch(request)
+        safeLaunchActivityResult(
+            context = backupContext,
+            launcher = consentLauncher,
+            input = request,
+            source = "Google Drive İzin Ekranı",
+            fallbackMessage = "Google Drive izin penceresi açılamadı."
+        )
     }
 
     val saveBackupLauncher = rememberLauncherForActivityResult(
@@ -192,7 +205,15 @@ fun BackupSyncScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri")
                     }
                 },
-                title = { Text("Bulut Yedekleme ve Senkronizasyon") }
+                title = { Text("Bulut Yedekleme ve Senkronizasyon") },
+                actions = {
+                    IconButton(
+                        onClick = onOpenQuickCommand,
+                        modifier = Modifier.testTag("backup_quick_command_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Hızlı komut ve arama")
+                    }
+                }
             )
         }
     ) { innerPadding ->
@@ -336,7 +357,7 @@ fun BackupSyncScreen(
                             BackupMiniStat("${firestoreSyncState.cloudFolders.size}", "Bulut Klasör")
                             BackupMiniStat(
                                 value = if (settings.lastFirestoreSyncAt > 0L) {
-                                    SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date(settings.lastFirestoreSyncAt))
+                                    SimpleDateFormat("HH:mm", Locale.forLanguageTag("tr-TR")).format(Date(settings.lastFirestoreSyncAt))
                                 } else {
                                     "—"
                                 },
@@ -796,6 +817,43 @@ fun BackupSyncScreen(
                 }
             }
 
+            // JSON Settings & PDF Profiles Backup Summary Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("backup_json_settings_summary_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = if (settings.lastSettingsBackupAt > 0L) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "JSON Ayar & Profil Yedeği",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "${formatLastSettingsBackupLabel(settings.lastSettingsBackupAt)} • ${settings.savedPdfProfiles.size} PDF profili",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             // Busy / Status / Error indicator
             if (backupState.isBusy) {
                 Surface(
@@ -1020,7 +1078,14 @@ fun BackupSyncScreen(
             )
 
             OutlinedButton(
-                onClick = { saveBackupLauncher.launch(defaultZipName) },
+                onClick = {
+                    safeLaunchActivityResult(
+                        context = backupContext,
+                        launcher = saveBackupLauncher,
+                        input = defaultZipName,
+                        source = "Yedek Dosyası Kaydet"
+                    )
+                },
                 enabled = !backupState.isBusy,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -1035,7 +1100,12 @@ fun BackupSyncScreen(
 
             OutlinedButton(
                 onClick = {
-                    restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    safeLaunchActivityResult(
+                        context = backupContext,
+                        launcher = restoreBackupLauncher,
+                        input = arrayOf("application/zip", "application/octet-stream", "*/*"),
+                        source = "Yedek Dosyası Seç"
+                    )
                 },
                 enabled = !backupState.isBusy,
                 shape = RoundedCornerShape(14.dp),
@@ -1151,7 +1221,12 @@ fun BackupSyncScreen(
                         encryptedExportMode = null
                         if (mode == "SAVE") {
                             pendingEncryptedExportPassword = pwd
-                            saveEncryptedBackupLauncher.launch(defaultEncryptedName)
+                            safeLaunchActivityResult(
+                                context = backupContext,
+                                launcher = saveEncryptedBackupLauncher,
+                                input = defaultEncryptedName,
+                                source = "Şifreli Yedek Kaydet"
+                            )
                         } else {
                             onShareEncryptedBackup(pwd)
                         }
@@ -1281,7 +1356,7 @@ private fun formatIsoTimestamp(iso: String): String {
         val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
         val clean = iso.substringBefore(".").substringBefore("Z")
         val date = parser.parse(clean) ?: return ""
-        SimpleDateFormat("dd MMM HH:mm", Locale("tr", "TR")).format(date)
+        SimpleDateFormat("dd MMM HH:mm", Locale.forLanguageTag("tr-TR")).format(date)
     }.getOrDefault("")
 }
 

@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.example.core.CrashGuard
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDDocumentInformation
@@ -80,6 +81,7 @@ object PdfPrivacyPackagerHelper {
             inspectTempFile(context, tempFile, displayName)
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfUri failed", e)
+            CrashGuard.recordException(context, "PDF Gizlilik İnceleme", e)
             tempFile.delete()
             PdfPrivacyInspectResult.Error("PDF okunamadı. Geçerli bir PDF seçin.")
         }
@@ -94,6 +96,7 @@ object PdfPrivacyPackagerHelper {
             inspectTempFile(context, tempFile, displayName)
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfFile failed", e)
+            CrashGuard.recordException(context, "PDF Gizlilik Hazırlama", e)
             tempFile.delete()
             PdfPrivacyInspectResult.Error("Belge PDF incelemesi için hazırlanamadı.")
         }
@@ -108,8 +111,8 @@ object PdfPrivacyPackagerHelper {
             tempFile.delete()
             return PdfPrivacyInspectResult.Error("PDF dosyası boş görünüyor.")
         }
-        PDFBoxResourceLoader.init(context.applicationContext)
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             PDDocument.load(tempFile).use { doc ->
                 val info = doc.documentInformation
                 val dateFormat = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
@@ -153,6 +156,7 @@ object PdfPrivacyPackagerHelper {
             PdfPrivacyInspectResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini açın.")
         } catch (e: Exception) {
             Log.e(TAG, "inspectTempFile failed", e)
+            CrashGuard.recordException(context, "PDF Meta Veri Çözümleme", e)
             tempFile.delete()
             PdfPrivacyInspectResult.Error("PDF meta verisi çözümlenemedi: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
@@ -172,15 +176,7 @@ object PdfPrivacyPackagerHelper {
             return PdfPrivacyPackageResult.Error("Şifreli paketleme açıkken lütfen geçerli bir şifre girin.")
         }
 
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeBase = baseName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Guvenli_Belge" }
-            .take(36)
+        val safeBase = ExternalPdfSplitterHelper.sanitizeName(baseName, "Guvenli_Belge")
 
         val outFile = File(
             DocumentImageProcessor.getExportDir(context),
@@ -188,6 +184,7 @@ object PdfPrivacyPackagerHelper {
         )
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             var strippedMetadataCount = 0
             var removedXmp = false
             var removedAnnotationCount = 0
@@ -219,13 +216,16 @@ object PdfPrivacyPackagerHelper {
                                         val bmpH = (srcH * scale).toInt().coerceIn(320, FLATTEN_MAX_PX)
 
                                         val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                                        bmp.eraseColor(Color.WHITE)
-                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                        val jpegBytes = ByteArrayOutputStream().use { baos ->
-                                            bmp.compress(Bitmap.CompressFormat.JPEG, 90, baos)
-                                            baos.toByteArray()
+                                        val jpegBytes = try {
+                                            bmp.eraseColor(Color.WHITE)
+                                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                            ByteArrayOutputStream().use { baos ->
+                                                bmp.compress(Bitmap.CompressFormat.JPEG, 90, baos)
+                                                baos.toByteArray()
+                                            }
+                                        } finally {
+                                            if (!bmp.isRecycled) bmp.recycle()
                                         }
-                                        bmp.recycle()
 
                                         val targetRect = PDRectangle(srcW, srcH)
                                         val newPage = PDPage(targetRect)
@@ -290,8 +290,14 @@ object PdfPrivacyPackagerHelper {
         } catch (e: InvalidPasswordException) {
             outFile.delete()
             PdfPrivacyPackageResult.Error("Şifreli PDF dosyası işlenemedi. Önce kilidi açın.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "sanitizeAndPackagePdf OOM", oom)
+            CrashGuard.recordException(context, "PDF Gizlilik Paketleme OOM", oom)
+            outFile.delete()
+            PdfPrivacyPackageResult.Error("Bellek yetersizliği nedeniyle PDF paketlenemedi.")
         } catch (e: Exception) {
             Log.e(TAG, "sanitizeAndPackagePdf failed", e)
+            CrashGuard.recordException(context, "PDF Gizlilik Paketleme", e)
             outFile.delete()
             PdfPrivacyPackageResult.Error("PDF paketlenemedi: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
@@ -305,7 +311,7 @@ object PdfPrivacyPackagerHelper {
     ) {
         val ap = AccessPermission().apply {
             setCanPrint(allowPrint)
-            setCanPrintDegraded(allowPrint)
+            setCanPrintFaithful(allowPrint)
             setCanExtractContent(allowCopy)
             setCanExtractForAccessibility(true)
             setCanModify(false)

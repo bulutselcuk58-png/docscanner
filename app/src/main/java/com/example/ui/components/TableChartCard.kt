@@ -23,15 +23,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +57,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.scanner.parseFlexibleAmount
+import com.example.ui.theme.AmberHighlightLight
+import com.example.ui.theme.CategoryHealthColor
+import com.example.ui.theme.CategoryShoppingColor
+import com.example.ui.theme.CategoryUtilitiesColor
+import com.example.ui.theme.ChartBlue
+import com.example.ui.theme.ChartEmerald
+import com.example.ui.theme.OpticalTealLight
+import com.example.ui.theme.ToolAccentSky
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -73,14 +82,14 @@ private data class ChartDataPoint(
 )
 
 private val ChartPalette = listOf(
-    Color(0xFF0F766E),
-    Color(0xFF0284C7),
-    Color(0xFF7C3AED),
-    Color(0xFFD97706),
-    Color(0xFFDC2626),
-    Color(0xFF2563EB),
-    Color(0xFF059669),
-    Color(0xFF475569)
+    OpticalTealLight,
+    ToolAccentSky,
+    CategoryUtilitiesColor,
+    AmberHighlightLight,
+    CategoryHealthColor,
+    ChartBlue,
+    ChartEmerald,
+    CategoryShoppingColor
 )
 
 /**
@@ -125,7 +134,7 @@ fun TableChartCard(
         mutableStateOf<Int?>(null)
     }
 
-    val trLocale = remember { Locale("tr", "TR") }
+    val trLocale = remember { Locale.forLanguageTag("tr-TR") }
     val numFmt = remember {
         NumberFormat.getNumberInstance(trLocale).apply {
             minimumFractionDigits = 0
@@ -204,7 +213,7 @@ fun TableChartCard(
                             Icon(
                                 imageVector = when (chartType) {
                                     TableChartType.BAR -> Icons.Rounded.BarChart
-                                    TableChartType.LINE -> Icons.Rounded.ShowChart
+                                    TableChartType.LINE -> Icons.AutoMirrored.Rounded.ShowChart
                                     TableChartType.DONUT -> Icons.Rounded.PieChart
                                 },
                                 contentDescription = null,
@@ -244,9 +253,9 @@ fun TableChartCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 MiniChartKpi("Toplam", numFmt.format(total), MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                MiniChartKpi("Ortalama", numFmt.format(avg), Color(0xFF0284C7), Modifier.weight(1f))
-                MiniChartKpi("En Yüksek", maxPoint?.let { numFmt.format(it.value) } ?: "—", Color(0xFF059669), Modifier.weight(1f))
-                MiniChartKpi("En Düşük", minPoint?.let { numFmt.format(it.value) } ?: "—", Color(0xFFD97706), Modifier.weight(1f))
+                MiniChartKpi("Ortalama", numFmt.format(avg), ToolAccentSky, Modifier.weight(1f))
+                MiniChartKpi("En Yüksek", maxPoint?.let { numFmt.format(it.value) } ?: "—", ChartEmerald, Modifier.weight(1f))
+                MiniChartKpi("En Düşük", minPoint?.let { numFmt.format(it.value) } ?: "—", AmberHighlightLight, Modifier.weight(1f))
             }
 
             // Interactive Tooltip for tapped item
@@ -350,18 +359,24 @@ fun TableChartCard(
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         dataPoints.forEachIndexed { idx, pt ->
-                            Text(
-                                text = pt.label.take(7),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selectedIndex == idx) pt.color else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (selectedIndex == idx) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(6.dp))
                                     .clickable { selectedIndex = if (selectedIndex == idx) null else idx }
                                     .padding(horizontal = 2.dp)
-                            )
+                            ) {
+                                Text(
+                                    text = pt.label.take(7),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selectedIndex == idx) pt.color else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (selectedIndex == idx) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -529,9 +544,10 @@ fun TableChartCard(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable { selectedIndex = if (selectedIndex == idx) null else idx }
-                                        .padding(vertical = 2.dp),
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {

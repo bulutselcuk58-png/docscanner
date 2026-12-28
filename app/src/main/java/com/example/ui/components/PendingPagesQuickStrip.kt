@@ -18,12 +18,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.scanner.PendingScanPage
+import com.example.ui.theme.ErrorDark
+import com.example.ui.theme.OnOpticalTealDark
 import com.example.ui.theme.ScannerLaserCyan
 import java.io.File
 
@@ -112,16 +114,22 @@ fun applyEnhanceSettingsToAllPages(
     filter: com.example.scanner.ScanFilter,
     brightness: Float,
     contrast: Float,
-    shadowCleanEnabled: Boolean
+    shadowCleanEnabled: Boolean,
+    shadowStrength: Float = 1f,
+    thresholdBias: Float = 0f
 ): List<com.example.scanner.PendingScanPage> {
     val safeBrightness = brightness.coerceIn(-0.4f, 0.4f)
     val safeContrast = contrast.coerceIn(0.6f, 1.6f)
+    val safeShadowStrength = shadowStrength.coerceIn(0.25f, 1f)
+    val safeThresholdBias = thresholdBias.coerceIn(-0.25f, 0.25f)
     return pages.map { page ->
         page.copy(
             filter = filter,
             brightness = safeBrightness,
             contrast = safeContrast,
-            shadowCleanEnabled = shadowCleanEnabled
+            shadowCleanEnabled = shadowCleanEnabled,
+            shadowStrength = safeShadowStrength,
+            thresholdBias = safeThresholdBias
         )
     }
 }
@@ -234,7 +242,7 @@ fun PendingPagesQuickStrip(
                         modifier = Modifier.testTag("${testTagPrefix}_page_rotate_inline_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.RotateRight,
+                            imageVector = Icons.AutoMirrored.Rounded.RotateRight,
                             contentDescription = "Aktif sayfayı 90° döndür",
                             tint = if (enabled) Color.White else Color.White.copy(alpha = 0.3f),
                             modifier = Modifier.size(20.dp)
@@ -254,7 +262,7 @@ fun PendingPagesQuickStrip(
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Aktif sayfayı sil",
-                            tint = if (enabled) Color(0xFFF87171) else Color(0xFFF87171).copy(alpha = 0.35f),
+                            tint = if (enabled) ErrorDark else ErrorDark.copy(alpha = 0.35f),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -310,7 +318,7 @@ fun PendingPagesQuickStrip(
                                     "${idx + 1}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isActive) Color(0xFF042F2E) else Color.White,
+                                color = if (isActive) OnOpticalTealDark else Color.White,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)

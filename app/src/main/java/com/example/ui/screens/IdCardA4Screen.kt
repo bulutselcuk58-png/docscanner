@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.PaperSheetGuideMuted
+import com.example.ui.theme.PaperSheetInkMuted
+
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -76,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.DocumentToolsUtils
 import kotlinx.coroutines.Dispatchers
+import com.example.core.safeLaunchActivityResult
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -234,7 +238,12 @@ fun IdCardA4Screen(
                     label = "Ön Yüz",
                     isSelected = frontUri != null,
                     onClick = {
-                        frontPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        safeLaunchActivityResult(
+                            context = context,
+                            launcher = frontPicker,
+                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            source = "Kimlik Ön Yüz Seç"
+                        )
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -264,7 +273,12 @@ fun IdCardA4Screen(
                     label = "Arka Yüz",
                     isSelected = backUri != null,
                     onClick = {
-                        backPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        safeLaunchActivityResult(
+                            context = context,
+                            launcher = backPicker,
+                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            source = "Kimlik Arka Yüz Seç"
+                        )
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -311,12 +325,12 @@ fun IdCardA4Screen(
                             Text(
                                 text = "Ön ve arka yüz fotoğraflarını seçin",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFF475569)
+                                color = PaperSheetInkMuted
                             )
                             Text(
                                 text = "A4 sayfasına oranlı ve güvenlik şeritli yerleştirilir",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF94A3B8)
+                                color = PaperSheetGuideMuted
                             )
                         }
                     }

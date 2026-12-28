@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.R
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -77,6 +78,7 @@ object PdfPageNormalizerHelper {
             PdfNormalizeLoadResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfUri failed", e)
+            CrashGuard.recordException(context, "PDF Sayfa Boyut İnceleme", e)
             tempFile.delete()
             PdfNormalizeLoadResult.Error("PDF okunamadı. Geçerli bir PDF dosyası seçin.")
         }
@@ -91,6 +93,7 @@ object PdfPageNormalizerHelper {
             inspectTempFile(tempFile, displayName)
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfFile failed", e)
+            CrashGuard.recordException(context, "PDF Sayfa Boyut Hazırlama", e)
             tempFile.delete()
             PdfNormalizeLoadResult.Error("Belge PDF olarak hazırlanamadı.")
         }
@@ -155,21 +158,14 @@ object PdfPageNormalizerHelper {
             return PdfNormalizeOutputResult.Error("Kaynak PDF bulunamadı. Lütfen yeniden seçin.")
         }
 
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeBase = baseName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Hizali_A4_Belge" }
-            .take(36)
+        val safeBase = ExternalPdfSplitterHelper.sanitizeName(baseName, "Hizali_A4_Belge")
         val outFile = File(
             DocumentImageProcessor.getExportDir(context),
             "${safeBase}_A4_${System.currentTimeMillis()}.pdf"
         )
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val pfd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
             var outPages = 0
             PDDocument().use { dstDoc ->
@@ -194,8 +190,39 @@ object PdfPageNormalizerHelper {
                                 val renderH = (srcH * scaleRender).toInt().coerceIn(320, RENDER_MAX_SIDE_PX)
 
                                 val rawBmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888)
-                                rawBmp.eraseColor(Color.WHITE)
-                                page.render(rawBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                var drawBmp: Bitmap? = null
+                                val jpegBytes: ByteArray
+                                val shouldRotate: Boolean
+                                try {
+                                    rawBmp.eraseColor(Color.WHITE)
+                                    page.render(rawBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+
+                                    val targetIsLandscape = when (config.orientation) {
+                                        PdfNormalizeOrientation.PORTRAIT -> false
+                                        PdfNormalizeOrientation.LANDSCAPE -> true
+                                        PdfNormalizeOrientation.AUTO_PER_PAGE -> srcW > srcH
+                                    }
+
+                                    val srcIsLandscape = srcW > srcH * 1.05f
+                                    val srcIsPortrait = srcH > srcW * 1.05f
+                                    shouldRotate = config.autoRotateToMatch &&
+                                        config.orientation != PdfNormalizeOrientation.AUTO_PER_PAGE &&
+                                        ((!targetIsLandscape && srcIsLandscape) || (targetIsLandscape && srcIsPortrait))
+
+                                    drawBmp = if (shouldRotate) rotateBitmap90(rawBmp) else rawBmp
+
+                                    jpegBytes = ByteArrayOutputStream().use { baos ->
+                                        drawBmp.compress(Bitmap.CompressFormat.JPEG, 90, baos)
+                                        baos.toByteArray()
+                                    }
+                                } finally {
+                                    if (drawBmp != null && drawBmp !== rawBmp && !drawBmp.isRecycled) {
+                                        drawBmp.recycle()
+                                    }
+                                    if (!rawBmp.isRecycled) {
+                                        rawBmp.recycle()
+                                    }
+                                }
 
                                 val targetIsLandscape = when (config.orientation) {
                                     PdfNormalizeOrientation.PORTRAIT -> false
@@ -206,18 +233,6 @@ object PdfPageNormalizerHelper {
                                     PDRectangle(A4_PORTRAIT_H, A4_PORTRAIT_W)
                                 } else {
                                     PDRectangle(A4_PORTRAIT_W, A4_PORTRAIT_H)
-                                }
-
-                                val srcIsLandscape = srcW > srcH * 1.05f
-                                val srcIsPortrait = srcH > srcW * 1.05f
-                                val shouldRotate = config.autoRotateToMatch &&
-                                    config.orientation != PdfNormalizeOrientation.AUTO_PER_PAGE &&
-                                    ((!targetIsLandscape && srcIsLandscape) || (targetIsLandscape && srcIsPortrait))
-
-                                val drawBmp = if (shouldRotate) {
-                                    rotateBitmap90(rawBmp).also { rawBmp.recycle() }
-                                } else {
-                                    rawBmp
                                 }
 
                                 val effectiveSrcPtW = if (shouldRotate) srcH else srcW
@@ -241,12 +256,6 @@ object PdfPageNormalizerHelper {
                                 val drawX = (targetRect.width - drawW) / 2f
                                 val drawY = margin + footerReserve + (availH - drawH) / 2f
 
-                                val jpegBytes = ByteArrayOutputStream().use { baos ->
-                                    drawBmp.compress(Bitmap.CompressFormat.JPEG, 90, baos)
-                                    baos.toByteArray()
-                                }
-                                drawBmp.recycle()
-
                                 val pdPage = PDPage(targetRect)
                                 dstDoc.addPage(pdPage)
 
@@ -267,7 +276,7 @@ object PdfPageNormalizerHelper {
                                             .getOrDefault(48f)
                                         cs.beginText()
                                         cs.setFont(font, fontSize)
-                                        cs.setNonStrokingColor(90, 98, 110)
+                                        cs.setNonStrokingColor(90 / 255f, 98 / 255f, 110 / 255f)
                                         cs.newLineAtOffset((targetRect.width - tw) / 2f, 12f)
                                         cs.showText(label)
                                         cs.endText()
@@ -289,8 +298,14 @@ object PdfPageNormalizerHelper {
         } catch (e: SecurityException) {
             outFile.delete()
             PdfNormalizeOutputResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "normalizeToA4 OOM", oom)
+            CrashGuard.recordException(context, "PDF A4 Normalizasyon OOM", oom)
+            outFile.delete()
+            PdfNormalizeOutputResult.Error("Bellek yetersizliği nedeniyle A4 hizalama tamamlanamadı.")
         } catch (e: Exception) {
             Log.e(TAG, "normalizeToA4 failed", e)
+            CrashGuard.recordException(context, "PDF A4 Normalizasyon", e)
             outFile.delete()
             PdfNormalizeOutputResult.Error("A4 hizalama başarısız: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
@@ -300,10 +315,15 @@ object PdfPageNormalizerHelper {
         val m = Matrix().apply { postRotate(90f) }
         val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
         if (rotated !== src) {
-            val out = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
-            out.eraseColor(Color.WHITE)
-            Canvas(out).drawBitmap(rotated, 0f, 0f, null)
-            rotated.recycle()
+            if (!rotated.hasAlpha()) return rotated
+            val out = try {
+                Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(Color.WHITE)
+                    Canvas(this).drawBitmap(rotated, 0f, 0f, null)
+                }
+            } finally {
+                if (!rotated.isRecycled) rotated.recycle()
+            }
             return out
         }
         return src

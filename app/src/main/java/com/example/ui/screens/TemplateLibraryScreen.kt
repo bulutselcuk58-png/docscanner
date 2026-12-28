@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -47,16 +48,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import com.example.core.safeCopyPlainText
+import com.example.core.safeSharePlainText
 import com.example.data.DocumentWithPages
 
 private data class OfficialTemplate(
@@ -113,7 +118,8 @@ fun TemplateLibraryScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     var selectedTemplate by remember { mutableStateOf(OFFLINE_TEMPLATES.first()) }
     var editableTitle by remember { mutableStateOf(selectedTemplate.title) }
     var senderName by remember { mutableStateOf("") }
@@ -142,7 +148,11 @@ fun TemplateLibraryScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { clipboard.setText(AnnotatedString("$editableTitle\n\n$editableBody")) },
+                        onClick = {
+                            clipboardScope.launch {
+                                safeCopyPlainText(context, clipboard, "Dilekçe şablonu", "$editableTitle\n\n$editableBody", "Şablon Kopyalama")
+                            }
+                        },
                         enabled = editableBody.isNotBlank(),
                         modifier = Modifier.testTag("templates_copy_button")
                     ) {
@@ -150,12 +160,13 @@ fun TemplateLibraryScreen(
                     }
                     IconButton(
                         onClick = {
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, editableTitle)
-                                putExtra(Intent.EXTRA_TEXT, "$editableTitle\n\n$editableBody")
-                            }
-                            runCatching { context.startActivity(Intent.createChooser(sendIntent, "Metni Paylaş")) }
+                            safeSharePlainText(
+                                context = context,
+                                subject = editableTitle,
+                                text = "$editableTitle\n\n$editableBody",
+                                chooserTitle = "Metni Paylaş",
+                                source = "Şablon Paylaşım"
+                            )
                         },
                         enabled = editableBody.isNotBlank(),
                         modifier = Modifier.testTag("templates_share_text_button")

@@ -86,10 +86,16 @@ data class DocumentQuad(
 }
 
 enum class ScanFilter(val label: String, val shortLabel: String) {
+    MAGIC_COLOR("Sihirli Renk", "Sihirli"),
+    BW_MAGIC_COLOR("S/B Sihirli Renk", "S/B Sihirli"),
     AUTO("Otomatik Renk", "Otomatik"),
     VIVID("Belge+", "Belge+"),
-    BW("Siyah-Beyaz", "S/B"),
+    GRAY_THRESHOLD("Gri Eşikleme", "Gri Eşik"),
     GRAY("Gri Ton", "Gri"),
+    BW("Siyah-Beyaz", "S/B"),
+    BW_HIGH_CONTRAST("S/B Yüksek Kontrast", "S/B+"),
+    LOW_LIGHT_ADAPTIVE("Düşük Işık Adaptif", "Gece S/B"),
+    NIGHT_ENHANCE("Düşük Işık Renkli", "Gece Renk"),
     BRIGHTEN("Aydınlık", "Aydınlık"),
     ORIGINAL("Orijinal", "Orijinal")
 }
@@ -156,9 +162,9 @@ enum class PdfPageSize(val label: String) {
 }
 
 enum class ScanQuality(val label: String, val maxDimPx: Int, val jpegQuality: Int) {
-    HIGH("Yüksek (En Net)", 2200, 92),
-    MEDIUM("Orta (Dengeli)", 1600, 84),
-    COMPACT("Kompakt (Küçük Boyut)", 1200, 76)
+    HIGH("Yüksek (En Net)", 3000, 96),
+    MEDIUM("Orta (Dengeli)", 2200, 90),
+    COMPACT("Kompakt (Küçük Boyut)", 1600, 82)
 }
 
 enum class PdfCompressionPreset(
@@ -176,6 +182,22 @@ enum class ThemeMode(val label: String) {
     SYSTEM("Sistem"),
     LIGHT("Açık"),
     DARK("Koyu")
+}
+
+enum class CameraGridGuide(val label: String, val fullLabel: String) {
+    THIRDS("3×3", "3×3 Izgara"),
+    PERSPECTIVE("Perspektif", "Perspektif Izgarası"),
+    A4_FRAME("A4", "A4 Çerçevesi"),
+    NONE("Kapalı", "Kapalı");
+
+    val isEnabled: Boolean get() = this != NONE
+
+    fun next(): CameraGridGuide = when (this) {
+        THIRDS -> PERSPECTIVE
+        PERSPECTIVE -> A4_FRAME
+        A4_FRAME -> NONE
+        NONE -> THIRDS
+    }
 }
 
 enum class NamingTemplate(val label: String, val patternHint: String) {
@@ -203,7 +225,7 @@ enum class NamingTemplate(val label: String, val patternHint: String) {
         val cleanPrefix = sanitizeSegment(customPrefix).ifBlank { "Belge" }.take(20)
         val cleanVendor = sanitizeSegment(vendor).take(32)
         val cleanTitle = sanitizeSegment(title).take(40)
-        val trLocale = java.util.Locale("tr", "TR")
+        val trLocale = java.util.Locale.forLanguageTag("tr-TR")
         val date = java.util.Date(nowMillis)
         val isoDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(date)
         val compactDate = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(date)
@@ -462,7 +484,11 @@ data class PendingScanPage(
     val brightness: Float = 0f,
     val contrast: Float = 1f,
     val shadowCleanEnabled: Boolean = false,
+    val shadowStrength: Float = 1f,
+    val thresholdBias: Float = 0f,
     val autoDeskewOnWarp: Boolean = false,
+    val fineTiltDegrees: Float = 0f,
+    val fineShearX: Float = 0f,
     val aiDetected: Boolean = false,
     val aiConfidence: Int = 0,
     val suggestedTitle: String? = null,
@@ -1801,6 +1827,79 @@ fun decodeSavedPdfProfiles(raw: String?): List<SavedPdfExportProfile> {
         }
         .toList()
 }
+
+fun renameSavedPdfProfile(
+    profiles: List<SavedPdfExportProfile>,
+    profileId: String,
+    newName: String
+): List<SavedPdfExportProfile> {
+    val cleanName = newName.trim().take(36)
+    if (cleanName.isBlank()) return profiles
+    return profiles.map { profile ->
+        if (profile.id == profileId) profile.copy(name = cleanName) else profile
+    }
+}
+
+fun duplicateSavedPdfProfile(
+    profiles: List<SavedPdfExportProfile>,
+    profileId: String,
+    newId: String,
+    maxProfiles: Int = 12
+): List<SavedPdfExportProfile> {
+    val source = profiles.firstOrNull { it.id == profileId } ?: return profiles
+    val existingNames = profiles.map { it.name.lowercase(java.util.Locale.forLanguageTag("tr-TR")) }.toSet()
+    val baseName = source.name.trim().take(28).ifBlank { "Özel Profil" }
+    var candidate = "$baseName (Kopya)"
+    var counter = 2
+    while (candidate.lowercase(java.util.Locale.forLanguageTag("tr-TR")) in existingNames && counter <= 20) {
+        candidate = "$baseName (Kopya $counter)"
+        counter++
+    }
+    val copy = source.copy(
+        id = newId,
+        name = candidate.take(36)
+    )
+    return (listOf(copy) + profiles).take(maxProfiles)
+}
+
+fun resolveEffectiveDefaultPdfProfile(
+    profiles: List<SavedPdfExportProfile>,
+    defaultProfileId: String
+): SavedPdfExportProfile? {
+    if (defaultProfileId.isBlank()) return null
+    return profiles.firstOrNull { it.id == defaultProfileId }
+}
+
+fun buildInitialPdfExportOptions(
+    defaultPageSize: PdfPageSize,
+    defaultCompression: PdfCompressionPreset,
+    defaultIncludePageNumbers: Boolean,
+    documentWatermarkText: String,
+    savedProfiles: List<SavedPdfExportProfile>,
+    defaultProfileId: String
+): PdfExportOptions {
+    val cleanDocWatermark = documentWatermarkText.trim()
+    val fallbackBase = PdfExportOptions(
+        pageSize = defaultPageSize,
+        compression = defaultCompression,
+        customQualityPercent = defaultCompression.jpegQuality,
+        includePageNumbers = defaultIncludePageNumbers,
+        watermarkEnabled = cleanDocWatermark.isNotEmpty(),
+        watermarkText = cleanDocWatermark
+    )
+    val defaultProfile = resolveEffectiveDefaultPdfProfile(savedProfiles, defaultProfileId)
+        ?: return fallbackBase
+    val profileOptions = defaultProfile.toPdfExportOptions(fallbackBase)
+    return if (!profileOptions.watermarkEnabled && cleanDocWatermark.isNotEmpty()) {
+        profileOptions.copy(
+            watermarkEnabled = true,
+            watermarkText = cleanDocWatermark
+        )
+    } else {
+        profileOptions
+    }
+}
+
 
 
 

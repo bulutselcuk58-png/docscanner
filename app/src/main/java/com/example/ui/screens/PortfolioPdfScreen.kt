@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.PaperSheetInkDark
+import com.example.ui.theme.PaperSheetInkMuted
+import com.example.ui.theme.ToolAccentTeal
+
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,11 +35,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.SaveAlt
@@ -67,10 +71,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
 import com.example.data.DocumentWithPages
 import com.example.scanner.DocumentCategory
 import com.example.scanner.PdfCompressionPreset
@@ -92,6 +98,7 @@ fun PortfolioPdfScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     val themePalette = remember {
         listOf(
@@ -104,7 +111,7 @@ fun PortfolioPdfScreen(
     }
     val accent = remember(state.config.accentHex) {
         runCatching { Color(android.graphics.Color.parseColor(state.config.accentHex)) }
-            .getOrDefault(Color(0xFF0F766E))
+            .getOrDefault(ToolAccentTeal)
     }
 
     val savePdfLauncher = rememberLauncherForActivityResult(
@@ -185,7 +192,7 @@ fun PortfolioPdfScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = accent)
+                                Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = accent)
                                 Text(
                                     text = "Dosya Paketi Ayarları",
                                     style = MaterialTheme.typography.titleSmall,
@@ -327,7 +334,7 @@ fun PortfolioPdfScreen(
                                                     text = state.config.title.ifBlank { "Belge Dosyası" },
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF0F172A),
+                                                    color = PaperSheetInkDark,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -337,7 +344,7 @@ fun PortfolioPdfScreen(
                                                     state.config.subtitle.ifBlank { "Kapak sayfası önizlemesi" }
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFF475569),
+                                                color = PaperSheetInkMuted,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -420,7 +427,13 @@ fun PortfolioPdfScreen(
                                 OutlinedButton(
                                     onClick = {
                                         val name = state.config.title.trim().take(24).ifBlank { "Belge_Dosyasi" }
-                                        savePdfLauncher.launch("${name}.pdf")
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = savePdfLauncher,
+                                            input = "${name}.pdf",
+                                            source = "Portföy PDF Kaydetme",
+                                            fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                        )
                                     },
                                     enabled = orderedSelectedDocs.isNotEmpty() && !state.isExporting,
                                     modifier = Modifier

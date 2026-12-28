@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.example.core.CrashGuard
 import com.example.R
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -84,6 +85,7 @@ object PdfBookletTrimHelper {
             PdfBookletLoadResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfUri failed", e)
+            CrashGuard.recordException(context, "PDF Kitapçık İnceleme", e)
             tempFile.delete()
             PdfBookletLoadResult.Error("PDF okunamadı. Geçerli bir PDF dosyası seçin.")
         }
@@ -98,6 +100,7 @@ object PdfBookletTrimHelper {
             inspectTempFile(tempFile, displayName)
         } catch (e: Exception) {
             Log.e(TAG, "inspectPdfFile failed", e)
+            CrashGuard.recordException(context, "PDF Kitapçık Hazırlama", e)
             tempFile.delete()
             PdfBookletLoadResult.Error("Belge PDF olarak hazırlanamadı.")
         }
@@ -275,36 +278,43 @@ object PdfBookletTrimHelper {
             val bmpH = (srcH * scale).toInt().coerceIn(320, RENDER_MAX_DIM_PX)
 
             val fullBmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-            fullBmp.eraseColor(Color.WHITE)
-            page.render(fullBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+            var croppedBmp: Bitmap? = null
+            try {
+                fullBmp.eraseColor(Color.WHITE)
+                page.render(fullBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
 
-            val trimRect = computeTrimmedRect(
-                bitmap = fullBmp,
-                autoTrimWhite = config.autoTrimWhiteMargins,
-                manualTrimPct = config.manualTrimPercent,
-                extraPadPct = config.extraPadPercent
-            )
-            val cropW = trimRect.width().coerceAtLeast(20)
-            val cropH = trimRect.height().coerceAtLeast(20)
-            val areaSavedPct = (100f - ((cropW.toFloat() * cropH.toFloat()) / (bmpW.toFloat() * bmpH.toFloat())) * 100f)
-                .roundToInt()
-                .coerceIn(0, 90)
+                val trimRect = computeTrimmedRect(
+                    bitmap = fullBmp,
+                    autoTrimWhite = config.autoTrimWhiteMargins,
+                    manualTrimPct = config.manualTrimPercent,
+                    extraPadPct = config.extraPadPercent
+                )
+                val cropW = trimRect.width().coerceAtLeast(20)
+                val cropH = trimRect.height().coerceAtLeast(20)
+                val areaSavedPct = (100f - ((cropW.toFloat() * cropH.toFloat()) / (bmpW.toFloat() * bmpH.toFloat())) * 100f)
+                    .roundToInt()
+                    .coerceIn(0, 90)
 
-            val croppedBmp = if (trimRect.left == 0 && trimRect.top == 0 && cropW == bmpW && cropH == bmpH) {
-                fullBmp
-            } else {
-                Bitmap.createBitmap(fullBmp, trimRect.left, trimRect.top, cropW, cropH).also {
-                    fullBmp.recycle()
+                val targetBmp = if (trimRect.left == 0 && trimRect.top == 0 && cropW == bmpW && cropH == bmpH) {
+                    fullBmp
+                } else {
+                    Bitmap.createBitmap(fullBmp, trimRect.left, trimRect.top, cropW, cropH).also {
+                        fullBmp.recycle()
+                    }
                 }
-            }
+                croppedBmp = targetBmp
 
-            val aspect = croppedBmp.width.toFloat() / croppedBmp.height.toFloat().coerceAtLeast(1f)
-            val jpegBytes = ByteArrayOutputStream().use { baos ->
-                croppedBmp.compress(Bitmap.CompressFormat.JPEG, 90, baos)
-                baos.toByteArray()
+                val aspect = targetBmp.width.toFloat() / targetBmp.height.toFloat().coerceAtLeast(1f)
+                val jpegBytes = ByteArrayOutputStream().use { baos ->
+                    targetBmp.compress(Bitmap.CompressFormat.JPEG, 90, baos)
+                    baos.toByteArray()
+                }
+                return Triple(jpegBytes, aspect, areaSavedPct)
+            } finally {
+                if (!fullBmp.isRecycled) fullBmp.recycle()
+                val cb = croppedBmp
+                if (cb != null && !cb.isRecycled) cb.recycle()
             }
-            croppedBmp.recycle()
-            return Triple(jpegBytes, aspect, areaSavedPct)
         }
     }
 
@@ -319,15 +329,7 @@ object PdfBookletTrimHelper {
             return PdfBookletOutputResult.Error("Kaynak PDF bulunamadı. Lütfen yeniden seçin.")
         }
 
-        PDFBoxResourceLoader.init(context.applicationContext)
-        val safeBase = baseName
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
-            .replace(Regex("[^a-zA-Z0-9çÇğĞıİöÖşŞüÜ _-]"), "")
-            .trim()
-            .replace(Regex("\\s+"), "_")
-            .ifBlank { "Belge" }
-            .take(36)
+        val safeBase = ExternalPdfSplitterHelper.sanitizeName(baseName, "Belge")
         val suffix = if (config.printOrder == PdfBookletPrintOrder.TRIM_ONLY_SINGLE) "Kirpilmis" else "Kitapcik"
         val outFile = File(
             DocumentImageProcessor.getExportDir(context),
@@ -335,6 +337,7 @@ object PdfBookletTrimHelper {
         )
 
         return try {
+            PDFBoxResourceLoader.init(context.applicationContext)
             val pfd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY)
             var totalSourcePages = 0
             var outputPagesCount = 0
@@ -393,7 +396,7 @@ object PdfBookletTrimHelper {
                                         val tw = runCatching { font.getStringWidth(label) / 1000f * 8.5f }.getOrDefault(36f)
                                         cs.beginText()
                                         cs.setFont(font, 8.5f)
-                                        cs.setNonStrokingColor(100, 116, 139)
+                                        cs.setNonStrokingColor(100 / 255f, 116 / 255f, 139 / 255f)
                                         cs.newLineAtOffset((pageRect.width - tw) / 2f, 10f)
                                         cs.showText(label)
                                         cs.endText()
@@ -420,7 +423,7 @@ object PdfBookletTrimHelper {
                                 PDPageContentStream(dstDoc, pdPage).use { cs ->
                                     if (config.drawFoldGuide) {
                                         cs.saveGraphicsState()
-                                        cs.setStrokingColor(148, 163, 184)
+                                        cs.setStrokingColor(148 / 255f, 163 / 255f, 184 / 255f)
                                         cs.setLineWidth(0.75f)
                                         cs.setLineDashPattern(floatArrayOf(5f, 4f), 0f)
                                         val midX = sheetRect.width / 2f
@@ -456,7 +459,7 @@ object PdfBookletTrimHelper {
                                             val tw = runCatching { font.getStringWidth(pageTag) / 1000f * 8f }.getOrDefault(14f)
                                             cs.beginText()
                                             cs.setFont(font, 8f)
-                                            cs.setNonStrokingColor(100, 116, 139)
+                                            cs.setNonStrokingColor(100 / 255f, 116 / 255f, 139 / 255f)
                                             cs.newLineAtOffset(slotX + (cellW - tw) / 2f, 9f)
                                             cs.showText(pageTag)
                                             cs.endText()
@@ -472,7 +475,7 @@ object PdfBookletTrimHelper {
                                         val tw = runCatching { font.getStringWidth(sheetLabel) / 1000f * 7.5f }.getOrDefault(80f)
                                         cs.beginText()
                                         cs.setFont(font, 7.5f)
-                                        cs.setNonStrokingColor(148, 163, 184)
+                                        cs.setNonStrokingColor(148 / 255f, 163 / 255f, 184 / 255f)
                                         cs.newLineAtOffset((sheetRect.width - tw) / 2f, 9f)
                                         cs.showText(sheetLabel)
                                         cs.endText()
@@ -495,11 +498,17 @@ object PdfBookletTrimHelper {
                 trimmedAveragePercent = avgTrimPct,
                 sizeBytes = outFile.length()
             )
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "generateBookletOrTrimPdf OOM", e)
+            CrashGuard.recordException(context, "PDF Kitapçık Bellek Sınırı", e)
+            outFile.delete()
+            PdfBookletOutputResult.Error("Cihaz belleği bu PDF için yetersiz kaldı. Daha az sayfalı bir dosya deneyin.")
         } catch (e: SecurityException) {
             outFile.delete()
             PdfBookletOutputResult.Error("Bu PDF şifre korumalı görünüyor. Önce şifresini kaldırın.")
         } catch (e: Exception) {
             Log.e(TAG, "generateBookletOrTrimPdf failed", e)
+            CrashGuard.recordException(context, "PDF Kitapçık Oluşturma", e)
             outFile.delete()
             PdfBookletOutputResult.Error("Kitapçık & kenar kırpma işlemi başarısız: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }

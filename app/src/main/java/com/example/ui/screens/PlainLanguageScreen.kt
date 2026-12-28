@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,6 +8,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +32,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -57,9 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,14 +71,17 @@ import android.speech.tts.TextToSpeech
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PlainLanguageDomain
 import com.example.scanner.PlainLanguageExampleItem
 import com.example.viewmodel.PlainLanguageUiState
@@ -97,7 +104,8 @@ fun PlainLanguageScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -110,7 +118,7 @@ fun PlainLanguageScreen(
         var instance: TextToSpeech? = null
         instance = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val tr = Locale("tr", "TR")
+                val tr = Locale.forLanguageTag("tr-TR")
                 val r = instance?.setLanguage(tr)
                 ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
             }
@@ -165,7 +173,11 @@ fun PlainLanguageScreen(
                         IconButton(
                             onClick = {
                                 val txt = onBuildExportText()
-                                if (txt.isNotBlank()) clipboard.setText(AnnotatedString(txt))
+                                if (txt.isNotBlank()) {
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(context, clipboard, "Sadeleştirilmiş metin", txt, "Sade Dil Kopyalama")
+                                    }
+                                }
                             },
                             modifier = Modifier.testTag("plain_language_copy_button")
                         ) {
@@ -271,8 +283,11 @@ fun PlainLanguageScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = galleryPicker,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Sadeleştirme Görsel Değiştir"
                                         )
                                     },
                                     modifier = Modifier.testTag("plain_language_change_image")
@@ -306,7 +321,7 @@ fun PlainLanguageScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.MenuBook,
+                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(32.dp)
@@ -325,8 +340,11 @@ fun PlainLanguageScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Button(
                                     onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = galleryPicker,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Sadeleştirme Görsel Seç"
                                         )
                                     },
                                     modifier = Modifier
@@ -462,7 +480,7 @@ fun PlainLanguageScreen(
                                             modifier = Modifier.testTag("plain_language_tts_button")
                                         ) {
                                             Icon(
-                                                imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
                                                 contentDescription = if (isSpeaking) "Okumayı durdur" else "Özeti sesli oku",
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
@@ -483,7 +501,7 @@ fun PlainLanguageScreen(
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.35f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -498,7 +516,7 @@ fun PlainLanguageScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Lightbulb,
                                         contentDescription = null,
-                                        tint = Color(0xFFB45309),
+                                        tint = MaterialTheme.colorScheme.tertiary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
@@ -553,8 +571,41 @@ fun PlainLanguageScreen(
                                 }
 
                                 if (state.examples.isNotEmpty()) {
-                                    state.examples.forEachIndexed { idx, ex ->
-                                        PlainLanguageExampleCard(item = ex, index = idx + 1)
+                                    var activeRiskFilter by remember { mutableStateOf(com.example.ui.components.PlainRiskFilter.ALL) }
+                                    val riskCounts = remember(state.examples) {
+                                        com.example.ui.components.countPlainLanguageExamplesByRisk(state.examples)
+                                    }
+                                    val filteredExamples = remember(state.examples, activeRiskFilter) {
+                                        com.example.ui.components.filterPlainLanguageExamplesByRisk(state.examples, activeRiskFilter)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        com.example.ui.components.PlainRiskFilter.entries.forEach { option ->
+                                            val count = riskCounts[option] ?: 0
+                                            FilterChip(
+                                                selected = activeRiskFilter == option,
+                                                onClick = { activeRiskFilter = option },
+                                                label = { Text("${option.label} ($count)", maxLines = 1) },
+                                                modifier = Modifier.testTag("plain_risk_filter_${option.name.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                    if (filteredExamples.isEmpty()) {
+                                        Text(
+                                            text = "Bu risk seviyesinde örnek açıklama bulunamadı.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 4.dp)
+                                        )
+                                    } else {
+                                        filteredExamples.forEachIndexed { idx, ex ->
+                                            PlainLanguageExampleCard(item = ex, index = idx + 1)
+                                        }
                                     }
                                 }
                             }
@@ -580,7 +631,7 @@ fun PlainLanguageScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.CheckCircleOutline,
                                             contentDescription = null,
-                                            tint = Color(0xFF0F766E),
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Text(
@@ -629,7 +680,7 @@ fun PlainLanguageScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.MenuBook,
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
@@ -682,7 +733,7 @@ fun PlainLanguageScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.TaskAlt,
                                             contentDescription = null,
-                                            tint = Color(0xFFB45309),
+                                            tint = MaterialTheme.colorScheme.tertiary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Text(
@@ -700,7 +751,7 @@ fun PlainLanguageScreen(
                                                 text = "${idx + 1}.",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFB45309)
+                                                color = MaterialTheme.colorScheme.tertiary
                                             )
                                             Text(
                                                 text = step,
@@ -792,9 +843,9 @@ fun PlainLanguageScreen(
 @Composable
 private fun PlainLanguageExampleCard(item: PlainLanguageExampleItem, index: Int) {
     val riskColor = when (item.riskLevel.uppercase()) {
-        "YUKSEK" -> Color(0xFFDC2626)
-        "BILGI" -> Color(0xFF0F766E)
-        else -> Color(0xFFD97706)
+        "YUKSEK" -> MaterialTheme.colorScheme.error
+        "BILGI" -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.tertiary
     }
     val riskLabel = when (item.riskLevel.uppercase()) {
         "YUKSEK" -> "Yüksek Dikkat"

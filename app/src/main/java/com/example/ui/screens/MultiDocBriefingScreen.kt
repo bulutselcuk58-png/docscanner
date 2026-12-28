@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -28,13 +25,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
@@ -65,20 +62,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.safeCopyPlainText
 import com.example.data.DocumentWithPages
 import com.example.scanner.BatchSecureArchivePdfConfig
 import com.example.scanner.DocumentCategory
 import com.example.ui.components.BatchSecureArchivePdfDialog
+import com.example.ui.components.formatBriefingSummaryAndActions
+import com.example.ui.components.matchesBriefingDocSearch
 import com.example.viewmodel.MultiDocBriefingUiState
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,9 +102,11 @@ fun MultiDocBriefingScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var showSecurePdfDialog by remember { mutableStateOf(false) }
-    val accent = Color(0xFF4F46E5)
+    val accent = MaterialTheme.colorScheme.primary
     val selectedDocs = remember(allDocuments, state.selectedDocIds) {
         allDocuments.filter { it.document.id in state.selectedDocIds }
     }
@@ -115,11 +120,13 @@ fun MultiDocBriefingScreen(
     }
 
     val filteredDocs = remember(allDocuments, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) allDocuments
+        if (searchQuery.isBlank()) allDocuments
         else allDocuments.filter {
-            it.document.title.lowercase().contains(q) ||
-                DocumentCategory.fromKey(it.document.categoryKey).label.lowercase().contains(q)
+            matchesBriefingDocSearch(
+                title = it.document.title,
+                categoryLabel = DocumentCategory.fromKey(it.document.categoryKey).label,
+                query = searchQuery
+            )
         }
     }
 
@@ -282,19 +289,42 @@ fun MultiDocBriefingScreen(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.errorContainer
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                                Text(
-                                    text = state.errorMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                                    Text(
+                                        text = state.errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (state.selectedDocIds.size >= 2) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onGenerate,
+                                            enabled = !state.isLoading,
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("briefing_retry_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Tekrar Dene")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -335,28 +365,71 @@ fun MultiDocBriefingScreen(
                                 ) {
                                     OutlinedButton(
                                         onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Yönetici Brifingi", onBuildExportText()))
-                                            Toast.makeText(context, "Brifing kopyalandı", Toast.LENGTH_SHORT).show()
+                                            val text = onBuildExportText()
+                                            scope.launch {
+                                                safeCopyPlainText(
+                                                    context = context,
+                                                    clipboard = clipboard,
+                                                    label = "Yönetici Brifingi",
+                                                    text = text,
+                                                    source = "Yönetici Brifingi Kopyalama",
+                                                    onSuccess = {
+                                                        Toast.makeText(context, "Brifing kopyalandı", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
+                                            .height(48.dp)
                                             .testTag("briefing_copy_button")
                                     ) {
                                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Kopyala")
+                                        Text("Kopyala", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     OutlinedButton(
                                         onClick = onShareTxt,
                                         modifier = Modifier
                                             .weight(1f)
+                                            .height(48.dp)
                                             .testTag("briefing_share_txt_button")
                                     ) {
                                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Metin Paylaş")
+                                        Text("Metin Paylaş", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val summaryText = formatBriefingSummaryAndActions(
+                                            title = res.title,
+                                            executiveSummary = res.executiveSummary,
+                                            actionPlan = res.actionPlan
+                                        )
+                                        if (summaryText.isNotBlank()) {
+                                            scope.launch {
+                                                safeCopyPlainText(
+                                                    context = context,
+                                                    clipboard = clipboard,
+                                                    label = "Özet ve Aksiyonlar",
+                                                    text = summaryText,
+                                                    source = "Yönetici Brifingi Özet Kopyalama",
+                                                    onSuccess = {
+                                                        Toast.makeText(context, "Özet ve aksiyonlar kopyalandı", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("briefing_copy_summary_actions_button")
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Özet & Aksiyonları Kopyala", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -367,7 +440,7 @@ fun MultiDocBriefingScreen(
                             BriefingBulletCard(
                                 title = "Ortak Bulgular & Ana Temalar",
                                 icon = Icons.Rounded.Lightbulb,
-                                tint = Color(0xFF0F766E),
+                                tint = MaterialTheme.colorScheme.primary,
                                 items = res.commonThemes
                             )
                         }
@@ -378,7 +451,7 @@ fun MultiDocBriefingScreen(
                             BriefingBulletCard(
                                 title = "Çelişkiler, Eksikler & Riskler",
                                 icon = Icons.Rounded.WarningAmber,
-                                tint = Color(0xFFD97706),
+                                tint = MaterialTheme.colorScheme.tertiary,
                                 items = res.discrepanciesAndRisks
                             )
                         }
@@ -438,8 +511,8 @@ fun MultiDocBriefingScreen(
                         item {
                             BriefingBulletCard(
                                 title = "Önerilen Aksiyon Planı",
-                                icon = Icons.Rounded.FactCheck,
-                                tint = Color(0xFF2563EB),
+                                icon = Icons.AutoMirrored.Rounded.FactCheck,
+                                tint = MaterialTheme.colorScheme.secondary,
                                 items = res.actionPlan
                             )
                         }

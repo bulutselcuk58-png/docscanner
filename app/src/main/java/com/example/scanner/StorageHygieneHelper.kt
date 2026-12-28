@@ -1,5 +1,7 @@
 package com.example.scanner
 
+import android.content.Context
+import com.example.core.CrashGuard
 import com.example.data.DocumentWithPages
 import java.io.File
 import java.util.Locale
@@ -38,13 +40,20 @@ data class TempCleanupSummary(
 
 object StorageHygieneHelper {
 
-    fun analyze(documents: List<DocumentWithPages>): StorageHygieneReport {
+    fun analyze(
+        documents: List<DocumentWithPages>,
+        context: Context? = null
+    ): StorageHygieneReport {
         val entries = documents.map { dwp ->
-            val bytes = dwp.pages.sumOf { p ->
-                val proc = File(p.processedPath).let { if (it.exists()) it.length() else 0L }
-                val orig = File(p.originalPath).let { if (it.exists() && p.originalPath != p.processedPath) it.length() else 0L }
-                proc + orig
-            }
+            val bytes = runCatching {
+                dwp.pages.sumOf { p ->
+                    val proc = File(p.processedPath).let { if (it.exists()) it.length() else 0L }
+                    val orig = File(p.originalPath).let { if (it.exists() && p.originalPath != p.processedPath) it.length() else 0L }
+                    proc + orig
+                }
+            }.onFailure { err ->
+                context?.let { CrashGuard.recordException(it, "Depolama Hijyen Analizi", err) }
+            }.getOrDefault(0L)
             DocumentSizeEntry(
                 docWithPages = dwp,
                 totalBytes = bytes,
@@ -189,7 +198,7 @@ object StorageHygieneHelper {
     }
 
     private fun normalizeTitle(raw: String): String {
-        val tr = Locale("tr", "TR")
+        val tr = Locale.forLanguageTag("tr-TR")
         return raw.lowercase(tr)
             .replace(Regex("\\(\\d+\\)$"), "")
             .replace(Regex("kopya|copy|yeniden|tarama"), "")
@@ -199,7 +208,7 @@ object StorageHygieneHelper {
 
     private fun tokenize(text: String): Set<String> {
         if (text.isBlank()) return emptySet()
-        val tr = Locale("tr", "TR")
+        val tr = Locale.forLanguageTag("tr-TR")
         return text.lowercase(tr)
             .split(Regex("[^a-z0-9çğıöşü]+"))
             .filter { it.length >= 4 }
@@ -224,7 +233,8 @@ object StorageHygieneHelper {
         scansDir: File?,
         referencedPaths: Set<String>,
         nowMs: Long = System.currentTimeMillis(),
-        minOrphanAgeMs: Long = 60L * 60L * 1000L
+        minOrphanAgeMs: Long = 60L * 60L * 1000L,
+        context: Context? = null
     ): Pair<TempCleanupSummary, List<File>> {
         val normalizedRefs = referencedPaths.mapNotNull { raw ->
             runCatching { File(raw).canonicalPath }.getOrNull()
@@ -232,7 +242,16 @@ object StorageHygieneHelper {
 
         fun collectRegularFiles(dir: File): List<File> {
             if (!dir.exists() || !dir.isDirectory) return emptyList()
-            return dir.walkTopDown().filter { it.isFile }.toList()
+            return runCatching {
+                dir.walkTopDown()
+                    .onFail { _, err ->
+                        context?.let { CrashGuard.recordException(it, "Depolama Geçici Dosya Tarama", err) }
+                    }
+                    .filter { it.isFile }
+                    .toList()
+            }.onFailure { err ->
+                context?.let { CrashGuard.recordException(it, "Depolama Geçici Dosya Tarama", err) }
+            }.getOrDefault(emptyList())
         }
 
         val exportFiles = collectRegularFiles(exportDir)

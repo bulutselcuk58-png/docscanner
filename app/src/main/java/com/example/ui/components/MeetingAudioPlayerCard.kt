@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.CategoryUtilitiesColor
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
@@ -62,7 +63,7 @@ private val PLAYBACK_SPEEDS = listOf(1.0f, 1.25f, 1.5f, 2.0f)
 fun MeetingAudioPlayerCard(
     audioFilePath: String,
     displayName: String,
-    accent: Color = Color(0xFF7C3AED),
+    accent: Color = CategoryUtilitiesColor,
     seekRequest: Pair<Long, Int>? = null, // (nonce, targetMs)
     modifier: Modifier = Modifier
 ) {
@@ -189,7 +190,7 @@ fun MeetingAudioPlayerCard(
                         val mp = mediaPlayer
                         if (mp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             runCatching {
-                                val params = mp.playbackParams ?: PlaybackParams()
+                                val params = mp.playbackParams
                                 mp.playbackParams = params.setSpeed(nextSpeed)
                                 if (!isPlaying) mp.pause()
                             }
@@ -275,7 +276,7 @@ fun MeetingAudioPlayerCard(
                                     isPlaying = false
                                 } else {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && currentSpeed != 1.0f) {
-                                        val params = mp.playbackParams ?: PlaybackParams()
+                                        val params = mp.playbackParams
                                         mp.playbackParams = params.setSpeed(currentSpeed)
                                     }
                                     mp.start()

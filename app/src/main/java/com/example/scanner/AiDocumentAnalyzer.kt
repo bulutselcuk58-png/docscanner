@@ -1972,7 +1972,7 @@ class AiDocumentAnalyzer {
     }
 
     suspend fun extractOcrText(sourceBitmap: Bitmap): AiOcrOutcome {
-        val resized = DocumentImageProcessor.downscaleIfNeeded(sourceBitmap, 1600)
+        val resized = DocumentImageProcessor.downscaleIfNeeded(sourceBitmap, 2048)
         return try {
             val promptContent = content {
                 image(resized)
@@ -2273,7 +2273,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Document Q&A failed", e)
             AiTextOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Soru yanıtlanamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -2800,7 +2800,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Contract analysis failed", e)
             AiContractOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Sözleşme analizi başarısız oldu."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -2949,7 +2949,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Reply/petition draft failed", e)
             AiReplyDraftOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Dilekçe/yanıt taslağı oluşturulamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -3250,7 +3250,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Deadline extraction failed", e)
             AiDeadlineOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Tarihler analiz edilemedi."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -3360,8 +3360,8 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Document comparison failed", e)
             AiCompareOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Belgeler karşılaştırılamadı."))
         } finally {
-            if (resizedA != null && bitmapA != null && resizedA !== bitmapA) resizedA.recycle()
-            if (resizedB != null && bitmapB != null && resizedB !== bitmapB) resizedB.recycle()
+            if (resizedA != null && resizedA !== bitmapA) resizedA.recycle()
+            if (resizedB != null && resizedB !== bitmapB) resizedB.recycle()
         }
     }
 
@@ -3605,7 +3605,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Study pack generation failed", e)
             AiStudyPackOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Çalışma seti oluşturulamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -3732,7 +3732,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Multiple-choice quiz generation failed", e)
             AiStudyPackOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Quiz oluşturulamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -3842,7 +3842,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Plain language simplification failed", e)
             AiPlainLanguageOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Belge sadeleştirilemedi."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4010,7 +4010,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Audio summary generation failed", e)
             AiAudioSummaryOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Sesli özet oluşturulamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4073,7 +4073,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Checklist extraction failed", e)
             AiChecklistExtractOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Kontrol listesi çıkarılamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4159,7 +4159,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Key entities extraction failed", e)
             AiKeyEntitiesOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Bilgiler çıkarılamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4237,7 +4237,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Quick message generation failed", e)
             AiQuickMessageOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Mesaj özeti oluşturulamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4368,7 +4368,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Meeting minutes extraction failed", e)
             AiMeetingMinutesOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Toplantı özeti çıkarılamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4449,7 +4449,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Warranty analysis failed", e)
             AiWarrantyGuideOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Garanti rehberi oluşturulamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4546,7 +4546,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Presentation outline generation failed", e)
             AiPresentationOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Sunum slayt özeti üretilemedi."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4745,7 +4745,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Structured form extraction failed", e)
             AiFormExtractOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Form alanları okunamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -4757,7 +4757,7 @@ class AiDocumentAnalyzer {
         extraText: String
     ): AiFormValidationOutcome {
         return try {
-            val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr", "TR"))
+            val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.forLanguageTag("tr-TR"))
                 .format(java.util.Date())
             val prompt = buildString {
                 appendLine("Sen titiz bir resmi evrak, başvuru formu ve kimlik doğrulama uzmanısın.")
@@ -4954,7 +4954,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Bilingual translation failed", e)
             AiBilingualOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "İki dilli çeviri başarısız oldu."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -5198,7 +5198,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Anomaly scan failed", e)
             AiAnomalyScanOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Gizli ücret ve anomali taraması başarısız oldu."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }
@@ -5525,7 +5525,7 @@ class AiDocumentAnalyzer {
             return AiArchiveAskOutcome.Error("Bu filtrede incelenecek belge bulunamadı.")
         }
         return try {
-            val trLocale = java.util.Locale("tr", "TR")
+            val trLocale = java.util.Locale.forLanguageTag("tr-TR")
             val queryTokens = question.lowercase(trLocale)
                 .split(Regex("[^a-z0-9çğıöşü]+"))
                 .filter { it.length >= 2 }
@@ -5817,7 +5817,7 @@ class AiDocumentAnalyzer {
         }
         val resized = sourceBitmap?.let { DocumentImageProcessor.downscaleIfNeeded(it, 1280) }
         return try {
-            val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr", "TR"))
+            val todayStr = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.forLanguageTag("tr-TR"))
                 .format(java.util.Date())
             val promptText = buildString {
                 appendLine("Sen titiz bir resmi evrak ve taranmış form denetim uzmanısın.")
@@ -5909,7 +5909,7 @@ class AiDocumentAnalyzer {
             Log.e(TAG, "Scanned form missing-field audit failed", e)
             AiFormValidationOutcome.Error(FirebaseRuntimeHelper.friendlyAiErrorMessage(e, "Form eksik alan denetimi yapılamadı."))
         } finally {
-            if (resized != null && sourceBitmap != null && resized !== sourceBitmap) {
+            if (resized != null && resized !== sourceBitmap) {
                 resized.recycle()
             }
         }

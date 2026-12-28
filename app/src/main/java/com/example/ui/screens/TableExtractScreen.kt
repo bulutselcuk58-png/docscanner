@@ -33,13 +33,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,18 +66,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
+import com.example.core.safeLaunchActivityResult
 import com.example.ui.components.TableChartCard
+import com.example.ui.components.ZoomableDocumentContainer
+import com.example.ui.components.computeAdjacentTableCell
+import com.example.ui.components.computeNumericColumnTotals
+import com.example.ui.components.filterTableRowsWithIndices
+import com.example.ui.components.formatTableAsCsv
+import com.example.ui.components.formatTableAsTsv
+import com.example.ui.components.formatTableTotalsForCopy
 import com.example.viewmodel.TableExtractUiState
+import kotlinx.coroutines.launch
 import java.io.File
 
 private data class EditingCellTarget(
@@ -103,7 +122,23 @@ fun TableExtractScreen(
     onSavePdfToUri: (Uri) -> Unit = {}
 ) {
     var editingTarget by remember { mutableStateOf<EditingCellTarget?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showSourceZoomDialog by remember { mutableStateOf(false) }
     val horizontalScroll = rememberScrollState()
+    val totalsScroll = rememberScrollState()
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+
+    val filteredRows = remember(state.rows, searchQuery) {
+        filterTableRowsWithIndices(state.rows, searchQuery)
+    }
+    val visiblePlainRows = remember(filteredRows) {
+        filteredRows.map { it.cells }
+    }
+    val columnTotals = remember(state.headers, visiblePlainRows) {
+        computeNumericColumnTotals(state.headers, visiblePlainRows)
+    }
 
     val pickMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -174,8 +209,11 @@ fun TableExtractScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            pickMediaLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            safeLaunchActivityResult(
+                                context = context,
+                                launcher = pickMediaLauncher,
+                                input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                source = "Tablo Görsel Seçimi"
                             )
                         },
                         enabled = !state.isLoading,
@@ -223,7 +261,14 @@ fun TableExtractScreen(
                                 Text("CSV Paylaş", maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = { createCsvLauncher.launch("$safeFileTitle.csv") },
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = createCsvLauncher,
+                                        input = "$safeFileTitle.csv",
+                                        source = "Tablo CSV Kaydet"
+                                    )
+                                },
                                 enabled = !state.isLoading && !state.isExporting,
                                 modifier = Modifier
                                     .weight(1f)
@@ -235,7 +280,14 @@ fun TableExtractScreen(
                                 Text("CSV Kaydet", maxLines = 1)
                             }
                             OutlinedButton(
-                                onClick = { createXlsxLauncher.launch("$safeFileTitle.xlsx") },
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = createXlsxLauncher,
+                                        input = "$safeFileTitle.xlsx",
+                                        source = "Tablo Excel Kaydet"
+                                    )
+                                },
                                 enabled = !state.isLoading && !state.isExporting,
                                 modifier = Modifier
                                     .weight(1f)
@@ -251,7 +303,14 @@ fun TableExtractScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
-                                onClick = { createPdfLauncher.launch("${safeFileTitle}_Rapor.pdf") },
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = createPdfLauncher,
+                                        input = "${safeFileTitle}_Rapor.pdf",
+                                        source = "Tablo PDF Kaydet"
+                                    )
+                                },
                                 enabled = !state.isLoading && !state.isExporting,
                                 modifier = Modifier
                                     .weight(1f)
@@ -322,15 +381,47 @@ fun TableExtractScreen(
                     ) {
                         val previewPath = state.sourcePreviewPath
                         if (!previewPath.isNullOrBlank()) {
-                            AsyncImage(
-                                model = File(previewPath),
-                                contentDescription = "Tablo kaynak görseli",
-                                contentScale = ContentScale.Crop,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(150.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                            )
+                                    .clickable { showSourceZoomDialog = true }
+                                    .testTag("table_source_preview_card")
+                            ) {
+                                AsyncImage(
+                                    model = File(previewPath),
+                                    contentDescription = "Tablo kaynak görseli — büyütmek için dokunun",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ZoomIn,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.surface,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Büyüt & İncele",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
@@ -366,8 +457,11 @@ fun TableExtractScreen(
 
                         Button(
                             onClick = {
-                                pickMediaLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = pickMediaLauncher,
+                                    input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    source = "Tablo Görsel Seçimi"
                                 )
                             },
                             enabled = !state.isLoading,
@@ -469,7 +563,11 @@ fun TableExtractScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "${state.rows.size} satır • ${state.headers.size} sütun",
+                                    text = if (searchQuery.isBlank()) {
+                                        "${state.rows.size} satır • ${state.headers.size} sütun"
+                                    } else {
+                                        "${filteredRows.size} / ${state.rows.size} satır • ${state.headers.size} sütun"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -495,13 +593,206 @@ fun TableExtractScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+
+                        // Quick Copy Row (CSV & Excel-ready TSV)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val csv = formatTableAsCsv(state.headers, visiblePlainRows)
+                                    if (csv.isNotBlank()) {
+                                        scope.launch {
+                                            safeCopyPlainText(
+                                                context = context,
+                                                clipboard = clipboard,
+                                                label = "Tablo CSV",
+                                                text = csv,
+                                                source = "Tablo CSV Kopyalama"
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = visiblePlainRows.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_copy_csv_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("CSV Kopyala", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val tsv = formatTableAsTsv(state.headers, visiblePlainRows)
+                                    if (tsv.isNotBlank()) {
+                                        scope.launch {
+                                            safeCopyPlainText(
+                                                context = context,
+                                                clipboard = clipboard,
+                                                label = "Tablo (TSV)",
+                                                text = tsv,
+                                                source = "Tablo TSV Kopyalama"
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = visiblePlainRows.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("table_copy_tsv_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("TSV Kopyala", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        // Search & Filter Input
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Satırlarda ara...") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.testTag("table_search_clear_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Aramayı temizle")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("table_search_input")
+                        )
+                    }
+                }
+
+                if (columnTotals.isNotEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("table_totals_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (searchQuery.isBlank()) {
+                                                "Sayısal Sütun Toplamları"
+                                            } else {
+                                                "Filtrelenmiş Sütun Toplamları"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val summaryText = formatTableTotalsForCopy(columnTotals)
+                                            if (summaryText.isNotBlank()) {
+                                                scope.launch {
+                                                    safeCopyPlainText(
+                                                        context = context,
+                                                        clipboard = clipboard,
+                                                        label = "Sütun Toplamları",
+                                                        text = summaryText,
+                                                        source = "Tablo Toplam Kopyalama"
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("table_copy_totals_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Kopyala")
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(totalsScroll),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    columnTotals.forEach { total ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = total.header,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = total.formattedSum,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = "${total.numericCount} değer",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
                 item {
                     TableChartCard(
                         headers = state.headers,
-                        rows = state.rows
+                        rows = visiblePlainRows
                     )
                 }
 
@@ -579,79 +870,112 @@ fun TableExtractScreen(
                 }
 
                 // Data Rows
-                itemsIndexed(state.rows) { rowIdx, row ->
-                    val colCount = maxOf(state.headers.size, state.rows.maxOfOrNull { it.size } ?: 0)
-                    val rowBg = if (rowIdx % 2 == 0) {
-                        MaterialTheme.colorScheme.surface
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(horizontalScroll)
-                            .background(rowBg)
-                            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(44.dp)
-                                .height(48.dp),
-                            contentAlignment = Alignment.Center
+                if (filteredRows.isEmpty() && searchQuery.isNotBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "${rowIdx + 1}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        for (c in 0 until colCount) {
-                            val cellVal = row.getOrElse(c) { "" }
-                            Box(
-                                modifier = Modifier
-                                    .width(140.dp)
-                                    .height(48.dp)
-                                    .clickable {
-                                        val colTitle = state.headers.getOrElse(c) { "Sütun ${c + 1}" }
-                                        editingTarget = EditingCellTarget(
-                                            isHeader = false,
-                                            rowIndex = rowIdx,
-                                            colIndex = c,
-                                            label = "Satır ${rowIdx + 1} • $colTitle",
-                                            currentValue = cellVal
-                                        )
-                                    }
-                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.CenterStart
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = cellVal.ifBlank { "—" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (cellVal.isBlank()) {
-                                        MaterialTheme.colorScheme.outline
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "Aramayla eşleşen satır bulunamadı.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("table_reset_search_button")
+                                ) {
+                                    Text("Filtreyi Temizle")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = filteredRows,
+                        key = { _, item -> "row_${item.originalIndex}" }
+                    ) { displayIdx, indexedRow ->
+                        val rowIdx = indexedRow.originalIndex
+                        val row = indexedRow.cells
+                        val colCount = maxOf(state.headers.size, state.rows.maxOfOrNull { it.size } ?: 0)
+                        val rowBg = if (displayIdx % 2 == 0) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLowest
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(horizontalScroll)
+                                .background(rowBg)
+                                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${rowIdx + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            for (c in 0 until colCount) {
+                                val cellVal = row.getOrElse(c) { "" }
+                                Box(
+                                    modifier = Modifier
+                                        .width(140.dp)
+                                        .height(48.dp)
+                                        .clickable {
+                                            val colTitle = state.headers.getOrElse(c) { "Sütun ${c + 1}" }
+                                            editingTarget = EditingCellTarget(
+                                                isHeader = false,
+                                                rowIndex = rowIdx,
+                                                colIndex = c,
+                                                label = "Satır ${rowIdx + 1} • $colTitle",
+                                                currentValue = cellVal
+                                            )
+                                        }
+                                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = cellVal.ifBlank { "—" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (cellVal.isBlank()) {
+                                            MaterialTheme.colorScheme.outline
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onDeleteRow(rowIdx) },
+                                modifier = Modifier.testTag("table_delete_row_$rowIdx")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Satırı sil",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = { onDeleteRow(rowIdx) },
-                            modifier = Modifier.testTag("table_delete_row_$rowIdx")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Satırı sil",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 }
             }
         }
@@ -659,20 +983,96 @@ fun TableExtractScreen(
 
     editingTarget?.let { target ->
         var draft by remember(target) { mutableStateOf(target.currentValue) }
+        val totalCols = maxOf(state.headers.size, state.rows.maxOfOrNull { it.size } ?: 0)
+        val prevCoords = computeAdjacentTableCell(
+            isHeader = target.isHeader,
+            rowIndex = target.rowIndex,
+            colIndex = target.colIndex,
+            rowCount = state.rows.size,
+            colCount = totalCols,
+            delta = -1
+        )
+        val nextCoords = computeAdjacentTableCell(
+            isHeader = target.isHeader,
+            rowIndex = target.rowIndex,
+            colIndex = target.colIndex,
+            rowCount = state.rows.size,
+            colCount = totalCols,
+            delta = 1
+        )
+
+        fun commitAndNavigate(coords: Triple<Boolean, Int, Int>) {
+            if (target.isHeader) {
+                onUpdateHeader(target.colIndex, draft)
+            } else {
+                onUpdateCell(target.rowIndex, target.colIndex, draft)
+            }
+            val (nextIsHeader, nextRow, nextCol) = coords
+            val nextHeaderTitle = if (nextCol == target.colIndex && target.isHeader) {
+                draft.ifBlank { "Sütun ${nextCol + 1}" }
+            } else {
+                state.headers.getOrElse(nextCol) { "Sütun ${nextCol + 1}" }
+            }
+            val nextValue = if (nextIsHeader) {
+                state.headers.getOrElse(nextCol) { "" }
+            } else {
+                state.rows.getOrNull(nextRow)?.getOrNull(nextCol) ?: ""
+            }
+            val nextLabel = if (nextIsHeader) {
+                "Sütun ${nextCol + 1} Başlığı"
+            } else {
+                "Satır ${nextRow + 1} • $nextHeaderTitle"
+            }
+            editingTarget = EditingCellTarget(
+                isHeader = nextIsHeader,
+                rowIndex = nextRow,
+                colIndex = nextCol,
+                label = nextLabel,
+                currentValue = nextValue
+            )
+        }
+
         AlertDialog(
             onDismissRequest = { editingTarget = null },
             title = { Text(target.label, style = MaterialTheme.typography.titleMedium) },
             text = {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = { Text("Değer") },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("table_cell_edit_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        label = { Text("Değer") },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("table_cell_edit_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { prevCoords?.let(::commitAndNavigate) },
+                            enabled = prevCoords != null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("table_cell_prev_button")
+                        ) {
+                            Text("Önceki Hücre")
+                        }
+                        OutlinedButton(
+                            onClick = { nextCoords?.let(::commitAndNavigate) },
+                            enabled = nextCoords != null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("table_cell_next_button")
+                        ) {
+                            Text("Sonraki Hücre")
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -695,5 +1095,54 @@ fun TableExtractScreen(
                 }
             }
         )
+    }
+
+    val zoomPreviewPath = state.sourcePreviewPath
+    if (showSourceZoomDialog && !zoomPreviewPath.isNullOrBlank()) {
+        Dialog(
+            onDismissRequest = { showSourceZoomDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("table_source_zoom_dialog")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ZoomableDocumentContainer(
+                        modifier = Modifier.fillMaxSize(),
+                        resetKey = zoomPreviewPath,
+                        testTagPrefix = "table_source_zoom"
+                    ) {
+                        AsyncImage(
+                            model = File(zoomPreviewPath),
+                            contentDescription = "Yakınlaştırılmış tablo kaynak görseli",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    IconButton(
+                        onClick = { showSourceZoomDialog = false },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                            .testTag("table_source_zoom_close")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Yakınlaştırmayı kapat",
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

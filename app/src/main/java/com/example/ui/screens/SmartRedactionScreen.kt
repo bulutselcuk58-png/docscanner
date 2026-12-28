@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -46,11 +47,13 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,6 +99,8 @@ import com.example.viewmodel.SmartRedactionUiState
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.safeLaunchActivityResult
 import kotlin.math.min
 
 private enum class RedactionListFilter(val label: String) {
@@ -155,6 +160,8 @@ fun SmartRedactionScreen(
     var dragCurrent by remember { mutableStateOf<Offset?>(null) }
 
     BackHandler { onBack() }
+
+    val context = LocalContext.current
 
     val selectedCount = state.items.count { it.isSelected }
     val manualCount = state.items.count { it.isManual }
@@ -263,7 +270,12 @@ fun SmartRedactionScreen(
                                         .ifBlank { "Belge" }
                                         .replace(Regex("[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]"), "_")
                                         .take(36)
-                                    pdfSaveLauncher.launch("${baseName}_Kalici_Sansurlu.pdf")
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = pdfSaveLauncher,
+                                        input = "${baseName}_Kalici_Sansurlu.pdf",
+                                        source = "Sansürlü PDF Kaydet"
+                                    )
                                 },
                                 enabled = !state.isExporting && !state.isScanning,
                                 shape = RoundedCornerShape(12.dp),
@@ -360,8 +372,11 @@ fun SmartRedactionScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                galleryLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                safeLaunchActivityResult(
+                                    context = context,
+                                    launcher = galleryLauncher,
+                                    input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    source = "Sansürleme Görsel Seç"
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -697,14 +712,33 @@ fun SmartRedactionScreen(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("smart_redact_error_banner")
                         ) {
-                            Text(
-                                text = state.errorMessage,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(14.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = state.errorMessage,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                if (!state.sourceImagePath.isNullOrBlank()) {
+                                    OutlinedButton(
+                                        onClick = onScanSensitiveInfo,
+                                        enabled = !state.isScanning,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("smart_redact_retry_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Tekrar Tara")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -712,6 +746,47 @@ fun SmartRedactionScreen(
                 if (state.items.isNotEmpty()) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedCount > 0) {
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("smart_redact_summary_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = if (selectedCount > 0) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (selectedCount > 0) {
+                                            "$selectedCount/${state.items.size} alan seçili. Dışa aktarmada seçili alanlar kalıcı olarak gizlenir."
+                                        } else {
+                                            "Henüz sansürlenecek alan seçilmedi. Kalıcı gizleme için listeden alan işaretleyin."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (selectedCount > 0) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,

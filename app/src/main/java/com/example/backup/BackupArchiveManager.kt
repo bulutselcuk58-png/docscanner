@@ -2,6 +2,7 @@ package com.example.backup
 
 import android.content.Context
 import android.net.Uri
+import com.example.core.CrashGuard
 import com.example.data.DocumentEntity
 import com.example.data.DocumentRepository
 import com.example.data.DocumentWithPages
@@ -176,7 +177,8 @@ object BackupArchiveManager {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
                 FileInputStream(zipFile).use { input -> input.copyTo(out) }
             } != null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "Yedek ZIP Yazma", e)
             false
         }
     }
@@ -188,7 +190,8 @@ object BackupArchiveManager {
                 val read = readFully(stream, header)
                 read == ENCRYPTED_MAGIC.size && header.contentEquals(ENCRYPTED_MAGIC)
             } ?: false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "Şifreli Yedek Kontrolü", e)
             false
         }
     }
@@ -391,7 +394,7 @@ object BackupArchiveManager {
             }
 
             val existingFolders = repository.getAllFoldersOnce()
-            val folderNameToId = existingFolders.associate { it.name.lowercase(Locale("tr", "TR")) to it.id }.toMutableMap()
+            val folderNameToId = existingFolders.associate { it.name.lowercase(Locale.forLanguageTag("tr-TR")) to it.id }.toMutableMap()
             val oldFolderIdToNew = mutableMapOf<Long, Long>()
             var restoredFolders = 0
 
@@ -401,7 +404,7 @@ object BackupArchiveManager {
                 val oldId = obj.optLong("id", -1L)
                 val name = obj.optString("name").trim()
                 if (name.isBlank()) continue
-                val key = name.lowercase(Locale("tr", "TR"))
+                val key = name.lowercase(Locale.forLanguageTag("tr-TR"))
                 val targetId = folderNameToId[key] ?: run {
                     val created = repository.createFolder(name, obj.optString("colorHex", "#0F766E"))
                     folderNameToId[key] = created

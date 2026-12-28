@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -43,7 +44,7 @@ object OfficialLetterPdfExporter {
         val file = File(outDir, "${safeName}_${System.currentTimeMillis()}.pdf")
         val doc = PdfDocument()
         return try {
-            val dateStr = SimpleDateFormat("d MMMM yyyy", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
             val titleP = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#0F172A")
                 textSize = 13.5f
@@ -65,7 +66,7 @@ object OfficialLetterPdfExporter {
             canvas.drawColor(Color.WHITE)
             canvas.drawText(dateStr, PAGE_W - MARGIN_X, y, dateP)
             y += 28f
-            canvas.drawText(title.ifBlank { "DİLEKÇE" }.uppercase(Locale("tr", "TR")), PAGE_W / 2f, y, titleP)
+            canvas.drawText(title.ifBlank { "DİLEKÇE" }.uppercase(Locale.forLanguageTag("tr-TR")), PAGE_W / 2f, y, titleP)
             y += 12f
             canvas.drawLine(MARGIN_X, y, PAGE_W - MARGIN_X, y, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#334155"); strokeWidth = 0.8f })
             y += 22f
@@ -116,6 +117,7 @@ object OfficialLetterPdfExporter {
             if (file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "Official letter PDF failed", e)
+            CrashGuard.recordException(context, "Resmi Yazı PDF Oluşturma", e)
             runCatching { file.delete() }
             null
         } finally {

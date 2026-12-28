@@ -102,6 +102,8 @@ dependencies {
   implementation(libs.androidx.fragment.ktx)
   implementation(libs.pdfbox.android)
   implementation(libs.zxing.core)
+  implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.language.id)
   implementation(libs.play.services.auth)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)

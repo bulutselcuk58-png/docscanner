@@ -11,6 +11,7 @@ import android.net.Uri
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -39,10 +40,11 @@ object OpenMeetingTasksPdfExporter {
         val outDir = DocumentImageProcessor.getExportDir(context)
         val file = File(outDir, "Acik_Toplanti_Gorevleri_${System.currentTimeMillis()}.pdf")
         return try {
-            val ok = FileOutputStream(file).use { out -> writePdf(out, records) }
+            val ok = FileOutputStream(file).use { out -> writePdf(context, out, records) }
             if (ok && file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "exportToFile failed", e)
+            CrashGuard.recordException(context, "Açık Toplantı Görevleri PDF", e)
             runCatching { file.delete() }
             null
         }
@@ -55,21 +57,23 @@ object OpenMeetingTasksPdfExporter {
     ): Boolean {
         return try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                writePdf(out, records)
+                writePdf(context, out, records)
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportToUri failed", e)
+            CrashGuard.recordException(context, "Açık Toplantı Görevleri PDF Kaydetme", e)
             false
         }
     }
 
     private fun writePdf(
+        context: Context,
         outputStream: OutputStream,
         records: List<SavedMeetingRecord>
     ): Boolean {
         val doc = PdfDocument()
         return try {
-            val trLocale = Locale("tr", "TR")
+            val trLocale = Locale.forLanguageTag("tr-TR")
             val nowStr = SimpleDateFormat("d MMMM yyyy, HH:mm", trLocale).format(Date())
             val shortDateFmt = SimpleDateFormat("d MMM yyyy", trLocale)
 
@@ -319,6 +323,7 @@ object OpenMeetingTasksPdfExporter {
             true
         } catch (e: Exception) {
             Log.e(TAG, "writePdf failed", e)
+            CrashGuard.recordException(context, "Açık Toplantı Görevleri PDF Yazma", e)
             false
         } finally {
             runCatching { doc.close() }

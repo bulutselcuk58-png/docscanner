@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -146,7 +147,8 @@ object SmartRedactionHelper {
             } else {
                 0.75f
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("SmartRedactionHelper", "Failed to read image aspect ratio: $sourceImagePath", e)
             0.75f
         }
     }
@@ -241,6 +243,7 @@ object SmartRedactionHelper {
             } ?: false
         } catch (e: Exception) {
             Log.e(TAG, "exportRedactedPdfToUri failed", e)
+            CrashGuard.recordException(context, "Akıllı Sansür PDF Kaydetme", e)
             false
         }
     }
@@ -270,6 +273,7 @@ object SmartRedactionHelper {
             true
         } catch (e: Exception) {
             Log.e(TAG, "saveImageFileToGallery failed", e)
+            CrashGuard.recordException(context, "Akıllı Sansür Görsel Galeri Kaydı", e)
             resolver.delete(uri, null, null)
             false
         }

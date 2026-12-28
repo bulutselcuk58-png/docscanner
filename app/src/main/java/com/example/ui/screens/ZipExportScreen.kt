@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.DocumentWithPages
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.safeLaunchActivityResult
 import com.example.viewmodel.ZipExportUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +78,8 @@ fun ZipExportScreen(
     onSaveZipToUri: (Uri) -> Unit
 ) {
     BackHandler { onBack() }
+
+    val context = LocalContext.current
 
     var selectedIds by remember(allDocuments) { mutableStateOf(allDocuments.map { it.document.id }.toSet()) }
     var archiveName by remember { mutableStateOf("Belge_Arsivi") }
@@ -210,8 +214,8 @@ fun ZipExportScreen(
                     item(key = "zip_result") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0F766E).copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("zip_export_result_card")
@@ -224,7 +228,7 @@ fun ZipExportScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF0F766E))
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Text(
                                         text = "ZIP Arşivi Hazır (${DocumentImageProcessor.formatBytes(state.zipSizeBytes)})",
                                         style = MaterialTheme.typography.titleSmall,
@@ -238,7 +242,14 @@ fun ZipExportScreen(
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(
-                                        onClick = { saveZipLauncher.launch("${archiveName.ifBlank { "Belge_Arsivi" }}.zip") },
+                                        onClick = {
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = saveZipLauncher,
+                                                input = "${archiveName.ifBlank { "Belge_Arsivi" }}.zip",
+                                                source = "ZIP Arşivi Kaydet"
+                                            )
+                                        },
                                         modifier = Modifier.weight(1f).testTag("zip_save_button")
                                     ) {
                                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))

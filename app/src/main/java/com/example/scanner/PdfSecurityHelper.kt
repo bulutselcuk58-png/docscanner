@@ -6,6 +6,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.example.core.CrashGuard
+import com.example.core.safeStartActivity
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
@@ -57,8 +59,8 @@ object PdfSecurityHelper {
     }
 
     fun isPdfEncrypted(context: Context, uri: Uri): Boolean {
-        ensureInitialized(context)
         return try {
+            ensureInitialized(context)
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 PDDocument.load(stream).use { doc ->
                     doc.isEncrypted
@@ -66,7 +68,8 @@ object PdfSecurityHelper {
             } ?: false
         } catch (_: InvalidPasswordException) {
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            CrashGuard.recordException(context, "PDF Şifre Kontrolü", e)
             false
         }
     }
@@ -83,9 +86,9 @@ object PdfSecurityHelper {
         if (userPassword.isBlank()) {
             return PdfSecurityResult.Error("Lütfen geçerli bir şifre girin.")
         }
-        ensureInitialized(context)
         val outFile = File(exportDir(context), "${sanitizeFileName(baseName, "sifreli_belge")}_sifreli_${UUID.randomUUID().toString().take(6)}.pdf")
         return try {
+            ensureInitialized(context)
             val stream = context.contentResolver.openInputStream(sourceUri)
                 ?: return PdfSecurityResult.Error("Seçilen PDF dosyası açılamadı.")
             stream.use { input ->
@@ -101,9 +104,15 @@ object PdfSecurityHelper {
         } catch (_: InvalidPasswordException) {
             outFile.delete()
             PdfSecurityResult.Error("Bu PDF zaten şifreli. Önce mevcut şifreyi kaldırın veya geçerli şifreyi girin.")
+        } catch (e: OutOfMemoryError) {
+            outFile.delete()
+            Log.e(TAG, "encryptPdfUri OOM", e)
+            CrashGuard.recordException(context, "PDF Şifreleme Bellek Sınırı", e)
+            PdfSecurityResult.Error("Cihaz belleği bu PDF'yi şifrelemek için yetersiz kaldı.")
         } catch (e: Exception) {
             outFile.delete()
             Log.e(TAG, "encryptPdfUri failed", e)
+            CrashGuard.recordException(context, "PDF Şifreleme (URI)", e)
             PdfSecurityResult.Error("PDF şifrelenemedi: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
     }
@@ -122,17 +131,23 @@ object PdfSecurityHelper {
         if (!sourceFile.exists() || sourceFile.length() == 0L) {
             return PdfSecurityResult.Error("Kaynak PDF dosyası bulunamadı.")
         }
-        ensureInitialized(context)
         val outFile = File(exportDir(context), "${sanitizeFileName(baseName, "sifreli_belge")}_sifreli_${UUID.randomUUID().toString().take(6)}.pdf")
         return try {
+            ensureInitialized(context)
             FileInputStream(sourceFile).use { input ->
                 PDDocument.load(input).use { doc ->
                     applyEncryptionAndSave(doc, outFile, userPassword, allowPrint, allowCopy)
                 }
             }
+        } catch (e: OutOfMemoryError) {
+            outFile.delete()
+            Log.e(TAG, "encryptPdfFile OOM", e)
+            CrashGuard.recordException(context, "PDF Şifreleme Bellek Sınırı", e)
+            PdfSecurityResult.Error("Cihaz belleği bu PDF'yi şifrelemek için yetersiz kaldı.")
         } catch (e: Exception) {
             outFile.delete()
             Log.e(TAG, "encryptPdfFile failed", e)
+            CrashGuard.recordException(context, "PDF Şifreleme (Dosya)", e)
             PdfSecurityResult.Error("PDF şifrelenemedi: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
     }
@@ -146,7 +161,7 @@ object PdfSecurityHelper {
     ): PdfSecurityResult {
         val ap = AccessPermission().apply {
             setCanPrint(allowPrint)
-            setCanPrintDegraded(allowPrint)
+            setCanPrintFaithful(allowPrint)
             setCanExtractContent(allowCopy)
             setCanExtractForAccessibility(true)
             setCanModify(false)
@@ -176,9 +191,9 @@ object PdfSecurityHelper {
         if (password.isBlank()) {
             return PdfSecurityResult.Error("Lütfen PDF dosyasının mevcut şifresini girin.")
         }
-        ensureInitialized(context)
         val outFile = File(exportDir(context), "${sanitizeFileName(baseName, "kilitsiz_belge")}_acik_${UUID.randomUUID().toString().take(6)}.pdf")
         return try {
+            ensureInitialized(context)
             val stream = context.contentResolver.openInputStream(sourceUri)
                 ?: return PdfSecurityResult.Error("Seçilen PDF dosyası açılamadı.")
             stream.use { input ->
@@ -198,9 +213,15 @@ object PdfSecurityHelper {
         } catch (_: InvalidPasswordException) {
             outFile.delete()
             PdfSecurityResult.Error("Girilen şifre hatalı. Lütfen tekrar kontrol edip deneyin.")
+        } catch (e: OutOfMemoryError) {
+            outFile.delete()
+            Log.e(TAG, "unlockPdfUri OOM", e)
+            CrashGuard.recordException(context, "PDF Şifre Kaldırma Bellek Sınırı", e)
+            PdfSecurityResult.Error("Cihaz belleği bu PDF'nin şifresini kaldırmak için yetersiz kaldı.")
         } catch (e: Exception) {
             outFile.delete()
             Log.e(TAG, "unlockPdfUri failed", e)
+            CrashGuard.recordException(context, "PDF Şifre Kaldırma", e)
             PdfSecurityResult.Error("Şifre kaldırılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
     }
@@ -216,25 +237,40 @@ object PdfSecurityHelper {
             true
         } catch (e: Exception) {
             Log.e(TAG, "copyPdfToUri failed", e)
+            CrashGuard.recordException(context, "PDF Kopyalama", e)
             false
         }
     }
 
     fun sharePdfFile(context: Context, file: File, chooserTitle: String = "PDF Paylaş") {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (!file.exists()) {
+            Log.w(TAG, "sharePdfFile skipped because file does not exist: ${file.absolutePath}")
+            return
         }
-        val chooser = Intent.createChooser(intent, chooserTitle).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            safeStartActivity(
+                context = context,
+                intent = chooser,
+                source = "PDF Paylaşım",
+                fallbackMessage = "PDF paylaşabilecek uygulama bulunamadı."
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "sharePdfFile failed", e)
+            CrashGuard.recordException(context, "PDF Paylaşım", e)
         }
-        context.startActivity(chooser)
     }
 }

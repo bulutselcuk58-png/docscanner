@@ -73,8 +73,10 @@ import coil.compose.AsyncImage
 import com.example.data.SignatureEntity
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.SignatureStampPreset
+import com.example.ui.theme.OnOpticalTealDark
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
+import com.example.ui.theme.StudioBackgroundDark
 import com.example.viewmodel.SignaturePlacementState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -100,7 +102,7 @@ fun SignaturePlacementScreen(
     BackHandler { onBack() }
 
     if (state == null) {
-        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0F1A)), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize().background(StudioBackgroundDark), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = ScannerLaserCyan)
         }
         return
@@ -118,7 +120,7 @@ fun SignaturePlacementScreen(
     var widthFraction by remember(state.page.id) { mutableFloatStateOf(0.34f) }
 
     val todayFormatted = remember {
-        SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).format(Date())
+        SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
     }
     var selectedPreset by remember { mutableStateOf(SignatureStampPreset.NONE) }
     var customStampText by remember { mutableStateOf("KONTROL EDİLDİ") }
@@ -163,7 +165,7 @@ fun SignaturePlacementScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0F1A))
+            .background(StudioBackgroundDark)
     ) {
         // Top Bar
         Row(
@@ -387,7 +389,7 @@ fun SignaturePlacementScreen(
                                     text = if (allPagesSelected) "Sadece Bu" else "Tümü (${state.allPages.size})",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (allPagesSelected) Color(0xFF042F2E) else Color.White,
+                                    color = if (allPagesSelected) OnOpticalTealDark else Color.White,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 )
                             }
@@ -550,7 +552,7 @@ fun SignaturePlacementScreen(
                                         text = preset.chipLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color(0xFF042F2E) else Color.White
+                                        color = if (isSelected) OnOpticalTealDark else Color.White
                                     )
                                 }
                             }
@@ -616,7 +618,7 @@ fun SignaturePlacementScreen(
                 enabled = activeSig != null && pageBitmap != null && !state.isApplyingBatch,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ScannerLaserCyan,
-                    contentColor = Color(0xFF042F2E)
+                    contentColor = OnOpticalTealDark
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -628,7 +630,7 @@ fun SignaturePlacementScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = Color(0xFF042F2E)
+                        color = OnOpticalTealDark
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(

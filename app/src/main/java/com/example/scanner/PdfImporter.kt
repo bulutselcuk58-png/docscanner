@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.graphics.pdf.PdfRenderer
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -89,13 +90,16 @@ object PdfImporter {
                     for (index in 0 until importCount) {
                         onProgress(index + 1, importCount)
                         pdf.openPage(index).use { page ->
-                            val scale = min(
+                            val targetScale = min(
                                 MAX_RENDER_DIM.toFloat() / page.width.coerceAtLeast(1),
                                 MAX_RENDER_DIM.toFloat() / page.height.coerceAtLeast(1)
                             ).coerceIn(1.0f, 3.0f)
-
-                            val outW = (page.width * scale).toInt().coerceIn(320, MAX_RENDER_DIM)
-                            val outH = (page.height * scale).toInt().coerceIn(320, MAX_RENDER_DIM)
+                            val (outW, outH) = PdfHighResImageHelper.computeSafePdfRenderSize(
+                                pageWidthPts = page.width,
+                                pageHeightPts = page.height,
+                                targetScale = targetScale,
+                                maxDimPx = MAX_RENDER_DIM
+                            )
 
                             val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                             try {
@@ -128,6 +132,9 @@ object PdfImporter {
                 totalSourcePages = totalSourcePages,
                 truncated = truncated
             )
+        } catch (e: Throwable) {
+            CrashGuard.recordException(context, "PDF İçe Aktarma", e)
+            throw e
         } finally {
             runCatching { tempPdf.delete() }
         }
@@ -147,6 +154,8 @@ object PdfImporter {
                     if (idx >= 0) cursor.getString(idx) else null
                 } else null
             }
+        }.onFailure { err ->
+            CrashGuard.recordException(context, "PDF Dosya Adı Okuma", err)
         }.getOrNull()
     }
 }

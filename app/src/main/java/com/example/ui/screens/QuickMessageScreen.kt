@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -32,9 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -62,21 +59,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.core.safeCopyPlainText
 import com.example.scanner.QuickMessageChannel
 import com.example.scanner.QuickMessageTone
 import com.example.viewmodel.QuickMessageUiState
+import kotlinx.coroutines.launch
+import com.example.core.safeLaunchActivityResult
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,6 +96,8 @@ fun QuickMessageScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -115,9 +119,18 @@ fun QuickMessageScreen(
     val hasSource = !state.sourcePreviewPath.isNullOrBlank() || state.extraOcrText.isNotBlank()
 
     fun copyToClipboard(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            safeCopyPlainText(
+                context = context,
+                clipboard = clipboard,
+                label = label,
+                text = text,
+                source = "Hızlı Mesaj Kopyalama",
+                onSuccess = {
+                    Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
     }
 
     Scaffold(
@@ -193,13 +206,13 @@ fun QuickMessageScreen(
                                     modifier = Modifier
                                         .size(width = 56.dp, height = 72.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF16A34A).copy(alpha = 0.14f)),
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Chat,
+                                        imageVector = Icons.AutoMirrored.Rounded.Chat,
                                         contentDescription = null,
-                                        tint = Color(0xFF16A34A),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(28.dp)
                                     )
                                 }
@@ -223,8 +236,11 @@ fun QuickMessageScreen(
                                 )
                                 OutlinedButton(
                                     onClick = {
-                                        galleryPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        safeLaunchActivityResult(
+                                            context = context,
+                                            launcher = galleryPicker,
+                                            input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            source = "Hızlı Mesaj Görsel Seç"
                                         )
                                     },
                                     modifier = Modifier.testTag("quick_message_pick_gallery_button")
@@ -249,7 +265,7 @@ fun QuickMessageScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(QuickMessageChannel.entries, key = { it.key }) { channel ->
                                 val icon = when (channel) {
-                                    QuickMessageChannel.WHATSAPP -> Icons.Rounded.Chat
+                                    QuickMessageChannel.WHATSAPP -> Icons.AutoMirrored.Rounded.Chat
                                     QuickMessageChannel.EMAIL -> Icons.Rounded.Email
                                     QuickMessageChannel.SHORT_NOTE -> Icons.Rounded.Sms
                                 }
@@ -310,7 +326,7 @@ fun QuickMessageScreen(
                         onClick = onGenerate,
                         enabled = !state.isLoading && (hasSource || state.extraNote.isNotBlank()),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
@@ -372,7 +388,7 @@ fun QuickMessageScreen(
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.4f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -387,7 +403,7 @@ fun QuickMessageScreen(
                                         text = "Hazır ${state.result.channel.label} Özeti",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF15803D),
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
@@ -456,7 +472,7 @@ fun QuickMessageScreen(
                                             containerColor = if (state.result.channel == QuickMessageChannel.EMAIL) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
-                                                Color(0xFF16A34A)
+                                                MaterialTheme.colorScheme.primary
                                             }
                                         ),
                                         modifier = Modifier

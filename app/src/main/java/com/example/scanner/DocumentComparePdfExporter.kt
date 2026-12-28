@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import com.example.core.CrashGuard
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -38,7 +39,7 @@ object DocumentComparePdfExporter {
         val file = File(outDir, "Karsilastirma_Fark_Raporu_${System.currentTimeMillis()}.pdf")
         val doc = PdfDocument()
         return try {
-            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale("tr", "TR")).format(Date())
+            val dateStr = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR")).format(Date())
             val primary = Color.parseColor("#0369A1")
             val addedCol = Color.parseColor("#047857")
             val addedBg = Color.parseColor("#ECFDF5")
@@ -210,6 +211,7 @@ object DocumentComparePdfExporter {
             if (file.exists() && file.length() > 0L) file else null
         } catch (e: Exception) {
             Log.e(TAG, "Compare PDF failed", e)
+            CrashGuard.recordException(context, "Belge Karşılaştırma PDF", e)
             runCatching { file.delete() }
             null
         } finally {

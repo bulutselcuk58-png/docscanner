@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -28,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -41,8 +45,10 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -71,10 +77,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.core.safeLaunchActivityResult
+import com.example.core.safeOpenPdfFile
 import com.example.scanner.PdfSecurityMode
+import com.example.ui.components.buildPdfSecurityPresets
+import com.example.ui.components.evaluatePdfPasswordStrength
 import com.example.viewmodel.PdfSecurityUiState
+import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PdfSecurityScreen(
     state: PdfSecurityUiState,
@@ -237,13 +248,21 @@ fun PdfSecurityScreen(
                                             else -> "Cihazdan bir PDF seçin veya belge içinden açın"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (state.sourceIsEncrypted) Color(0xFFB45309)
+                                        color = if (state.sourceIsEncrypted) MaterialTheme.colorScheme.secondary
                                         else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                             OutlinedButton(
-                                onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                                onClick = {
+                                    safeLaunchActivityResult(
+                                        context = context,
+                                        launcher = openPdfLauncher,
+                                        input = arrayOf("application/pdf"),
+                                        source = "PDF Güvenlik Dosya Seçimi",
+                                        fallbackMessage = "PDF seçici açılamadı."
+                                    )
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -278,6 +297,27 @@ fun PdfSecurityScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
+
+                            if (state.mode == PdfSecurityMode.ENCRYPT) {
+                                val securityPresets = remember { buildPdfSecurityPresets() }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    securityPresets.forEach { preset ->
+                                        FilterChip(
+                                            selected = state.allowPrint == preset.allowPrint && state.allowCopy == preset.allowCopy,
+                                            onClick = {
+                                                onAllowPrintChange(preset.allowPrint)
+                                                onAllowCopyChange(preset.allowCopy)
+                                            },
+                                            label = { Text(preset.label) },
+                                            modifier = Modifier.testTag("pdf_security_preset_${preset.id}")
+                                        )
+                                    }
+                                }
+                            }
 
                             if (state.mode == PdfSecurityMode.ENCRYPT && state.sourceIsEncrypted && state.sourceUri != null) {
                                 OutlinedTextField(
@@ -327,6 +367,33 @@ fun PdfSecurityScreen(
                                     .fillMaxWidth()
                                     .testTag("pdf_security_password_input")
                             )
+
+                            if (state.mode == PdfSecurityMode.ENCRYPT && state.password.isNotEmpty()) {
+                                val strength = remember(state.password) { evaluatePdfPasswordStrength(state.password) }
+                                val strengthColor = when {
+                                    strength.score >= 0.9f -> MaterialTheme.colorScheme.tertiary
+                                    strength.score >= 0.6f -> MaterialTheme.colorScheme.secondary
+                                    else -> MaterialTheme.colorScheme.error
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Parola Gücü", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(strength.label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = strengthColor)
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { strength.score },
+                                        color = strengthColor,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .testTag("pdf_security_password_strength")
+                                    )
+                                }
+                            }
 
                             if (state.mode == PdfSecurityMode.ENCRYPT) {
                                 OutlinedTextField(
@@ -478,8 +545,8 @@ fun PdfSecurityScreen(
                         val sizeText = Formatter.formatFileSize(context, state.outputSizeBytes)
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0F766E).copy(alpha = 0.10f),
-                            border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("pdf_security_result_card")
@@ -496,13 +563,13 @@ fun PdfSecurityScreen(
                                         modifier = Modifier
                                             .size(36.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF0F766E)),
+                                            .background(MaterialTheme.colorScheme.tertiary),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.CheckCircle,
                                             contentDescription = null,
-                                            tint = Color.White,
+                                            tint = MaterialTheme.colorScheme.onTertiary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -523,17 +590,45 @@ fun PdfSecurityScreen(
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            safeOpenPdfFile(
+                                                context = context,
+                                                file = File(state.outputFilePath),
+                                                source = "Şifreli PDF Aç"
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("pdf_security_open_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Aç")
+                                    }
                                     OutlinedButton(
                                         onClick = {
                                             val suffix = if (state.mode == PdfSecurityMode.ENCRYPT) "_sifreli" else "_acik"
                                             val base = state.sourceLabel.removeSuffix(".pdf").ifBlank { "belge" }
-                                            savePdfLauncher.launch("${base}${suffix}.pdf")
+                                            safeLaunchActivityResult(
+                                                context = context,
+                                                launcher = savePdfLauncher,
+                                                input = "${base}${suffix}.pdf",
+                                                source = "PDF Güvenlik Kaydetme",
+                                                fallbackMessage = "PDF kaydetme penceresi açılamadı."
+                                            )
                                         },
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .weight(1f)
+                                            .heightIn(min = 48.dp)
                                             .testTag("pdf_security_save_button")
                                     ) {
                                         Icon(
@@ -541,7 +636,7 @@ fun PdfSecurityScreen(
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text("Kaydet")
                                     }
                                     Button(
@@ -549,6 +644,7 @@ fun PdfSecurityScreen(
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .weight(1f)
+                                            .heightIn(min = 48.dp)
                                             .testTag("pdf_security_share_button")
                                     ) {
                                         Icon(
@@ -556,7 +652,7 @@ fun PdfSecurityScreen(
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text("Paylaş")
                                     }
                                 }
