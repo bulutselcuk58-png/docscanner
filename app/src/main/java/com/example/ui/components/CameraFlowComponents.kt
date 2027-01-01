@@ -34,8 +34,10 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -241,6 +243,7 @@ fun CameraBatchPreviewTray(
     retakeTargetIndex: Int? = null,
     onCancelRetake: (() -> Unit)? = null,
     onOpenBatchManager: (() -> Unit)? = null,
+    onQuickBundlePdf: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -458,6 +461,37 @@ fun CameraBatchPreviewTray(
                             }
                         }
 
+                        if (onQuickBundlePdf != null) {
+                            Surface(
+                                onClick = onQuickBundlePdf,
+                                color = HighlightCyanSwatch,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .padding(end = 6.dp)
+                                    .testTag("camera_batch_bundle_pdf_button")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PictureAsPdf,
+                                        contentDescription = "Tek PDF olarak paketle",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "PDF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
                         Surface(
                             onClick = onReviewAll,
                             color = HighlightCyanSwatch.copy(alpha = 0.22f),
@@ -501,8 +535,16 @@ fun CameraBatchManagerSheet(
     onRetakePage: (index: Int) -> Unit,
     onRemovePage: (index: Int) -> Unit,
     onProceedToCrop: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    jpegQuality: Int = 85,
+    onQuickBundlePdf: (() -> Unit)? = null,
+    onClearAllPages: (() -> Unit)? = null
 ) {
+    val estimatedSizeLabel = formatEstimatedPdfSizeLabel(
+        estimateBatchPdfSizeBytes(pendingPages.size, jpegQuality)
+    )
+    val filterSummary = computeBatchFilterSummary(pendingPages.map { it.filter })
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -526,10 +568,22 @@ fun CameraBatchManagerSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Kamera içindeyken sıralayın, yeniden çekin veya kırpmaya geçin.",
+                        text = "$filterSummary • Tahmini PDF: $estimatedSizeLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (onClearAllPages != null && pendingPages.size >= 2) {
+                    IconButton(
+                        onClick = onClearAllPages,
+                        modifier = Modifier.testTag("camera_batch_clear_all_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeleteSweep,
+                            contentDescription = "Tüm sayfaları temizle",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onDismiss,
@@ -641,6 +695,25 @@ fun CameraBatchManagerSheet(
                 }
             }
 
+            if (onQuickBundlePdf != null) {
+                Button(
+                    onClick = onQuickBundlePdf,
+                    enabled = pendingPages.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("camera_batch_sheet_bundle_pdf_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.PictureAsPdf,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Tek PDF Olarak Paketle (${pendingPages.size} Sayfa)")
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -651,19 +724,34 @@ fun CameraBatchManagerSheet(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("Çekime Devam")
+                    Text("Çekime Devam", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Button(
-                    onClick = onProceedToCrop,
-                    enabled = pendingPages.isNotEmpty(),
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .height(48.dp)
-                        .testTag("camera_batch_proceed_crop_button")
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Kırp ve Düzenle")
+                if (onQuickBundlePdf != null) {
+                    OutlinedButton(
+                        onClick = onProceedToCrop,
+                        enabled = pendingPages.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(48.dp)
+                            .testTag("camera_batch_proceed_crop_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Kırp ve Düzenle", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Button(
+                        onClick = onProceedToCrop,
+                        enabled = pendingPages.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(48.dp)
+                            .testTag("camera_batch_proceed_crop_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Kırp ve Düzenle", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))

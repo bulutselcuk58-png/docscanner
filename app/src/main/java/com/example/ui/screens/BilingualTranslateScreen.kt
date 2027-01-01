@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,6 +70,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,9 +86,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.safeCopyPlainText
 import com.example.scanner.TranslateLanguage
+import com.example.ui.components.BilingualReaderControlsBar
+import com.example.ui.components.formatBilingualParallelMarkdown
 import com.example.viewmodel.BilingualTranslateUiState
 import kotlinx.coroutines.launch
 import java.io.File
@@ -95,6 +100,7 @@ import java.util.Locale
 
 private enum class BilingualViewMode(val label: String) {
     SPLIT("Yan Yana"),
+    STACKED("Alt Alta"),
     FULL("Tam Çeviri"),
     FAVORITES("Favoriler"),
     GLOSSARY("Sözlük")
@@ -136,6 +142,7 @@ fun BilingualTranslateScreen(
     val accent = MaterialTheme.colorScheme.primary
     var viewMode by remember { mutableStateOf(BilingualViewMode.SPLIT) }
     var searchQuery by remember { mutableStateOf("") }
+    var fontSizeSp by remember { mutableIntStateOf(14) }
     var ttsRef by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
     var speakingKey by remember { mutableStateOf<String?>(null) }
@@ -528,6 +535,26 @@ fun BilingualTranslateScreen(
                     )
                 }
 
+                // Reader font controls & Markdown parallel copy
+                item {
+                    BilingualReaderControlsBar(
+                        fontSizeSp = fontSizeSp,
+                        onDecreaseFont = { if (fontSizeSp > 12) fontSizeSp -= 1 },
+                        onIncreaseFont = { if (fontSizeSp < 22) fontSizeSp += 1 },
+                        hasSections = res.sections.isNotEmpty(),
+                        onCopyMarkdown = {
+                            val md = formatBilingualParallelMarkdown(
+                                documentTitle = res.documentTitle,
+                                sourceLanguage = res.detectedSourceLanguage,
+                                targetLanguage = res.targetLanguageLabel,
+                                sections = res.sections,
+                                summary = res.comparativeSummary
+                            )
+                            copyText("Paralel Markdown", md)
+                        }
+                    )
+                }
+
                 // View mode chips + Glossary trigger
                 item {
                     val favCount = state.favoriteSectionIndices.size
@@ -543,6 +570,13 @@ fun BilingualTranslateScreen(
                             leadingIcon = { Icon(Icons.Rounded.ViewColumn, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("Yan Yana (${res.sections.size})") },
                             modifier = Modifier.testTag("bilingual_mode_split")
+                        )
+                        FilterChip(
+                            selected = viewMode == BilingualViewMode.STACKED,
+                            onClick = { viewMode = BilingualViewMode.STACKED },
+                            leadingIcon = { Icon(Icons.Rounded.ViewAgenda, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Alt Alta") },
+                            modifier = Modifier.testTag("bilingual_mode_stacked")
                         )
                         FilterChip(
                             selected = viewMode == BilingualViewMode.FULL,
@@ -676,7 +710,10 @@ fun BilingualTranslateScreen(
                                     }
                                     Text(
                                         text = fullTranslated.ifBlank { "Aramayla eşleşen metin bulunamadı." },
-                                        style = MaterialTheme.typography.bodyMedium
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = fontSizeSp.sp,
+                                            lineHeight = (fontSizeSp + 7).sp
+                                        )
                                     )
                                 }
                             }
@@ -810,7 +847,7 @@ fun BilingualTranslateScreen(
                         }
                     }
 
-                    BilingualViewMode.SPLIT, BilingualViewMode.FAVORITES -> {
+                    BilingualViewMode.SPLIT, BilingualViewMode.STACKED, BilingualViewMode.FAVORITES -> {
                         if (filteredSections.isEmpty()) {
                             item {
                                 Surface(
@@ -880,78 +917,168 @@ fun BilingualTranslateScreen(
                                             }
                                         }
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                modifier = Modifier.weight(1f)
+                                        if (viewMode == BilingualViewMode.STACKED) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Text(
-                                                            text = res.detectedSourceLanguage.uppercase(),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                        IconButton(
-                                                            onClick = { speakText(srcTtsKey, sec.sourceParagraph, res.detectedSourceLanguage) },
-                                                            modifier = Modifier.testTag("bilingual_tts_src_${sec.sectionIndex}")
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            Icon(
-                                                                imageVector = if (speakingKey == srcTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
-                                                                contentDescription = "Orijinal metni sesli oku",
-                                                                modifier = Modifier.size(18.dp),
-                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            Text(
+                                                                text = res.detectedSourceLanguage.uppercase(),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )
+                                                            IconButton(
+                                                                onClick = { speakText(srcTtsKey, sec.sourceParagraph, res.detectedSourceLanguage) },
+                                                                modifier = Modifier.testTag("bilingual_tts_src_${sec.sectionIndex}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (speakingKey == srcTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                                    contentDescription = "Orijinal metni sesli oku",
+                                                                    modifier = Modifier.size(18.dp),
+                                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
                                                         }
+                                                        Text(
+                                                            text = sec.sourceParagraph,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = fontSizeSp.sp,
+                                                                lineHeight = (fontSizeSp + 6).sp
+                                                            )
+                                                        )
                                                     }
-                                                    Text(
-                                                        text = sec.sourceParagraph,
-                                                        style = MaterialTheme.typography.bodySmall
-                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = accent.copy(alpha = 0.08f),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = res.targetLanguageLabel.uppercase(),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = accent
+                                                            )
+                                                            IconButton(
+                                                                onClick = { speakText(dstTtsKey, sec.translatedParagraph, res.targetLanguageLabel) },
+                                                                modifier = Modifier.testTag("bilingual_tts_dst_${sec.sectionIndex}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (speakingKey == dstTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                                    contentDescription = "Çeviriyi sesli oku",
+                                                                    modifier = Modifier.size(18.dp),
+                                                                    tint = accent
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = sec.translatedParagraph,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = fontSizeSp.sp,
+                                                                lineHeight = (fontSizeSp + 6).sp
+                                                            )
+                                                        )
+                                                    }
                                                 }
                                             }
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = accent.copy(alpha = 0.08f),
-                                                modifier = Modifier.weight(1f)
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Text(
-                                                            text = res.targetLanguageLabel.uppercase(),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = accent
-                                                        )
-                                                        IconButton(
-                                                            onClick = { speakText(dstTtsKey, sec.translatedParagraph, res.targetLanguageLabel) },
-                                                            modifier = Modifier.testTag("bilingual_tts_dst_${sec.sectionIndex}")
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            Icon(
-                                                                imageVector = if (speakingKey == dstTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
-                                                                contentDescription = "Çeviriyi sesli oku",
-                                                                modifier = Modifier.size(18.dp),
-                                                                tint = accent
+                                                            Text(
+                                                                text = res.detectedSourceLanguage.uppercase(),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )
+                                                            IconButton(
+                                                                onClick = { speakText(srcTtsKey, sec.sourceParagraph, res.detectedSourceLanguage) },
+                                                                modifier = Modifier.testTag("bilingual_tts_src_${sec.sectionIndex}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (speakingKey == srcTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                                    contentDescription = "Orijinal metni sesli oku",
+                                                                    modifier = Modifier.size(18.dp),
+                                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
                                                         }
+                                                        Text(
+                                                            text = sec.sourceParagraph,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = fontSizeSp.sp,
+                                                                lineHeight = (fontSizeSp + 6).sp
+                                                            )
+                                                        )
                                                     }
-                                                    Text(
-                                                        text = sec.translatedParagraph,
-                                                        style = MaterialTheme.typography.bodySmall
-                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = accent.copy(alpha = 0.08f),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = res.targetLanguageLabel.uppercase(),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = accent
+                                                            )
+                                                            IconButton(
+                                                                onClick = { speakText(dstTtsKey, sec.translatedParagraph, res.targetLanguageLabel) },
+                                                                modifier = Modifier.testTag("bilingual_tts_dst_${sec.sectionIndex}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (speakingKey == dstTtsKey) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                                    contentDescription = "Çeviriyi sesli oku",
+                                                                    modifier = Modifier.size(18.dp),
+                                                                    tint = accent
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = sec.translatedParagraph,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = fontSizeSp.sp,
+                                                                lineHeight = (fontSizeSp + 6).sp
+                                                            )
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

@@ -117,6 +117,9 @@ import com.example.ui.components.EditMeetingHeaderDialog
 import com.example.ui.components.MeetingAudioPlayerCard
 import com.example.ui.components.RenameMeetingSpeakerDialog
 import com.example.ui.components.addMeetingDecision
+import com.example.ui.components.extractDistinctMeetingOwners
+import com.example.ui.components.filterMeetingActionIndices
+import com.example.ui.components.formatMeetingMinutesAsMarkdown
 import com.example.ui.components.formatMeetingQuickShareSummary
 import com.example.ui.components.formatPendingMeetingActionsForCopy
 import com.example.ui.components.normalizeTurkishSearch
@@ -178,6 +181,7 @@ fun MeetingMinutesScreen(
     val scope = rememberCoroutineScope()
     var seekRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var actionFilter by remember { mutableIntStateOf(0) } // 0: Tümü, 1: Bekleyen, 2: Tamamlanan
+    var selectedOwnerFilter by remember(state.result) { mutableStateOf<String?>(null) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     var showEditHeaderDialog by remember { mutableStateOf(false) }
     var editingDecisionIndex by remember { mutableStateOf<Int?>(null) } // -1 = new
@@ -262,7 +266,31 @@ fun MeetingMinutesScreen(
                     }
                 },
                 actions = {
-                    if (state.result != null) {
+                    val activeResult = state.result
+                    if (activeResult != null) {
+                        IconButton(
+                            onClick = {
+                                val md = formatMeetingMinutesAsMarkdown(
+                                    result = activeResult,
+                                    completedIndices = state.completedActionIndices
+                                )
+                                scope.launch {
+                                    safeCopyPlainText(
+                                        context = context,
+                                        clipboard = clipboard,
+                                        label = "Toplantı Özeti (Markdown)",
+                                        text = md,
+                                        source = "Toplantı Markdown Kopyala",
+                                        onSuccess = {
+                                            Toast.makeText(context, "Markdown formatında kopyalandı.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("meeting_minutes_copy_markdown_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Markdown olarak kopyala")
+                        }
                         IconButton(
                             onClick = { showEditHeaderDialog = true },
                             modifier = Modifier.testTag("meeting_minutes_edit_header_button")
@@ -901,13 +929,15 @@ fun MeetingMinutesScreen(
                         val totalActions = result.actionItems.size
                         val doneCount = result.actionItems.indices.count { it in state.completedActionIndices }
                         val progress = if (totalActions > 0) doneCount.toFloat() / totalActions.toFloat() else 0f
-                        val visibleIndices = result.actionItems.indices.filter { idx ->
-                            when (actionFilter) {
-                                1 -> idx !in state.completedActionIndices
-                                2 -> idx in state.completedActionIndices
-                                else -> true
-                            }
+                        val distinctOwners = remember(result.actionItems) {
+                            extractDistinctMeetingOwners(result.actionItems)
                         }
+                        val visibleIndices = filterMeetingActionIndices(
+                            items = result.actionItems,
+                            completedIndices = state.completedActionIndices,
+                            statusFilter = actionFilter,
+                            selectedOwner = selectedOwnerFilter
+                        )
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -1032,6 +1062,44 @@ fun MeetingMinutesScreen(
                                                     .testTag("meeting_action_copy_pending_button")
                                             )
                                         }
+                                    }
+
+                                    if (distinctOwners.size > 1) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            FilterChip(
+                                                selected = selectedOwnerFilter == null,
+                                                onClick = { selectedOwnerFilter = null },
+                                                label = { Text("Tüm Sorumlular") },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("meeting_owner_filter_all")
+                                            )
+                                            distinctOwners.forEachIndexed { oIdx, owner ->
+                                                val isOwnerSelected = selectedOwnerFilter?.equals(owner, ignoreCase = true) == true
+                                                FilterChip(
+                                                    selected = isOwnerSelected,
+                                                    onClick = {
+                                                        selectedOwnerFilter = if (isOwnerSelected) null else owner
+                                                    },
+                                                    label = { Text(owner, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("meeting_owner_filter_$oIdx")
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (visibleIndices.isEmpty()) {
+                                        Text(
+                                            text = "Seçilen filtreyle eşleşen görev bulunamadı.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 6.dp)
+                                        )
                                     }
 
                                     visibleIndices.forEach { actIdx ->

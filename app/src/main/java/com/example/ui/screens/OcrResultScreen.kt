@@ -107,6 +107,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.CrashGuard
 import com.example.core.safeCopyPlainText
@@ -114,9 +115,15 @@ import com.example.core.safeSharePlainText
 import com.example.scanner.OcrEngineMode
 import com.example.scanner.OcrRepairMode
 import com.example.scanner.TranslateLanguage
+import com.example.ui.components.OCR_DEFAULT_FONT_SIZE_SP
 import com.example.ui.components.OcrExportQuickRow
 import com.example.ui.components.OcrInlineSearchBar
+import com.example.ui.components.OcrLineSpacingPreset
+import com.example.ui.components.OcrReaderControlsStrip
+import com.example.ui.components.OcrTextUtilitiesStrip
+import com.example.ui.components.ZoomableOcrPreviewPane
 import com.example.ui.components.buildOcrSearchHighlightedText
+import com.example.ui.components.computeOcrCleanupAvailable
 import com.example.ui.components.computeOcrTextStats
 import com.example.ui.components.extractActiveOcrMatchLine
 import com.example.ui.components.extractMatchingOcrLines
@@ -170,6 +177,9 @@ fun OcrResultScreen(
     var inlineSearchQuery by remember { mutableStateOf("") }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
     var showSearchHighlightView by remember { mutableStateOf(true) }
+    var localTextUndoSnapshot by remember(state.sourceImagePath, state.title) { mutableStateOf<String?>(null) }
+    var ocrFontSizeSp by remember { mutableIntStateOf(OCR_DEFAULT_FONT_SIZE_SP) }
+    var ocrLineSpacing by remember { mutableStateOf(OcrLineSpacingPreset.NORMAL) }
     var justCopied by remember { mutableStateOf(false) }
     LaunchedEffect(justCopied) {
         if (justCopied) {
@@ -1071,6 +1081,49 @@ fun OcrResultScreen(
                         }
                     )
 
+                    OcrTextUtilitiesStrip(
+                        text = state.text,
+                        enabled = !state.isLoading && !state.isTranslating,
+                        canUndoLocalEdit = localTextUndoSnapshot != null,
+                        onApplyCleanedText = { cleaned ->
+                            localTextUndoSnapshot = state.text
+                            onTextChange(cleaned)
+                            Toast.makeText(context, "Satırlar düzenlendi", Toast.LENGTH_SHORT).show()
+                        },
+                        onReplaceAll = { updated, count ->
+                            localTextUndoSnapshot = state.text
+                            onTextChange(updated)
+                            Toast.makeText(context, "$count eşleşme değiştirildi", Toast.LENGTH_SHORT).show()
+                        },
+                        onReplaceFirst = { updated ->
+                            localTextUndoSnapshot = state.text
+                            onTextChange(updated)
+                            Toast.makeText(context, "İlk eşleşme değiştirildi", Toast.LENGTH_SHORT).show()
+                        },
+                        onUndoLocalEdit = {
+                            val previous = localTextUndoSnapshot
+                            if (previous != null) {
+                                localTextUndoSnapshot = null
+                                onTextChange(previous)
+                                Toast.makeText(context, "Önceki metin geri yüklendi", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onCopyEntity = { entity ->
+                            scope.launch {
+                                safeCopyPlainText(
+                                    context = context,
+                                    clipboard = clipboard,
+                                    label = entity.type.label,
+                                    text = entity.value,
+                                    source = "OCR Hızlı Alan Kopyalama",
+                                    onSuccess = {
+                                        Toast.makeText(context, "${entity.type.label} kopyalandı", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                        }
+                    )
+
                     // AI Repair & Table Extractor Action Strip
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1147,6 +1200,26 @@ fun OcrResultScreen(
                         }
                     }
 
+                    val cleanupAvailable = remember(state.text) {
+                        computeOcrCleanupAvailable(state.text)
+                    }
+                    OcrReaderControlsStrip(
+                        fontSizeSp = ocrFontSizeSp,
+                        lineSpacing = ocrLineSpacing,
+                        cleanupAvailable = cleanupAvailable,
+                        onFontSizeChange = { ocrFontSizeSp = it },
+                        onLineSpacingCycle = { ocrLineSpacing = ocrLineSpacing.next() },
+                        onReset = {
+                            ocrFontSizeSp = OCR_DEFAULT_FONT_SIZE_SP
+                            ocrLineSpacing = OcrLineSpacingPreset.NORMAL
+                        }
+                    )
+
+                    val readerTextStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = ocrFontSizeSp.sp,
+                        lineHeight = (ocrFontSizeSp * ocrLineSpacing.multiplier).sp
+                    )
+
                     // Adaptive Split-View Comparison or Full-Screen Editor
                     BoxWithConstraints(
                         modifier = Modifier
@@ -1202,7 +1275,7 @@ fun OcrResultScreen(
                                     SelectionContainer {
                                         Text(
                                             text = annotated,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = readerTextStyle,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             onTextLayout = { textLayoutResult = it },
                                             modifier = Modifier
@@ -1216,6 +1289,7 @@ fun OcrResultScreen(
                                 OutlinedTextField(
                                     value = state.text,
                                     onValueChange = onTextChange,
+                                    textStyle = readerTextStyle.copy(color = MaterialTheme.colorScheme.onSurface),
                                     placeholder = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1277,130 +1351,3 @@ fun OcrResultScreen(
     }
 }
 
-@Composable
-private fun ZoomableOcrPreviewPane(
-    imagePath: String,
-    modifier: Modifier = Modifier
-) {
-    var scale by remember(imagePath) { mutableFloatStateOf(1f) }
-    var offsetX by remember(imagePath) { mutableFloatStateOf(0f) }
-    var offsetY by remember(imagePath) { mutableFloatStateOf(0f) }
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
-
-    fun clampOffsets(targetScale: Float, rawX: Float, rawY: Float): Pair<Float, Float> {
-        if (targetScale <= 1.01f || containerSize.width == 0 || containerSize.height == 0) {
-            return 0f to 0f
-        }
-        val maxX = (containerSize.width * (targetScale - 1f)) / 2f
-        val maxY = (containerSize.height * (targetScale - 1f)) / 2f
-        return rawX.coerceIn(-maxX, maxX) to rawY.coerceIn(-maxY, maxY)
-    }
-
-    val isZoomed = scale > 1.05f || offsetX != 0f || offsetY != 0f
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .testTag("ocr_split_image_pane")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { containerSize = it }
-                .pointerInput(imagePath) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            if (scale > 1.05f) {
-                                scale = 1f
-                                offsetX = 0f
-                                offsetY = 0f
-                            } else {
-                                scale = 2.2f
-                            }
-                        }
-                    )
-                }
-                .pointerInput(imagePath) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                        val (cx, cy) = clampOffsets(nextScale, offsetX + pan.x, offsetY + pan.y)
-                        scale = nextScale
-                        offsetX = cx
-                        offsetY = cy
-                    }
-                }
-        ) {
-            AsyncImage(
-                model = File(imagePath),
-                contentDescription = "Kaynak belge görseli",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offsetX
-                        translationY = offsetY
-                    }
-            )
-
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.inverseOnSurface,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = if (isZoomed) "%${(scale * 100).toInt()}" else "Kaynak Görsel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.inverseOnSurface
-                    )
-                }
-            }
-
-            if (isZoomed) {
-                IconButton(
-                    onClick = {
-                        scale = 1f
-                        offsetX = 0f
-                        offsetY = 0f
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(2.dp)
-                        .testTag("ocr_preview_reset_zoom")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.RestartAlt,
-                            contentDescription = "Yakınlaştırmayı sıfırla",
-                            tint = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}

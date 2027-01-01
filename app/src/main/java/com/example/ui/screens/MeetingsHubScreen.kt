@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -71,11 +72,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -84,12 +87,15 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.core.safeCopyPlainText
 import com.example.core.safeLaunchActivityResult
 import com.example.data.DocumentWithPages
 import com.example.scanner.SavedMeetingRecord
 import com.example.ui.components.MeetingAudioPlayerCard
+import com.example.ui.components.formatOpenMeetingTasksAsMarkdown
 import com.example.ui.components.normalizeTurkishSearch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,6 +127,8 @@ fun MeetingsHubScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val accent = MaterialTheme.colorScheme.primary
     var searchQuery by remember { mutableStateOf("") }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
@@ -428,39 +436,67 @@ fun MeetingsHubScreen(
                 }
                 if (totalOpenMeetingTasks > 0) {
                     item {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onExportOpenTasksPdf)
-                                .testTag("meetings_hub_export_open_tasks_pdf")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onExportOpenTasksPdf)
+                                    .testTag("meetings_hub_export_open_tasks_pdf")
                             ) {
-                                Icon(
-                                    Icons.Rounded.PictureAsPdf,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Açık Görevleri Tek PDF Yap",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PictureAsPdf,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(22.dp)
                                     )
-                                    Text(
-                                        text = "Tüm tutanaklardaki $totalOpenMeetingTasks açık görev yazdırılabilir kontrol listesine aktarılır.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Açık Görevleri Tek PDF Yap",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        Text(
+                                            text = "Tüm tutanaklardaki $totalOpenMeetingTasks açık görev yazdırılabilir kontrol listesine aktarılır.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val md = formatOpenMeetingTasksAsMarkdown(records)
+                                    if (md.isNotBlank()) {
+                                        clipboardScope.launch {
+                                            safeCopyPlainText(
+                                                context = context,
+                                                clipboard = clipboard,
+                                                label = "Açık Toplantı Görevleri (Markdown)",
+                                                text = md,
+                                                source = "Toplantı Merkezi Markdown Kopyalama"
+                                            )
+                                        }
+                                        Toast.makeText(context, "$totalOpenMeetingTasks açık görev Markdown olarak kopyalandı", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("meetings_hub_copy_open_tasks_markdown")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Açık Görevleri Markdown Kopyala ($totalOpenMeetingTasks)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

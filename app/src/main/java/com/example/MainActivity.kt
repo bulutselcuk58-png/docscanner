@@ -510,6 +510,10 @@ class MainActivity : FragmentActivity() {
                                     openPdfSheetForDocId = null
                                     openPdfLayoutOverride = null
                                 },
+                                onOpenPdfSheetForDoc = { docId ->
+                                    openPdfSheetForDocId = docId
+                                    openPdfLayoutOverride = null
+                                },
                                 onSwitchTab = { currentTab = it }
                             )
 

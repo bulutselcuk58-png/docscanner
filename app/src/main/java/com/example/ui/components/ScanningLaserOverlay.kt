@@ -130,7 +130,9 @@ enum class ScannerHapticCue {
     CORNER_GRAB,
     PERSPECTIVE_START,
     PERSPECTIVE_DONE,
-    CAPTURE
+    CAPTURE,
+    ZOOM_DETENT,
+    ZOOM_BOUNDARY
 }
 
 /**
@@ -145,11 +147,19 @@ fun performScannerHaptic(
     runCatching {
         if (view != null) {
             val constant = when (cue) {
-                ScannerHapticCue.EDGE_LOCK -> {
+                ScannerHapticCue.EDGE_LOCK,
+                ScannerHapticCue.ZOOM_DETENT -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         HapticFeedbackConstants.SEGMENT_TICK
                     } else {
                         HapticFeedbackConstants.CLOCK_TICK
+                    }
+                }
+                ScannerHapticCue.ZOOM_BOUNDARY -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.REJECT
+                    } else {
+                        HapticFeedbackConstants.LONG_PRESS
                     }
                 }
                 ScannerHapticCue.CORNER_GRAB -> HapticFeedbackConstants.CLOCK_TICK
@@ -173,7 +183,8 @@ fun performScannerHaptic(
         }
         val composeType = when (cue) {
             ScannerHapticCue.PERSPECTIVE_DONE,
-            ScannerHapticCue.CAPTURE -> HapticFeedbackType.LongPress
+            ScannerHapticCue.CAPTURE,
+            ScannerHapticCue.ZOOM_BOUNDARY -> HapticFeedbackType.LongPress
             else -> HapticFeedbackType.TextHandleMove
         }
         hapticFeedback?.performHapticFeedback(composeType)

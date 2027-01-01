@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.AlertDialog
@@ -81,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,19 +110,33 @@ import com.example.data.FolderEntity
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.DocumentWorkflowStatus
+import com.example.scanner.PageReadabilityReport
 import com.example.scanner.PendingScanPage
+import com.example.scanner.ReadabilityGrade
 import com.example.scanner.ScanFilter
+import com.example.scanner.analyzeBitmapReadability
 import com.example.ui.components.CustomEnhancePreset
 import com.example.ui.components.DocumentImageMetrics
+import com.example.ui.components.EnhanceAdjustmentSlidersPanel
+import com.example.ui.components.EnhanceCustomPresetsRow
+import com.example.ui.components.EnhanceFilterCategoryChips
+import com.example.ui.components.EnhanceFilterThumbnailStrip
+import com.example.ui.components.EnhanceSaveCustomPresetDialog
 import com.example.ui.components.EnhanceSaveMetadataDialog
+import com.example.ui.components.EnhanceTouchUpControlsBar
+import com.example.ui.components.EnhanceTouchUpEraserStage
 import com.example.ui.components.PendingPagesQuickStrip
 import com.example.ui.components.RealTimeFilterAdjustments
 import com.example.ui.components.ScannerHapticCue
 import com.example.ui.components.ScanningStageLaserOverlay
 import com.example.ui.components.ZoomableDocumentContainer
+import com.example.ui.components.ScanFilterCategory
+import com.example.ui.components.EnhanceExposureBadge
 import com.example.ui.components.buildLiveSliderDeltaColorFilter
 import com.example.ui.components.buildPreSaveDestinationLabel
 import com.example.ui.components.clampSplitCompareRatio
+import com.example.ui.components.evaluateEnhanceExposure
+import com.example.ui.components.filtersForCategory
 import com.example.ui.components.findMatchingCustomEnhancePreset
 import com.example.ui.components.formatEnhancePresetSummary
 import com.example.ui.components.performScannerHaptic
@@ -129,6 +146,8 @@ import com.example.ui.components.supportsThresholdTuning
 import com.example.ui.theme.OnOpticalTealDark
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
+import com.example.ui.theme.ScannerLevelGreen
+import com.example.ui.theme.ScannerWarningAmber
 import com.example.ui.theme.StudioBackgroundDark
 import com.example.ui.theme.StudioSurfaceDark
 import com.example.ui.theme.StudioSurfaceVariantDark
@@ -175,6 +194,7 @@ fun EnhanceScreen(
     onSuggestMetadata: () -> Unit = {},
     onToggleShadowClean: () -> Unit = {},
     onOneTapLocalFix: () -> Unit = {},
+    onApplyTouchUpEraser: (List<DocumentImageProcessor.EraserStroke>) -> Unit = {},
     onCleanWithAi: () -> Unit = {},
     onRestorePerspectiveSkewGlare: () -> Unit = {},
     onUndoAiClean: () -> Unit = {},
@@ -185,12 +205,26 @@ fun EnhanceScreen(
     onSaveAndSharePdf: (() -> Unit)? = null,
     lowLightSuggestionsEnabled: Boolean = true
 ) {
-    BackHandler { onBackToCrop() }
-
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
 
     var showSliders by remember { mutableStateOf(false) }
+    var isTouchUpMode by remember { mutableStateOf(false) }
+    var eraserStrokes by remember { mutableStateOf<List<DocumentImageProcessor.EraserStroke>>(emptyList()) }
+    var activeEraserPoints by remember { mutableStateOf<List<DocumentImageProcessor.EraserStrokePoint>>(emptyList()) }
+    var eraserBrushRadius by remember { mutableFloatStateOf(0.045f) }
+    var eraserPureWhite by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (isTouchUpMode) {
+            isTouchUpMode = false
+            eraserStrokes = emptyList()
+            activeEraserPoints = emptyList()
+        } else {
+            onBackToCrop()
+        }
+    }
+
     var isComparingOriginal by remember { mutableStateOf(false) }
     var compareLocked by remember { mutableStateOf(false) }
     var isSplitComparing by remember { mutableStateOf(false) }
@@ -199,6 +233,10 @@ fun EnhanceScreen(
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
     var filterThumbnails by remember { mutableStateOf<Map<ScanFilter, Bitmap>>(emptyMap()) }
+    var selectedFilterCategory by remember { mutableStateOf(ScanFilterCategory.ALL) }
+    val displayedFilters = remember(selectedFilterCategory) {
+        filtersForCategory(selectedFilterCategory)
+    }
     var measuredMetrics by remember(state.rawCroppedBitmap) { mutableStateOf<DocumentImageMetrics?>(null) }
     var measuredMeanLuma by remember(state.rawCroppedBitmap) { mutableFloatStateOf(200f) }
     var wasProcessingStage by remember { mutableStateOf(state.isProcessing || state.isCleaningWithAi) }
@@ -346,6 +384,14 @@ fun EnhanceScreen(
     val previewValid = state.previewBitmap?.takeIf { !it.isRecycled }
     val splitActive = isSplitComparing && !showingOriginal && rawValid != null && previewValid != null
     val displayBitmap = if (showingOriginal) rawValid else (previewValid ?: rawValid)
+    val readabilityReport by produceState<PageReadabilityReport?>(initialValue = null, displayBitmap) {
+        val bmp = displayBitmap
+        value = if (bmp != null && !bmp.isRecycled) {
+            withContext(Dispatchers.Default) {
+                runCatching { analyzeBitmapReadability(bmp) }.getOrNull()
+            }
+        } else null
+    }
 
     Column(
         modifier = Modifier
@@ -664,7 +710,35 @@ fun EnhanceScreen(
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (displayBitmap != null) {
+            if (isTouchUpMode && displayBitmap != null) {
+                EnhanceTouchUpEraserStage(
+                    bitmap = displayBitmap,
+                    strokes = eraserStrokes,
+                    activeStrokePoints = activeEraserPoints,
+                    brushRadiusFraction = eraserBrushRadius,
+                    pureWhiteFill = eraserPureWhite,
+                    onStartStroke = { p -> activeEraserPoints = listOf(p) },
+                    onAppendStrokePoint = { p -> activeEraserPoints = activeEraserPoints + p },
+                    onEndStroke = {
+                        if (activeEraserPoints.isNotEmpty()) {
+                            eraserStrokes = eraserStrokes + DocumentImageProcessor.EraserStroke(
+                                points = activeEraserPoints,
+                                radiusFraction = eraserBrushRadius,
+                                pureWhite = eraserPureWhite
+                            )
+                            activeEraserPoints = emptyList()
+                        }
+                    },
+                    onTapPoint = { p ->
+                        eraserStrokes = eraserStrokes + DocumentImageProcessor.EraserStroke(
+                            points = listOf(p),
+                            radiusFraction = eraserBrushRadius,
+                            pureWhite = eraserPureWhite
+                        )
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (displayBitmap != null) {
                 val activePage = pendingPages.getOrNull(activePageIndex)
                 ZoomableDocumentContainer(
                     resetKey = Triple(activePageIndex, activePage?.id, activePage?.rotationDegrees),
@@ -853,6 +927,58 @@ fun EnhanceScreen(
                             )
                         }
                     }
+                    val exposureStatus = remember(state.brightness, state.contrast, state.thresholdBias) {
+                        evaluateEnhanceExposure(
+                            brightness = state.brightness,
+                            contrast = state.contrast,
+                            thresholdBias = state.thresholdBias
+                        )
+                    }
+                    EnhanceExposureBadge(status = exposureStatus)
+                    readabilityReport?.let { report ->
+                        val badgeAccent = when (report.grade) {
+                            ReadabilityGrade.EXCELLENT,
+                            ReadabilityGrade.GOOD -> ScannerLevelGreen
+                            ReadabilityGrade.FAIR -> ScannerWarningAmber
+                            ReadabilityGrade.POOR -> ScannerWarningAmber
+                        }
+                        val targetFilter = report.suggestedFilter?.takeIf { it != state.filter }
+                        Surface(
+                            onClick = { targetFilter?.let(onSelectFilter) },
+                            enabled = targetFilter != null && !state.isProcessing && !state.isCleaningWithAi,
+                            color = Color.Black.copy(alpha = 0.68f),
+                            border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .then(if (targetFilter != null) Modifier.minimumInteractiveComponentSize() else Modifier)
+                                .testTag("enhance_readability_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(badgeAccent)
+                                )
+                                Text(
+                                    text = if (targetFilter != null && report.suggestionText != null) {
+                                        "Okunabilirlik %${report.scorePercent} • ${report.suggestionText}"
+                                    } else {
+                                        "Okunabilirlik %${report.scorePercent} • ${report.grade.label}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                     if (isLowLightDetected) {
                         Surface(
                             onClick = { onSelectFilter(ScanFilter.LOW_LIGHT_ADAPTIVE) },
@@ -926,8 +1052,41 @@ fun EnhanceScreen(
             }
         }
 
-        // Bottom Filter & Controls Panel
-        Column(
+        // Bottom Filter & Controls Panel (or Touch-Up Eraser toolbar when active)
+        if (isTouchUpMode) {
+            EnhanceTouchUpControlsBar(
+                brushRadiusFraction = eraserBrushRadius,
+                pureWhiteFill = eraserPureWhite,
+                strokeCount = eraserStrokes.size,
+                canApply = eraserStrokes.isNotEmpty() && !state.isProcessing && !state.isCleaningWithAi,
+                onBrushRadiusChange = { eraserBrushRadius = it },
+                onPureWhiteFillChange = { eraserPureWhite = it },
+                onUndoStroke = {
+                    if (eraserStrokes.isNotEmpty()) {
+                        eraserStrokes = eraserStrokes.dropLast(1)
+                    }
+                },
+                onClearStrokes = {
+                    eraserStrokes = emptyList()
+                    activeEraserPoints = emptyList()
+                },
+                onCancel = {
+                    isTouchUpMode = false
+                    eraserStrokes = emptyList()
+                    activeEraserPoints = emptyList()
+                },
+                onApply = {
+                    val toApply = eraserStrokes
+                    isTouchUpMode = false
+                    eraserStrokes = emptyList()
+                    activeEraserPoints = emptyList()
+                    if (toApply.isNotEmpty()) {
+                        onApplyTouchUpEraser(toApply)
+                    }
+                },
+                modifier = Modifier.navigationBarsPadding()
+            )
+        } else Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(ScannerHudSurface)
@@ -936,282 +1095,23 @@ fun EnhanceScreen(
         ) {
             // Optional Brightness/Contrast Sliders & Low-Light Tone Presets
             AnimatedVisibility(visible = showSliders) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp)
-                        .testTag("enhance_sliders_panel"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(bottom = 4.dp)
-                    ) {
-                        val (recBright, recContrast) = DocumentImageProcessor.computeRecommendedLowLightSliders(measuredMeanLuma)
-                        val tonePresets = listOf(
-                            Triple("Dengeli", 0f, 1f),
-                            Triple("Düşük Işık Oto", recBright, recContrast),
-                            Triple("Yüksek Netlik", 0.06f, 1.34f),
-                            Triple("Yumuşak", 0.10f, 0.90f)
-                        )
-                        items(tonePresets, key = { it.first }) { (presetLabel, b, c) ->
-                            val isActivePreset = kotlin.math.abs(state.brightness - b) < 0.015f &&
-                                kotlin.math.abs(state.contrast - c) < 0.03f
-                            Surface(
-                                onClick = {
-                                    onBrightnessChange(b)
-                                    onContrastChange(c)
-                                    if (presetLabel == "Düşük Işık Oto" && !state.shadowCleanEnabled) {
-                                        onToggleShadowClean()
-                                    }
-                                },
-                                color = if (isActivePreset) ScannerLaserCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isActivePreset) ScannerLaserCyan else Color.White.copy(alpha = 0.18f)
-                                ),
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("enhance_tone_preset_${presetLabel.lowercase().replace(' ', '_')}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (presetLabel == "Düşük Işık Oto") {
-                                        Icon(
-                                            imageVector = Icons.Rounded.NightsStay,
-                                            contentDescription = null,
-                                            tint = if (isActivePreset) ScannerLaserCyan else Color.White.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = presetLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isActivePreset) ScannerLaserCyan else Color.White.copy(alpha = 0.88f),
-                                        fontWeight = if (isActivePreset) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
+                EnhanceAdjustmentSlidersPanel(
+                    state = state,
+                    measuredMeanLuma = measuredMeanLuma,
+                    isLowLightDetected = isLowLightDetected,
+                    onBrightnessChange = onBrightnessChange,
+                    onContrastChange = onContrastChange,
+                    onThresholdBiasChange = onThresholdBiasChange,
+                    onShadowStrengthChange = onShadowStrengthChange,
+                    onFineTiltChange = onFineTiltChange,
+                    onFineShearChange = onFineShearChange,
+                    onToggleShadowClean = onToggleShadowClean,
+                    onResetAdjustments = onResetAdjustments,
+                    onOpenSavePresetDialog = {
+                        presetNameInput = ""
+                        showSavePresetDialog = true
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val brightPct = (state.brightness * 100f).roundToInt()
-                        val brightLabel = if (brightPct >= 0) "+%$brightPct" else "-%${-brightPct}"
-                        Text(
-                            text = "${stringResource(R.string.enhance_brightness)}: $brightLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.90f)
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val hasCustomTuning = kotlin.math.abs(state.brightness) >= 0.01f ||
-                                kotlin.math.abs(state.contrast - 1f) >= 0.02f ||
-                                kotlin.math.abs(state.thresholdBias) >= 0.015f ||
-                                kotlin.math.abs(state.fineTiltDegrees) >= 0.2f ||
-                                kotlin.math.abs(state.fineShearX) >= 0.005f ||
-                                (state.shadowCleanEnabled && state.shadowStrength < 0.97f)
-                            if (hasCustomTuning) {
-                                TextButton(
-                                    onClick = {
-                                        presetNameInput = ""
-                                        showSavePresetDialog = true
-                                    },
-                                    modifier = Modifier.testTag("enhance_sliders_save_preset_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.BookmarkAdd,
-                                        contentDescription = "Ayarları ön ayar olarak kaydet",
-                                        tint = ScannerLaserCyan,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Kaydet", color = ScannerLaserCyan, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                            TextButton(
-                                onClick = onResetAdjustments,
-                                modifier = Modifier.testTag("enhance_reset_adjustments_button")
-                            ) {
-                                Text("Sıfırla", color = ScannerLaserCyan, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                    Slider(
-                        value = state.brightness.coerceIn(-0.35f, 0.35f),
-                        onValueChange = onBrightnessChange,
-                        valueRange = -0.35f..0.35f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ScannerLaserCyan,
-                            activeTrackColor = ScannerLaserCyan
-                        ),
-                        modifier = Modifier.testTag("enhance_brightness_slider")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${stringResource(R.string.enhance_contrast)}: ${String.format("%.2f×", state.contrast)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.90f)
-                        )
-                        Text(
-                            text = if (isLowLightDetected) "Düşük ışık algılandı (${measuredMeanLuma.roundToInt()}/255)" else "Işık dengeli",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isLowLightDetected) ScannerLaserCyan else Color.White.copy(alpha = 0.55f)
-                        )
-                    }
-                    Slider(
-                        value = state.contrast.coerceIn(0.65f, 1.55f),
-                        onValueChange = onContrastChange,
-                        valueRange = 0.65f..1.55f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ScannerLaserCyan,
-                            activeTrackColor = ScannerLaserCyan
-                        ),
-                        modifier = Modifier.testTag("enhance_contrast_slider")
-                    )
-
-                    val isThresholdFilter = supportsThresholdTuning(state.filter)
-                    if (isThresholdFilter) {
-                        val biasPct = (state.thresholdBias * 100f).roundToInt()
-                        val biasText = if (biasPct >= 0) "+%$biasPct" else "-%${-biasPct}"
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Eşik Hassasiyeti: $biasText",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.90f)
-                            )
-                            Text(
-                                text = when {
-                                    biasPct <= -8 -> "Daha temiz kağıt"
-                                    biasPct >= 8 -> "Daha belirgin mürekkep"
-                                    else -> "Dengeli adaptif eşik"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ScannerLaserCyan.copy(alpha = 0.85f)
-                            )
-                        }
-                        Slider(
-                            value = state.thresholdBias.coerceIn(-0.25f, 0.25f),
-                            onValueChange = onThresholdBiasChange,
-                            valueRange = -0.25f..0.25f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = ScannerLaserCyan,
-                                activeTrackColor = ScannerLaserCyan
-                            ),
-                            modifier = Modifier.testTag("enhance_threshold_bias_slider")
-                        )
-                    }
-
-                    val supportsShadowStrength = supportsShadowStrengthTuning(state.filter, state.shadowCleanEnabled)
-                    if (supportsShadowStrength) {
-                        val shadowPct = (state.shadowStrength.coerceIn(0.25f, 1f) * 100f).roundToInt()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Gölge Giderme Gücü: %$shadowPct",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.90f)
-                            )
-                            Text(
-                                text = if (state.shadowCleanEnabled) "Etkin" else "Otomatik filtre gücü",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (state.shadowCleanEnabled) ScannerLaserCyan else Color.White.copy(alpha = 0.55f)
-                            )
-                        }
-                        Slider(
-                            value = state.shadowStrength.coerceIn(0.25f, 1f),
-                            onValueChange = onShadowStrengthChange,
-                            valueRange = 0.25f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = ScannerLaserCyan,
-                                activeTrackColor = ScannerLaserCyan
-                            ),
-                            modifier = Modifier.testTag("enhance_shadow_strength_slider")
-                        )
-                    }
-
-                    val tiltLabel = String.format(java.util.Locale.US, "%+.1f°", state.fineTiltDegrees)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "İnce Açı (Eğim): $tiltLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.90f)
-                        )
-                        Text(
-                            text = if (kotlin.math.abs(state.fineTiltDegrees) < 0.2f) "Düz" else "Manuel döndürme",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (kotlin.math.abs(state.fineTiltDegrees) >= 0.2f) ScannerLaserCyan else Color.White.copy(alpha = 0.55f)
-                        )
-                    }
-                    Slider(
-                        value = state.fineTiltDegrees.coerceIn(-15f, 15f),
-                        onValueChange = onFineTiltChange,
-                        valueRange = -15f..15f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ScannerLaserCyan,
-                            activeTrackColor = ScannerLaserCyan
-                        ),
-                        modifier = Modifier.testTag("enhance_fine_tilt_slider")
-                    )
-
-                    val shearPct = (state.fineShearX * 100f).roundToInt()
-                    val shearLabel = if (shearPct >= 0) "+%$shearPct" else "-%${-shearPct}"
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Dikey Çarpıklık: $shearLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.90f)
-                        )
-                        Text(
-                            text = if (shearPct == 0) "Dengeli" else "Grafik/metin hizalama",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (shearPct != 0) ScannerLaserCyan else Color.White.copy(alpha = 0.55f)
-                        )
-                    }
-                    Slider(
-                        value = state.fineShearX.coerceIn(-0.20f, 0.20f),
-                        onValueChange = onFineShearChange,
-                        valueRange = -0.20f..0.20f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ScannerLaserCyan,
-                            activeTrackColor = ScannerLaserCyan
-                        ),
-                        modifier = Modifier.testTag("enhance_fine_shear_slider")
-                    )
-                }
+                )
             }
 
             val showLowLightBanner = lowLightSuggestionsEnabled && isLowLightDetected &&
@@ -1406,6 +1306,41 @@ fun EnhanceScreen(
                 }
                 item {
                     Surface(
+                        onClick = {
+                            eraserStrokes = emptyList()
+                            activeEraserPoints = emptyList()
+                            isTouchUpMode = true
+                        },
+                        enabled = !state.isProcessing && !state.isCleaningWithAi && !state.isSaving && state.rawCroppedBitmap != null,
+                        color = ScannerLaserCyan.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("enhance_touchup_eraser_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixOff,
+                                contentDescription = "Leke ve parmak rötuş silgisi",
+                                tint = ScannerLaserCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Rötuş Silgisi",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ScannerLaserCyan,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                item {
+                    Surface(
                         onClick = onRestorePerspectiveSkewGlare,
                         enabled = !state.isCleaningWithAi && !state.isSaving && state.rawCroppedBitmap != null,
                         color = ScannerLaserCyan.copy(alpha = 0.22f),
@@ -1556,237 +1491,32 @@ fun EnhanceScreen(
                 }
             }
 
-            // Live Thumbnail Preset Selector Strip + One-Tap Apply-to-All for multi-page scans
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LazyRow(
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = if (pendingPages.size > 1) 8.dp else 16.dp,
-                        top = 6.dp,
-                        bottom = 4.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(ScanFilter.entries, key = { it.name }) { filter ->
-                        val selected = filter == state.filter
-                        val thumbBmp = filterThumbnails[filter]?.takeIf { !it.isRecycled }
-                        val thumbImage = remember(thumbBmp) { thumbBmp?.asImageBitmap() }
-                        Surface(
-                            onClick = { onSelectFilter(filter) },
-                            color = if (selected) ScannerLaserCyan.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
-                            border = BorderStroke(
-                                width = if (selected) 1.8.dp else 1.dp,
-                                color = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.15f)
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .width(68.dp)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("filter_chip_${filter.name.lowercase()}")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(54.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(StudioSurfaceVariantDark),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (thumbImage != null) {
-                                        Image(
-                                            bitmap = thumbImage,
-                                            contentDescription = filter.label,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = when (filter) {
-                                                ScanFilter.MAGIC_COLOR, ScanFilter.AUTO -> Icons.Rounded.AutoAwesome
-                                                ScanFilter.BW_MAGIC_COLOR -> Icons.Rounded.AutoFixHigh
-                                                ScanFilter.BW_HIGH_CONTRAST, ScanFilter.GRAY_THRESHOLD -> Icons.Rounded.Contrast
-                                                ScanFilter.LOW_LIGHT_ADAPTIVE, ScanFilter.NIGHT_ENHANCE -> Icons.Rounded.NightsStay
-                                                else -> Icons.Rounded.Tune
-                                            },
-                                            contentDescription = filter.label,
-                                            tint = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.55f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    if (filter == ScanFilter.MAGIC_COLOR ||
-                                        filter == ScanFilter.BW_MAGIC_COLOR ||
-                                        filter == ScanFilter.GRAY_THRESHOLD ||
-                                        filter == ScanFilter.BW_HIGH_CONTRAST ||
-                                        filter == ScanFilter.LOW_LIGHT_ADAPTIVE ||
-                                        filter == ScanFilter.NIGHT_ENHANCE
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(3.dp)
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(Color.Black.copy(alpha = 0.68f))
-                                                .padding(2.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = when (filter) {
-                                                    ScanFilter.MAGIC_COLOR -> Icons.Rounded.AutoAwesome
-                                                    ScanFilter.BW_MAGIC_COLOR -> Icons.Rounded.AutoFixHigh
-                                                    ScanFilter.LOW_LIGHT_ADAPTIVE, ScanFilter.NIGHT_ENHANCE -> Icons.Rounded.NightsStay
-                                                    else -> Icons.Rounded.Contrast
-                                                },
-                                                contentDescription = null,
-                                                tint = ScannerLaserCyan,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = filter.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) ScannerLaserCyan else Color.White.copy(alpha = 0.9f),
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-                if (pendingPages.size > 1) {
-                    Surface(
-                        onClick = onApplySettingsToAll,
-                        enabled = !state.isProcessing && !state.isCleaningWithAi && !state.isSaving,
-                        color = ScannerLaserCyan.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .padding(end = 16.dp)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("enhance_apply_all_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DoneAll,
-                                contentDescription = "Seçili filtre ve ayarları tüm sayfalara uygula",
-                                tint = ScannerLaserCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Tümü (${pendingPages.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ScannerLaserCyan,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
+            EnhanceFilterCategoryChips(
+                selectedCategory = selectedFilterCategory,
+                onSelectCategory = { selectedFilterCategory = it }
+            )
 
-            // Custom Saved Enhancement Presets Row
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item(key = "save_custom_preset") {
-                    Surface(
-                        onClick = {
-                            presetNameInput = ""
-                            showSavePresetDialog = true
-                        },
-                        enabled = !state.isSaving && state.rawCroppedBitmap != null,
-                        color = ScannerLaserCyan.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.45f)),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("enhance_save_custom_preset_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.BookmarkAdd,
-                                contentDescription = "Özel ön ayar kaydet",
-                                tint = ScannerLaserCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Ön Ayar Kaydet",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ScannerLaserCyan,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                items(customPresets, key = { it.id }) { preset ->
-                    val isMatched = activeCustomPreset?.id == preset.id
-                    Surface(
-                        color = if (isMatched) ScannerLaserCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(
-                            width = if (isMatched) 1.4.dp else 1.dp,
-                            color = if (isMatched) ScannerLaserCyan else Color.White.copy(alpha = 0.18f)
-                        ),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("enhance_custom_preset_${preset.id}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clickable { onApplyCustomPreset(preset) }
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .padding(start = 12.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = preset.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isMatched) ScannerLaserCyan else Color.White,
-                                    fontWeight = if (isMatched) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = { onDeleteCustomPreset(preset.id) },
-                                modifier = Modifier.testTag("enhance_delete_preset_${preset.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "${preset.name} ön ayarını sil",
-                                    tint = Color.White.copy(alpha = 0.65f),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            EnhanceFilterThumbnailStrip(
+                displayedFilters = displayedFilters,
+                selectedFilter = state.filter,
+                filterThumbnails = filterThumbnails,
+                pageCount = pendingPages.size,
+                applyAllEnabled = !state.isProcessing && !state.isCleaningWithAi && !state.isSaving,
+                onSelectFilter = onSelectFilter,
+                onApplySettingsToAll = onApplySettingsToAll
+            )
+
+            EnhanceCustomPresetsRow(
+                customPresets = customPresets,
+                activeCustomPreset = activeCustomPreset,
+                saveEnabled = !state.isSaving && state.rawCroppedBitmap != null,
+                onOpenSaveDialog = {
+                    presetNameInput = ""
+                    showSavePresetDialog = true
+                },
+                onApplyCustomPreset = onApplyCustomPreset,
+                onDeleteCustomPreset = onDeleteCustomPreset
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -1978,71 +1708,15 @@ fun EnhanceScreen(
     }
 
     if (showSavePresetDialog) {
-        val summary = formatEnhancePresetSummary(
-            filter = state.filter,
-            brightness = state.brightness,
-            contrast = state.contrast,
-            shadowCleanEnabled = state.shadowCleanEnabled,
-            shadowStrength = state.shadowStrength,
-            thresholdBias = state.thresholdBias
-        )
-        AlertDialog(
-            onDismissRequest = { showSavePresetDialog = false },
-            containerColor = StudioSurfaceDark,
-            titleContentColor = Color.White,
-            textContentColor = Color.White.copy(alpha = 0.85f),
-            title = { Text("Özel Ön Ayar Kaydet") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        color = ScannerLaserCyan.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.35f)),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ScannerLaserCyan,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = presetNameInput,
-                        onValueChange = { if (it.length <= 24) presetNameInput = it },
-                        label = { Text("Ön ayar adı") },
-                        placeholder = { Text("Örn. Fiş Yüksek Kontrast") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("enhance_preset_name_input")
-                    )
-                }
+        EnhanceSaveCustomPresetDialog(
+            state = state,
+            presetNameInput = presetNameInput,
+            onPresetNameChange = { presetNameInput = it },
+            onConfirmSave = { trimmed ->
+                onSaveCustomPreset(trimmed)
+                showSavePresetDialog = false
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = presetNameInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onSaveCustomPreset(trimmed)
-                            showSavePresetDialog = false
-                        }
-                    },
-                    enabled = presetNameInput.trim().isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ScannerLaserCyan,
-                        contentColor = OnOpticalTealDark
-                    ),
-                    modifier = Modifier.testTag("enhance_preset_confirm_save_button")
-                ) {
-                    Text("Kaydet", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSavePresetDialog = false }) {
-                    Text("Vazgeç", color = Color.White.copy(alpha = 0.8f))
-                }
-            }
+            onDismiss = { showSavePresetDialog = false }
         )
     }
 }

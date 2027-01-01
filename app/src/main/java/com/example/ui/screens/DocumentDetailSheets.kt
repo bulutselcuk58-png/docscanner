@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -855,6 +856,7 @@ internal fun DocumentQuickShareSheet(
                 val icon = when (preset) {
                     QuickSharePreset.WHATSAPP -> Icons.Rounded.Share
                     QuickSharePreset.EMAIL -> Icons.Rounded.Description
+                    QuickSharePreset.ARCHIVE -> Icons.AutoMirrored.Rounded.MenuBook
                     QuickSharePreset.PRINT -> Icons.Rounded.Print
                     QuickSharePreset.ECO_TWO_UP -> Icons.Rounded.GridView
                 }

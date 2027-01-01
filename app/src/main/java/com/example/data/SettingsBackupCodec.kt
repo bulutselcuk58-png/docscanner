@@ -2,7 +2,10 @@ package com.example.data
 
 import android.content.Context
 import com.example.core.CrashGuard
+import com.example.scanner.CameraGridCustomization
 import com.example.scanner.CameraGridGuide
+import com.example.scanner.parseCameraGridCustomization
+import com.example.scanner.serializeCameraGridCustomization
 import com.example.scanner.DateFilter
 import com.example.scanner.DocumentCategory
 import com.example.scanner.ExternalShareMode
@@ -63,7 +66,10 @@ data class SettingsBackupPayload(
     val savedPdfProfiles: List<SavedPdfExportProfile> = emptyList(),
     val savedFilterPresets: List<SavedFilterPreset> = emptyList(),
     val cameraGridGuide: CameraGridGuide = CameraGridGuide.THIRDS,
-    val cameraSpiritLevelEnabled: Boolean = true
+    val cameraGridCustomization: CameraGridCustomization = CameraGridCustomization(),
+    val cameraSpiritLevelEnabled: Boolean = true,
+    val cameraTimerSeconds: Int = 0,
+    val categoryDefaultFilters: Map<DocumentCategory, ScanFilter> = emptyMap()
 ) {
     companion object {
         fun fromAppSettings(
@@ -105,7 +111,10 @@ data class SettingsBackupPayload(
             savedPdfProfiles = settings.savedPdfProfiles.take(12),
             savedFilterPresets = settings.savedFilterPresets.take(12),
             cameraGridGuide = settings.cameraGridGuide,
-            cameraSpiritLevelEnabled = settings.cameraSpiritLevelEnabled
+            cameraGridCustomization = settings.cameraGridCustomization.sanitized(),
+            cameraSpiritLevelEnabled = settings.cameraSpiritLevelEnabled,
+            cameraTimerSeconds = sanitizeCameraTimerSeconds(settings.cameraTimerSeconds),
+            categoryDefaultFilters = settings.categoryDefaultFilters.filterKeys { it != DocumentCategory.ALL }
         )
     }
 }
@@ -117,8 +126,17 @@ fun formatSettingsBackupPreviewSummary(payload: SettingsBackupPayload): List<Str
     lines.add("Belge düzeni: $layoutLabel")
     lines.add("Dış paylaşım modu: ${payload.externalShareMode.label}")
     lines.add("Varsayılan filtre / kalite: ${payload.defaultFilter.label} • ${payload.scanQuality.label}")
+    if (payload.categoryDefaultFilters.isNotEmpty()) {
+        lines.add("Kategori filtre kuralları: ${payload.categoryDefaultFilters.size} adet")
+    }
     lines.add("Varsayılan OCR motoru: ${payload.defaultOcrEngine.label}")
     lines.add("Düşük ışık filtre önerisi: ${if (payload.lowLightSuggestionsEnabled) "Açık" else "Kapalı"}")
+    if (payload.cameraTimerSeconds > 0) {
+        lines.add("Kamera zamanlayıcısı: ${payload.cameraTimerSeconds} sn")
+    }
+    if (payload.cameraGridGuide.isEnabled) {
+        lines.add("Izgara stili: ${payload.cameraGridGuide.label} (${payload.cameraGridCustomization.summaryLabel()})")
+    }
     lines.add("PDF sayfa / sıkıştırma: ${payload.pdfPageSize.label} • ${payload.pdfCompression.label}")
     lines.add("Adlandırma şablonu: ${payload.namingTemplate.label} (${payload.namingPrefix.ifBlank { "Belge" }})")
     lines.add("Çöp kutusu saklama: ${payload.trashRetentionDays} gün")
@@ -158,9 +176,12 @@ fun encodeSettingsBackup(payload: SettingsBackupPayload): String {
     appendStringField(sb, "defaultOcrEngine", payload.defaultOcrEngine.key, comma = true)
     appendField(sb, "lowLightSuggestionsEnabled", payload.lowLightSuggestionsEnabled.toString(), comma = true)
     appendStringField(sb, "cameraGridGuide", payload.cameraGridGuide.name, comma = true)
+    appendStringField(sb, "cameraGridCustomization", serializeCameraGridCustomization(payload.cameraGridCustomization), comma = true)
     appendField(sb, "cameraSpiritLevelEnabled", payload.cameraSpiritLevelEnabled.toString(), comma = true)
+    appendField(sb, "cameraTimerSeconds", sanitizeCameraTimerSeconds(payload.cameraTimerSeconds).toString(), comma = true)
     appendField(sb, "autoClassifyAndRouteOnCapture", payload.autoClassifyAndRouteOnCapture.toString(), comma = true)
     appendStringField(sb, "defaultFilter", payload.defaultFilter.name, comma = true)
+    appendStringField(sb, "categoryDefaultFilters", serializeCategoryDefaultFilters(payload.categoryDefaultFilters), comma = true)
     appendStringField(sb, "scanQuality", payload.scanQuality.name, comma = true)
     appendStringField(sb, "pdfPageSize", payload.pdfPageSize.name, comma = true)
     appendStringField(sb, "pdfCompression", payload.pdfCompression.name, comma = true)
@@ -424,7 +445,10 @@ fun decodeSettingsBackup(raw: String, context: Context? = null): Result<Settings
             savedPdfProfiles = profiles,
             savedFilterPresets = filterPresets,
             cameraGridGuide = enumOrDefault(root["cameraGridGuide"] as? String, CameraGridGuide.THIRDS),
-            cameraSpiritLevelEnabled = root["cameraSpiritLevelEnabled"] as? Boolean ?: true
+            cameraGridCustomization = parseCameraGridCustomization(root["cameraGridCustomization"] as? String),
+            cameraSpiritLevelEnabled = root["cameraSpiritLevelEnabled"] as? Boolean ?: true,
+            cameraTimerSeconds = sanitizeCameraTimerSeconds((root["cameraTimerSeconds"] as? Number)?.toInt() ?: 0),
+            categoryDefaultFilters = parseCategoryDefaultFilters(root["categoryDefaultFilters"] as? String)
         )
     }.onFailure { err ->
         if (context != null && err !is IllegalArgumentException) {

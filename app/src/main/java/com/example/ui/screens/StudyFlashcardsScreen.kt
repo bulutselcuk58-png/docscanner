@@ -106,7 +106,11 @@ import com.example.data.DocumentWithPages
 import com.example.scanner.QuizAttemptRecord
 import com.example.scanner.StudyQuizQuestion
 import com.example.ui.components.StudyCardFilterMode
+import com.example.ui.components.StudyFlashcardSessionSummaryCard
+import com.example.ui.components.StudyFlashcardsActionControlsRow
+import com.example.ui.components.buildFlashcardDeckOrder
 import com.example.ui.components.computeFlashcardProgressStats
+import com.example.ui.components.computeFlashcardSessionSummary
 import com.example.ui.components.filterFlashcardIndices
 import com.example.viewmodel.StudyPackUiState
 import kotlinx.coroutines.delay
@@ -159,6 +163,10 @@ fun StudyFlashcardsScreen(
     var examSavedForPack by remember(state.pack) { mutableStateOf(false) }
     var cardIndex by remember(state.pack) { mutableIntStateOf(0) }
     var cardFilterMode by remember(state.pack) { mutableStateOf(StudyCardFilterMode.ALL) }
+    var isDeckShuffled by remember(state.pack) { mutableStateOf(false) }
+    var deckShuffleSeed by remember(state.pack) { mutableIntStateOf(1) }
+    var showSessionSummary by remember(state.pack) { mutableStateOf(false) }
+    var showResetMasteryDialog by remember { mutableStateOf(false) }
     var isFlipped by remember(state.pack, cardIndex) { mutableStateOf(false) }
     val selectedAnswers = remember(state.pack) { mutableStateMapOf<Int, Int>() }
     val cardMastery = remember(state.pack) { mutableStateMapOf<Int, Boolean>() } // true = Bildim, false = Zorlandım
@@ -549,7 +557,14 @@ fun StudyFlashcardsScreen(
 
                 if (activeTab == 0 && pack.flashcards.isNotEmpty()) {
                     val masteryStats = computeFlashcardProgressStats(pack.flashcards.size, cardMastery)
-                    val filteredCardIndices = filterFlashcardIndices(pack.flashcards.size, cardMastery, cardFilterMode)
+                    val sessionSummary = computeFlashcardSessionSummary(pack.flashcards.size, cardMastery)
+                    val filteredCardIndices = buildFlashcardDeckOrder(
+                        totalCount = pack.flashcards.size,
+                        masteryMap = cardMastery,
+                        mode = cardFilterMode,
+                        isShuffled = isDeckShuffled,
+                        shuffleSeed = deckShuffleSeed
+                    )
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             FlowRow(
@@ -566,7 +581,14 @@ fun StudyFlashcardsScreen(
                                         selected = cardFilterMode == mode,
                                         onClick = {
                                             cardFilterMode = mode
-                                            val nextIndices = filterFlashcardIndices(pack.flashcards.size, cardMastery, mode)
+                                            showSessionSummary = false
+                                            val nextIndices = buildFlashcardDeckOrder(
+                                                totalCount = pack.flashcards.size,
+                                                masteryMap = cardMastery,
+                                                mode = mode,
+                                                isShuffled = isDeckShuffled,
+                                                shuffleSeed = deckShuffleSeed
+                                            )
                                             if (nextIndices.isNotEmpty() && cardIndex !in nextIndices) {
                                                 cardIndex = nextIndices.first()
                                                 isFlipped = false
@@ -576,6 +598,68 @@ fun StudyFlashcardsScreen(
                                         modifier = Modifier.testTag("study_card_filter_${mode.name.lowercase()}")
                                     )
                                 }
+                            }
+
+                            StudyFlashcardsActionControlsRow(
+                                isShuffled = isDeckShuffled,
+                                hasMasteryProgress = cardMastery.isNotEmpty(),
+                                onToggleShuffle = {
+                                    if (!isDeckShuffled) {
+                                        isDeckShuffled = true
+                                        deckShuffleSeed += 1
+                                    } else {
+                                        isDeckShuffled = false
+                                    }
+                                    val nextOrder = buildFlashcardDeckOrder(
+                                        totalCount = pack.flashcards.size,
+                                        masteryMap = cardMastery,
+                                        mode = cardFilterMode,
+                                        isShuffled = isDeckShuffled,
+                                        shuffleSeed = deckShuffleSeed
+                                    )
+                                    if (nextOrder.isNotEmpty()) {
+                                        cardIndex = nextOrder.first()
+                                        isFlipped = false
+                                    }
+                                    showSessionSummary = false
+                                },
+                                onRequestResetProgress = { showResetMasteryDialog = true }
+                            )
+
+                            if (showSessionSummary || (sessionSummary.isComplete && cardFilterMode == StudyCardFilterMode.ALL && filteredCardIndices.isNotEmpty() && filteredCardIndices.last() == cardIndex && isFlipped)) {
+                                StudyFlashcardSessionSummaryCard(
+                                    summary = sessionSummary,
+                                    onRetryHardCards = {
+                                        showSessionSummary = false
+                                        cardFilterMode = StudyCardFilterMode.HARD_ONLY
+                                        val hardOrder = buildFlashcardDeckOrder(
+                                            totalCount = pack.flashcards.size,
+                                            masteryMap = cardMastery,
+                                            mode = StudyCardFilterMode.HARD_ONLY,
+                                            isShuffled = isDeckShuffled,
+                                            shuffleSeed = deckShuffleSeed
+                                        )
+                                        if (hardOrder.isNotEmpty()) {
+                                            cardIndex = hardOrder.first()
+                                            isFlipped = false
+                                        }
+                                    },
+                                    onRestartDeck = {
+                                        showSessionSummary = false
+                                        cardFilterMode = StudyCardFilterMode.ALL
+                                        val restartOrder = buildFlashcardDeckOrder(
+                                            totalCount = pack.flashcards.size,
+                                            masteryMap = cardMastery,
+                                            mode = StudyCardFilterMode.ALL,
+                                            isShuffled = isDeckShuffled,
+                                            shuffleSeed = deckShuffleSeed
+                                        )
+                                        if (restartOrder.isNotEmpty()) {
+                                            cardIndex = restartOrder.first()
+                                            isFlipped = false
+                                        }
+                                    }
+                                )
                             }
 
                             if (filteredCardIndices.isEmpty()) {
@@ -771,6 +855,7 @@ fun StudyFlashcardsScreen(
                                                 cardIndex = filteredCardIndices[posInFiltered + 1]
                                                 isFlipped = false
                                             } else {
+                                                showSessionSummary = true
                                                 cardIndex = filteredCardIndices.first()
                                                 isFlipped = false
                                             }
@@ -781,7 +866,7 @@ fun StudyFlashcardsScreen(
                                             .height(48.dp)
                                             .testTag("study_next_card_button")
                                     ) {
-                                        Text(if (posInFiltered < filteredCardIndices.lastIndex) "Sonraki" else "Başa Dön")
+                                        Text(if (posInFiltered < filteredCardIndices.lastIndex) "Sonraki" else "Oturumu Özetle")
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
                                     }
@@ -1295,6 +1380,40 @@ fun StudyFlashcardsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showNoteTextDialog = false }) {
+                    Text("Vazgeç")
+                }
+            }
+        )
+    }
+
+    if (showResetMasteryDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetMasteryDialog = false },
+            title = { Text("İlerlemeyi Sıfırla") },
+            text = {
+                Text("Bu destedeki tüm \"Bildim\" ve \"Zorlandım\" işaretleri temizlenecek ve ilk karta dönülecek. Devam edilsin mi?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        cardMastery.clear()
+                        cardFilterMode = StudyCardFilterMode.ALL
+                        cardIndex = 0
+                        isFlipped = false
+                        showSessionSummary = false
+                        showResetMasteryDialog = false
+                        Toast.makeText(context, "Kart ilerlemesi sıfırlandı.", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("study_reset_progress_confirm_button")
+                ) {
+                    Text("Sıfırla", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showResetMasteryDialog = false },
+                    modifier = Modifier.testTag("study_reset_progress_cancel_button")
+                ) {
                     Text("Vazgeç")
                 }
             }

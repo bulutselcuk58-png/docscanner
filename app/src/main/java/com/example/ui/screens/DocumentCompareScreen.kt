@@ -49,6 +49,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -92,7 +93,10 @@ import com.example.data.DocumentWithPages
 import com.example.scanner.DiffChangeType
 import com.example.scanner.DiffImportance
 import com.example.scanner.DocumentDiffItem
+import com.example.ui.components.DocumentCompareChecklistBar
+import com.example.ui.components.diffItemStableKey
 import com.example.ui.components.filterDocumentDiffs
+import com.example.ui.components.formatDocumentDiffsAsMarkdown
 import com.example.ui.components.formatFilteredDiffsForCopy
 import com.example.viewmodel.DocumentCompareUiState
 import java.io.File
@@ -124,6 +128,8 @@ fun DocumentCompareScreen(
     var activeFilter by remember { mutableStateOf<DiffChangeType?>(null) }
     var activeImportance by remember { mutableStateOf<DiffImportance?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var reviewedDiffKeys by remember(state.result) { mutableStateOf(emptySet<String>()) }
+    var onlyUnreviewed by remember(state.result) { mutableStateOf(false) }
 
     val galleryLauncherA = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -134,13 +140,17 @@ fun DocumentCompareScreen(
     ) { uri -> if (uri != null) onPickGalleryB(uri) }
 
     val changes = state.result?.changes.orEmpty()
-    val filteredChanges = remember(changes, activeFilter, activeImportance, searchQuery) {
-        filterDocumentDiffs(
+    val reviewedCount = remember(changes, reviewedDiffKeys) {
+        changes.count { diffItemStableKey(it) in reviewedDiffKeys }
+    }
+    val filteredChanges = remember(changes, activeFilter, activeImportance, searchQuery, reviewedDiffKeys, onlyUnreviewed) {
+        val base = filterDocumentDiffs(
             changes = changes,
             activeFilter = activeFilter,
             activeImportance = activeImportance,
             query = searchQuery
         )
+        if (onlyUnreviewed) base.filter { diffItemStableKey(it) !in reviewedDiffKeys } else base
     }
 
     Scaffold(
@@ -497,6 +507,33 @@ fun DocumentCompareScreen(
                         }
                     }
 
+                    item {
+                        DocumentCompareChecklistBar(
+                            totalCount = changes.size,
+                            reviewedCount = reviewedCount,
+                            onlyUnreviewedActive = onlyUnreviewed,
+                            onToggleOnlyUnreviewed = { onlyUnreviewed = !onlyUnreviewed },
+                            onCopyMarkdown = {
+                                val md = formatDocumentDiffsAsMarkdown(
+                                    docATitle = state.docATitle,
+                                    docBTitle = state.docBTitle,
+                                    changes = changes,
+                                    reviewedKeys = reviewedDiffKeys
+                                )
+                                clipboardScope.launch {
+                                    safeCopyPlainText(
+                                        context = context,
+                                        clipboard = clipboard,
+                                        label = "Karşılaştırma Markdown",
+                                        text = md,
+                                        source = "Belge Karşılaştırma Markdown Kopyalama"
+                                    )
+                                }
+                                Toast.makeText(context, "Markdown kontrol listesi kopyalandı", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+
                     // Change Type Filter Row
                     item {
                         val modCount = changes.count { it.changeType == DiffChangeType.MODIFIED }
@@ -653,12 +690,13 @@ fun DocumentCompareScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (changes.isNotEmpty() && (activeFilter != null || activeImportance != null || searchQuery.isNotBlank())) {
+                                if (changes.isNotEmpty() && (activeFilter != null || activeImportance != null || searchQuery.isNotBlank() || onlyUnreviewed)) {
                                     TextButton(
                                         onClick = {
                                             activeFilter = null
                                             activeImportance = null
                                             searchQuery = ""
+                                            onlyUnreviewed = false
                                         }
                                     ) {
                                         Text("Filtreleri Temizle")
@@ -669,7 +707,20 @@ fun DocumentCompareScreen(
                     }
                 } else {
                     items(filteredChanges) { item ->
-                        DiffItemCard(item = item)
+                        val itemKey = diffItemStableKey(item)
+                        val isReviewed = itemKey in reviewedDiffKeys
+                        DiffItemCard(
+                            item = item,
+                            isReviewed = isReviewed,
+                            onToggleReviewed = {
+                                reviewedDiffKeys = if (isReviewed) {
+                                    reviewedDiffKeys - itemKey
+                                } else {
+                                    reviewedDiffKeys + itemKey
+                                }
+                            },
+                            checkboxTag = "compare_diff_reviewed_${changes.indexOf(item)}"
+                        )
                     }
                 }
             }
@@ -828,7 +879,12 @@ private fun CompareSlotCard(
 }
 
 @Composable
-private fun DiffItemCard(item: DocumentDiffItem) {
+private fun DiffItemCard(
+    item: DocumentDiffItem,
+    isReviewed: Boolean,
+    onToggleReviewed: () -> Unit,
+    checkboxTag: String
+) {
     val (typeColor, typeIcon) = when (item.changeType) {
         DiffChangeType.ADDED -> MaterialTheme.colorScheme.primary to Icons.Rounded.AddCircleOutline
         DiffChangeType.REMOVED -> MaterialTheme.colorScheme.error to Icons.Rounded.RemoveCircleOutline
@@ -842,10 +898,20 @@ private fun DiffItemCard(item: DocumentDiffItem) {
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isReviewed) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
         border = BorderStroke(
-            width = if (item.importance == DiffImportance.HIGH) 1.5.dp else 1.dp,
-            color = if (item.importance == DiffImportance.HIGH) typeColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+            width = if (item.importance == DiffImportance.HIGH && !isReviewed) 1.5.dp else 1.dp,
+            color = when {
+                isReviewed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                item.importance == DiffImportance.HIGH -> typeColor.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -856,8 +922,13 @@ private fun DiffItemCard(item: DocumentDiffItem) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Checkbox(
+                    checked = isReviewed,
+                    onCheckedChange = { onToggleReviewed() },
+                    modifier = Modifier.testTag(checkboxTag)
+                )
                 Icon(
                     imageVector = typeIcon,
                     contentDescription = item.changeType.label,

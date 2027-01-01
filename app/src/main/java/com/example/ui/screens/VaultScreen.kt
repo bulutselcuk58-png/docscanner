@@ -74,6 +74,8 @@ import com.example.scanner.AutoLockTimeout
 import com.example.scanner.DocumentCategory
 import com.example.security.VaultSecurityManager
 import com.example.ui.components.SecureScreenEffect
+import com.example.ui.components.VaultSecurityCoverageStrip
+import com.example.ui.components.computeVaultSecurityCoverageStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -114,6 +116,7 @@ fun VaultScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(DocumentCategory.ALL) }
     var sortOrder by remember { mutableStateOf(VaultSortOrder.NEWEST) }
+    var onlyMissingOcr by remember { mutableStateOf(false) }
     var showAutoLockDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -137,12 +140,17 @@ fun VaultScreen(
         listOf(DocumentCategory.ALL) + cats
     }
 
-    val filteredDocuments = remember(lockedDocuments, searchQuery, selectedCategory, sortOrder) {
+    val vaultCoverageStats = remember(lockedDocuments) {
+        computeVaultSecurityCoverageStats(lockedDocuments)
+    }
+
+    val filteredDocuments = remember(lockedDocuments, searchQuery, selectedCategory, sortOrder, onlyMissingOcr) {
         val q = searchQuery.trim().lowercase(trLocale)
         val filtered = lockedDocuments.filter { doc ->
             val docCat = DocumentCategory.fromKey(doc.document.categoryKey)
             val catOk = selectedCategory == DocumentCategory.ALL || docCat == selectedCategory
             if (!catOk) return@filter false
+            if (onlyMissingOcr && doc.document.extractedText.isNotBlank()) return@filter false
             if (q.isEmpty()) return@filter true
             doc.document.title.lowercase(trLocale).contains(q) ||
                 docCat.label.lowercase(trLocale).contains(q) ||
@@ -251,6 +259,16 @@ fun VaultScreen(
             }
 
             if (lockedDocuments.isNotEmpty()) {
+                VaultSecurityCoverageStrip(
+                    stats = vaultCoverageStats,
+                    onlyMissingOcr = onlyMissingOcr,
+                    onToggleOnlyMissingOcr = {
+                        onUserInteraction()
+                        onlyMissingOcr = !onlyMissingOcr
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = {

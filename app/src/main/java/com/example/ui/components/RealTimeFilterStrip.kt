@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -146,13 +147,37 @@ data class FilterUndoSnapshot(
 fun quickRealTimeFilters(): List<ScanFilter> = listOf(
     ScanFilter.ORIGINAL,
     ScanFilter.MAGIC_COLOR,
+    ScanFilter.INK_POP,
     ScanFilter.BW_MAGIC_COLOR,
     ScanFilter.GRAY,
     ScanFilter.GRAY_THRESHOLD,
     ScanFilter.BW,
     ScanFilter.BW_HIGH_CONTRAST,
+    ScanFilter.BW_OTSU,
+    ScanFilter.WOLF_BW,
+    ScanFilter.WHITEBOARD,
+    ScanFilter.OCR_ULTRA,
+    ScanFilter.ECO_PRINT,
+    ScanFilter.SEPIA_ARCHIVE,
+    ScanFilter.LOW_LIGHT_ADAPTIVE,
+    ScanFilter.NIGHT_ENHANCE,
+    ScanFilter.BRIGHTEN,
     ScanFilter.VIVID
 )
+
+/**
+ * Filters [availableFilters] according to [category] while preserving order.
+ * Returns [availableFilters] untouched for [ScanFilterCategory.ALL].
+ */
+fun filterQuickStripByCategory(
+    availableFilters: List<ScanFilter>,
+    category: ScanFilterCategory
+): List<ScanFilter> {
+    if (category == ScanFilterCategory.ALL) return availableFilters
+    val allowed = filtersForCategory(category).toSet()
+    val filtered = availableFilters.filter { it in allowed }
+    return filtered.ifEmpty { availableFilters }
+}
 
 /**
  * Returns whether committing a quick real-time filter should automatically enable
@@ -160,9 +185,16 @@ fun quickRealTimeFilters(): List<ScanFilter> = listOf(
  */
 fun shouldEnableShadowCleanupForQuickFilter(filter: ScanFilter): Boolean = when (filter) {
     ScanFilter.MAGIC_COLOR,
+    ScanFilter.INK_POP,
     ScanFilter.BW_MAGIC_COLOR,
     ScanFilter.GRAY_THRESHOLD,
-    ScanFilter.LOW_LIGHT_ADAPTIVE -> true
+    ScanFilter.BW_OTSU,
+    ScanFilter.WOLF_BW,
+    ScanFilter.LOW_LIGHT_ADAPTIVE,
+    ScanFilter.WHITEBOARD,
+    ScanFilter.OCR_ULTRA,
+    ScanFilter.ECO_PRINT,
+    ScanFilter.SEPIA_ARCHIVE -> true
     else -> false
 }
 
@@ -271,6 +303,14 @@ fun buildScanFilterMatrixValues(filter: ScanFilter): FloatArray? = when (filter)
         buildSaturationMatrix(0f),
         buildContrastBrightnessMatrix(contrast = 4.40f, brightnessOffset = 28f)
     )
+    ScanFilter.BW_OTSU -> combineColorMatrixValues(
+        buildSaturationMatrix(0f),
+        buildContrastBrightnessMatrix(contrast = 4.85f, brightnessOffset = 20f)
+    )
+    ScanFilter.WOLF_BW -> combineColorMatrixValues(
+        buildSaturationMatrix(0f),
+        buildContrastBrightnessMatrix(contrast = 3.85f, brightnessOffset = 30f)
+    )
     ScanFilter.LOW_LIGHT_ADAPTIVE -> combineColorMatrixValues(
         buildSaturationMatrix(0f),
         buildContrastBrightnessMatrix(contrast = 2.65f, brightnessOffset = 34f)
@@ -282,6 +322,31 @@ fun buildScanFilterMatrixValues(filter: ScanFilter): FloatArray? = when (filter)
     ScanFilter.BRIGHTEN -> combineColorMatrixValues(
         buildSaturationMatrix(1.05f),
         buildContrastBrightnessMatrix(contrast = 1.15f, brightnessOffset = 30f)
+    )
+    ScanFilter.WHITEBOARD -> combineColorMatrixValues(
+        buildSaturationMatrix(1.42f),
+        buildContrastBrightnessMatrix(contrast = 1.45f, brightnessOffset = 28f)
+    )
+    ScanFilter.OCR_ULTRA -> combineColorMatrixValues(
+        buildSaturationMatrix(0f),
+        buildContrastBrightnessMatrix(contrast = 4.65f, brightnessOffset = 32f)
+    )
+    ScanFilter.ECO_PRINT -> combineColorMatrixValues(
+        buildSaturationMatrix(0f),
+        buildContrastBrightnessMatrix(contrast = 2.40f, brightnessOffset = 46f)
+    )
+    ScanFilter.INK_POP -> combineColorMatrixValues(
+        buildSaturationMatrix(1.48f),
+        buildContrastBrightnessMatrix(contrast = 1.68f, brightnessOffset = 14f)
+    )
+    ScanFilter.SEPIA_ARCHIVE -> combineColorMatrixValues(
+        buildContrastBrightnessMatrix(contrast = 1.32f, brightnessOffset = 10f),
+        floatArrayOf(
+            0.393f, 0.769f, 0.189f, 0f, 12f,
+            0.349f, 0.686f, 0.168f, 0f, 6f,
+            0.272f, 0.534f, 0.131f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        )
     )
 }
 
@@ -346,14 +411,21 @@ fun buildLiveSliderDeltaColorFilter(
 }
 
 fun scanFilterDisplayIcon(filter: ScanFilter): ImageVector = when (filter) {
-    ScanFilter.ORIGINAL -> Icons.Rounded.Palette
-    ScanFilter.MAGIC_COLOR -> Icons.Rounded.AutoAwesome
+    ScanFilter.ORIGINAL,
+    ScanFilter.SEPIA_ARCHIVE -> Icons.Rounded.Palette
+    ScanFilter.MAGIC_COLOR,
+    ScanFilter.WHITEBOARD -> Icons.Rounded.AutoAwesome
     ScanFilter.BW_MAGIC_COLOR,
     ScanFilter.BW,
     ScanFilter.BW_HIGH_CONTRAST,
+    ScanFilter.BW_OTSU,
+    ScanFilter.WOLF_BW,
     ScanFilter.LOW_LIGHT_ADAPTIVE -> Icons.Rounded.FilterBAndW
+    ScanFilter.OCR_ULTRA -> Icons.Rounded.TextFields
     ScanFilter.GRAY,
     ScanFilter.GRAY_THRESHOLD -> Icons.Rounded.Gradient
+    ScanFilter.ECO_PRINT,
+    ScanFilter.INK_POP,
     ScanFilter.VIVID,
     ScanFilter.AUTO,
     ScanFilter.NIGHT_ENHANCE,
@@ -398,6 +470,10 @@ fun RealTimeFilterStrip(
 ) {
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(ScanFilterCategory.ALL) }
+    val visibleFilters = remember(filters, selectedCategory) {
+        filterQuickStripByCategory(filters, selectedCategory)
+    }
     val containerColor = if (darkHud) {
         ScannerHudSurface.copy(alpha = 0.88f)
     } else {
@@ -668,12 +744,50 @@ fun RealTimeFilterStrip(
         }
 
         LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_category_row")
+        ) {
+            items(ScanFilterCategory.entries, key = { it.name }) { category ->
+                val active = category == selectedCategory
+                Surface(
+                    onClick = { selectedCategory = category },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (active) chipSelectedBg else Color.Transparent,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (active) chipSelectedBorder else chipUnselectedBorder.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("${testTagPrefix}_category_${category.name.lowercase()}")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = category.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) chipSelectedContent else chipUnselectedContent.copy(alpha = 0.85f),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(filters, key = { it.name }) { filter ->
+            items(visibleFilters, key = { it.name }) { filter ->
                 val isSelected = filter == selectedFilter
                 val chipColorFilter = remember(filter) {
                     buildScanFilterColorFilter(filter)

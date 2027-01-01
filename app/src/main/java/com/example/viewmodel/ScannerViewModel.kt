@@ -21,6 +21,7 @@ import com.example.backup.friendlyFirestoreErrorMessage
 import com.example.backup.handleFirestoreError
 import com.example.backup.onGoogleSignInClicked
 import com.example.backup.signOutFromFirebase
+import com.example.core.NetworkConnectivityMonitor
 import com.example.data.AppDatabase
 import com.example.data.AppSettings
 import com.example.data.DocumentChecklistStore
@@ -36,7 +37,10 @@ import com.example.data.SignatureEntity
 import com.example.data.mergeSinglePageOcrText
 import com.example.data.toQuad
 import com.example.reminders.ReminderScheduler
+import com.example.ui.components.BatchBundleProgressState
+import com.example.ui.components.buildBatchBundleDefaultTitle
 import com.example.ui.components.findMissingPagesForCleanup
+import com.example.ui.components.reorderPendingPages
 import com.example.security.VaultSecurityManager
 import com.example.scanner.AiAudioSummaryOutcome
 import com.example.scanner.AiAudioSummaryResult
@@ -105,6 +109,10 @@ import com.example.scanner.InventoryStore
 import com.example.scanner.MeetingAudioRecorder
 import com.example.scanner.MeetingMinutesPdfExporter
 import com.example.scanner.MeetingRecordsStore
+import com.example.scanner.OfflineAiEngine
+import com.example.scanner.OfflineAiJobQueue
+import com.example.scanner.OfflineAiJobType
+import com.example.scanner.OfflineAiQueueWorker
 import com.example.scanner.OfficialLetterPdfExporter
 import com.example.scanner.OpenMeetingTasksPdfExporter
 import com.example.scanner.PageBookmarkStore
@@ -668,9 +676,42 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     private var lastBackgroundedAtMs: Long = 0L
     private var lastVaultActivityMs: Long = 0L
 
+    private val _isOnline = MutableStateFlow(NetworkConnectivityMonitor.isCurrentlyOnline(getApplication()))
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val _offlineAiPendingCount = MutableStateFlow(0)
+    val offlineAiPendingCount: StateFlow<Int> = _offlineAiPendingCount.asStateFlow()
+
+    fun syncOfflineAiQueueNow() {
+        val app = getApplication<Application>()
+        val pending = OfflineAiJobQueue.pendingCount(app)
+        _offlineAiPendingCount.value = pending
+        if (pending > 0) {
+            OfflineAiQueueWorker.schedule(app)
+            _toastMessage.tryEmit("$pending bekleyen YZ analizi kuyruğa alındı.")
+        }
+    }
+
     init {
         runCatching { getFirebaseAuth() }
             .onFailure { CrashGuard.recordException(getApplication(), "Firebase Başlatma", it) }
+        safeLaunch(source = "Ağ İzleyici") {
+            val app = getApplication<Application>()
+            _offlineAiPendingCount.value = withContext(Dispatchers.IO) {
+                OfflineAiJobQueue.pendingCount(app)
+            }
+            NetworkConnectivityMonitor.observeIsOnline(app).collect { online ->
+                val wasOffline = !_isOnline.value
+                _isOnline.value = online
+                val pending = withContext(Dispatchers.IO) {
+                    OfflineAiJobQueue.pendingCount(app)
+                }
+                _offlineAiPendingCount.value = pending
+                if (online && pending > 0 && wasOffline) {
+                    OfflineAiQueueWorker.schedule(app)
+                }
+            }
+        }
         safeLaunch(source = "Başlangıç Temizliği") {
             val loaded = settingsPrefs.settings.first()
             val retentionDays = loaded.trashRetentionDays
@@ -843,6 +884,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     private val _cameraRetakeIndex = MutableStateFlow<Int?>(null)
     val cameraRetakeIndex: StateFlow<Int?> = _cameraRetakeIndex.asStateFlow()
+
+    private val _batchBundleProgress = MutableStateFlow(BatchBundleProgressState())
+    val batchBundleProgress: StateFlow<BatchBundleProgressState> = _batchBundleProgress.asStateFlow()
 
     private var appendTargetDocumentId: Long? = null
     private var editingExistingPageId: Long? = null
@@ -1768,10 +1812,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     fun movePendingPageInCamera(fromIndex: Int, toIndex: Int) {
         val current = _pendingPages.value
-        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
-        val updated = current.toMutableList()
-        val moved = updated.removeAt(fromIndex)
-        updated.add(toIndex, moved)
+        val updated = reorderPendingPages(current, fromIndex, toIndex)
+        if (updated === current) return
         _pendingPages.value = updated
         _activePendingIndex.value = toIndex
         val retakeIdx = _cameraRetakeIndex.value
@@ -1782,6 +1824,183 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 fromIndex < retakeIdx && toIndex >= retakeIdx -> retakeIdx - 1
                 fromIndex > retakeIdx && toIndex <= retakeIdx -> retakeIdx + 1
                 else -> retakeIdx
+            }
+        }
+    }
+
+    fun clearPendingPagesInCamera() {
+        if (_batchBundleProgress.value.isBundling) return
+        _pendingPages.value = emptyList()
+        _activePendingIndex.value = 0
+        _cameraRetakeIndex.value = null
+        _idFrontCaptured.value = false
+        _toastMessage.tryEmit("Toplu tarama kuyruğu temizlendi")
+    }
+
+    fun bundlePendingBatchPagesToPdf(
+        title: String,
+        autoFixPerspectiveAndShadows: Boolean,
+        shareImmediately: Boolean,
+        onSaved: (documentId: Long, openPdfSheet: Boolean) -> Unit
+    ) {
+        if (_batchBundleProgress.value.isBundling) return
+        val pagesSnapshot = _pendingPages.value
+        if (pagesSnapshot.isEmpty()) return
+
+        safeLaunch(
+            source = "Toplu PDF Paketleme",
+            userErrorMessage = "Sayfalar tek PDF olarak paketlenirken bir sorun oluştu."
+        ) {
+            _batchBundleProgress.value = BatchBundleProgressState(
+                isBundling = true,
+                processedPages = 0,
+                totalPages = pagesSnapshot.size
+            )
+            try {
+                val context = getApplication<Application>()
+                val scansDir = DocumentImageProcessor.getScansDir(context)
+                val quality = settings.value.scanQuality
+                val resolvedTitle = buildBatchBundleDefaultTitle(
+                    baseTitle = title.ifBlank { generateDefaultTitle(DocumentCategory.OTHER) },
+                    pageCount = pagesSnapshot.size
+                )
+
+                val savedResult = withContext(Dispatchers.IO) {
+                    val inputs = mutableListOf<SavedPageInput>()
+                    pagesSnapshot.forEachIndexed { idx, pendingPage ->
+                        _batchBundleProgress.value = BatchBundleProgressState(
+                            isBundling = true,
+                            processedPages = idx + 1,
+                            totalPages = pagesSnapshot.size
+                        )
+                        val baseBitmap = DocumentImageProcessor.loadBitmapFromFile(
+                            pendingPage.originalPath,
+                            quality.maxDimPx
+                        ) ?: return@forEachIndexed
+                        val rotatedBitmap = if (pendingPage.rotationDegrees != 0) {
+                            DocumentImageProcessor.rotateBitmap(baseBitmap, pendingPage.rotationDegrees)
+                        } else {
+                            baseBitmap
+                        }
+                        val warpedBitmap = DocumentImageProcessor.warpPerspective(
+                            rotatedBitmap,
+                            pendingPage.quad,
+                            quality.maxDimPx
+                        )
+                        val shouldFix = autoFixPerspectiveAndShadows || pendingPage.autoDeskewOnWarp
+                        val fixedBitmap = if (shouldFix) {
+                            DocumentImageProcessor.oneTapFixPerspectiveAndShadows(warpedBitmap)
+                        } else {
+                            warpedBitmap
+                        }
+                        val straightenedBitmap = DocumentImageProcessor.applyManualTiltAndShear(
+                            fixedBitmap,
+                            pendingPage.fineTiltDegrees,
+                            pendingPage.fineShearX
+                        )
+                        val filteredBitmap = DocumentImageProcessor.applyFilter(
+                            straightenedBitmap,
+                            pendingPage.filter,
+                            pendingPage.brightness,
+                            pendingPage.contrast,
+                            cleanShadows = pendingPage.shadowCleanEnabled || autoFixPerspectiveAndShadows,
+                            shadowStrength = pendingPage.shadowStrength,
+                            thresholdBias = pendingPage.thresholdBias
+                        )
+                        val processedFile = DocumentImageProcessor.saveBitmapAsJpeg(
+                            filteredBitmap,
+                            scansDir,
+                            prefix = "page",
+                            quality = quality.jpegQuality
+                        )
+                        val srcOrig = File(pendingPage.originalPath)
+                        val permOrig = if (srcOrig.exists()) {
+                            val dest = File(scansDir, "orig_${UUID.randomUUID()}.jpg")
+                            srcOrig.copyTo(dest, overwrite = true)
+                            dest.absolutePath
+                        } else {
+                            processedFile.absolutePath
+                        }
+
+                        if (!filteredBitmap.isRecycled) filteredBitmap.recycle()
+                        if (straightenedBitmap !== fixedBitmap && !straightenedBitmap.isRecycled) straightenedBitmap.recycle()
+                        if (fixedBitmap !== warpedBitmap && !fixedBitmap.isRecycled) fixedBitmap.recycle()
+                        if (!warpedBitmap.isRecycled) warpedBitmap.recycle()
+                        if (rotatedBitmap !== baseBitmap && !rotatedBitmap.isRecycled) rotatedBitmap.recycle()
+                        if (!baseBitmap.isRecycled) baseBitmap.recycle()
+
+                        inputs.add(
+                            SavedPageInput(
+                                originalPath = permOrig,
+                                processedPath = processedFile.absolutePath,
+                                quad = pendingPage.quad,
+                                rotationDegrees = pendingPage.rotationDegrees,
+                                filter = pendingPage.filter,
+                                brightness = pendingPage.brightness,
+                                contrast = pendingPage.contrast,
+                                aiDetected = pendingPage.aiDetected
+                            )
+                        )
+                    }
+
+                    if (inputs.isEmpty()) {
+                        return@withContext null
+                    }
+
+                    val appendTarget = appendTargetDocumentId
+                    val docId = if (appendTarget != null) {
+                        repository.appendPagesToDocument(appendTarget, inputs)
+                        appendTarget
+                    } else {
+                        val activePreset = _activeWorkflowPreset.value
+                        val targetFolderId = activePreset?.targetFolderId ?: _selectedFolderId.value
+                        val createdId = repository.createDocumentWithPages(
+                            title = resolvedTitle,
+                            category = DocumentCategory.OTHER,
+                            pages = inputs,
+                            folderId = targetFolderId,
+                            tags = emptyList()
+                        )
+                        val presetStatus = activePreset?.targetStatus ?: DocumentWorkflowStatus.NONE
+                        if (presetStatus != DocumentWorkflowStatus.NONE) {
+                            statusStore.setStatus(createdId, presetStatus)
+                        }
+                        createdId
+                    }
+                    docId to inputs.size
+                }
+
+                if (savedResult == null) {
+                    _toastMessage.tryEmit("İşlenecek geçerli sayfa bulunamadı")
+                    return@safeLaunch
+                }
+
+                val (savedDocId, savedCount) = savedResult
+                val allowAutoFolderAfterSave = _activeWorkflowPreset.value == null
+                _activeWorkflowPreset.value = null
+                clearPendingSession()
+                editingExistingPageId = null
+                editingExistingDocumentId = null
+                appendTargetDocumentId = null
+                refreshStorageStats()
+                refreshHomeWidget()
+                triggerAutoDriveBackupIfEnabled()
+                triggerAutoOcrAndTagAfterSave(
+                    docId = savedDocId,
+                    skipAiClassification = false,
+                    allowAutoFolderRoute = allowAutoFolderAfterSave
+                )
+
+                if (shareImmediately) {
+                    _toastMessage.tryEmit("$savedCount sayfa tek PDF olarak hazırlandı")
+                    onSaved(savedDocId, false)
+                    exportAndSharePdfById(savedDocId)
+                } else {
+                    _toastMessage.tryEmit("$savedCount sayfa kaydedildi • PDF ayarları açılıyor")
+                    onSaved(savedDocId, true)
+                }
+            } finally {
+                _batchBundleProgress.value = BatchBundleProgressState()
             }
         }
     }
@@ -1979,6 +2198,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
+    }
+
+    fun applyActiveQuadToAllPendingPages() {
+        val pages = _pendingPages.value
+        if (pages.size <= 1) return
+        val activeQuad = _cropState.value.quad.coerceInBounds()
+        val updated = pages.map { it.copy(quad = activeQuad) }
+        _pendingPages.value = updated
+        _toastMessage.tryEmit("Kırpma çerçevesi ${updated.size} sayfaya uygulandı")
     }
 
     fun snapAllPendingQuadsOnDevice() {
@@ -2436,7 +2664,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             val targetFilter = when {
                 editingExistingPageId != null && activePage.filter != ScanFilter.ORIGINAL -> activePage.filter
                 activePreset != null -> activePreset.defaultFilter
-                else -> ScanFilter.AUTO
+                else -> settings.value.defaultFilterFor(
+                    currentCrop.suggestedCategory ?: _enhanceState.value.documentCategory
+                )
             }
 
             val (resolvedQuad, rawDeskewed, preview) = withContext(Dispatchers.Default) {
@@ -3107,8 +3337,72 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         ) {
             _enhanceState.update { it.copy(isSuggestingMetadata = true) }
             try {
+                val context = getApplication<Application>()
                 val availableFolders = withContext(Dispatchers.IO) {
                     folders.value.ifEmpty { repository.getAllFoldersOnce() }
+                }
+                val runLocalOfflineClassification: suspend (Boolean) -> Unit = { showNetworkNote ->
+                    val ocrText = withContext(Dispatchers.Default) {
+                        when (val ocr = OnDeviceOcrEngine.extractText(bmp, context)) {
+                            is OnDeviceOcrOutcome.Success -> ocr.result.fullText
+                            is OnDeviceOcrOutcome.Error -> ""
+                        }
+                    }
+                    val local = OfflineAiEngine.classifyText(ocrText, titleSnapshotBefore)
+                    _enhanceState.update { cur ->
+                        val userEditedTitle = cur.documentTitle != titleSnapshotBefore &&
+                            !isGenericAutoTitle(cur.documentTitle, settings.value.namingPrefix)
+                        val mergedTags = mergeClassificationTags(
+                            kind = local.documentKind,
+                            category = local.category,
+                            detectedEntity = "",
+                            aiTags = local.tags,
+                            existingTags = cur.tags,
+                            maxTags = 6
+                        )
+                        val dest = computeEnhanceAutoDestination(
+                            category = local.category,
+                            kind = local.documentKind,
+                            aiMatchedFolderName = "",
+                            aiRecommendedFolderName = local.recommendedFolderName,
+                            availableFolders = availableFolders,
+                            hasExplicitFolder = cur.hasExplicitFolderSelection,
+                            explicitFolderId = cur.targetFolderId
+                        )
+                        val nextFolderId = when (dest) {
+                            is AutoFolderDestination.ExplicitOverride -> dest.folderId
+                            is AutoFolderDestination.ExistingFolder -> dest.folder.id
+                            else -> cur.targetFolderId.takeIf { cur.hasExplicitFolderSelection }
+                        }
+                        cur.copy(
+                            documentTitle = if (userEditedTitle) cur.documentTitle else local.suggestedTitle,
+                            documentCategory = local.category,
+                            tags = mergedTags,
+                            targetFolderId = nextFolderId,
+                            classificationLabel = "${local.documentKind.label} (Çevrimdışı)",
+                            classificationConfidence = local.confidence,
+                            classificationRationale = local.rationale,
+                            autoSuggestedFolderName = when (dest) {
+                                is AutoFolderDestination.ExistingFolder -> dest.folder.name
+                                is AutoFolderDestination.CreateFolder -> dest.folderName
+                                else -> null
+                            },
+                            autoSuggestedFolderWillCreate = dest is AutoFolderDestination.CreateFolder,
+                            autoSuggestedFolderColorHex = when (dest) {
+                                is AutoFolderDestination.CreateFolder -> dest.colorHex
+                                is AutoFolderDestination.ExistingFolder -> dest.folder.colorHex
+                                else -> cur.autoSuggestedFolderColorHex
+                            },
+                            isSuggestingMetadata = false
+                        )
+                    }
+                    if (!silent && showNetworkNote) {
+                        _toastMessage.tryEmit("Çevrimdışı sınıflandırma: ${local.documentKind.label} (yerel YZ)")
+                    }
+                }
+                if (!_isOnline.value) {
+                    runLocalOfflineClassification(true)
+                    return@safeLaunch
                 }
                 when (
                     val outcome = aiDocumentClassifier.classifyDocument(
@@ -3176,9 +3470,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                     is AiClassificationOutcome.Error -> {
-                        _enhanceState.update { it.copy(isSuggestingMetadata = false) }
-                        if (!silent) {
-                            _toastMessage.tryEmit(outcome.message)
+                        if (!_isOnline.value || NetworkConnectivityMonitor.isOfflineFailure(RuntimeException(outcome.message))) {
+                            runLocalOfflineClassification(true)
+                        } else {
+                            _enhanceState.update { it.copy(isSuggestingMetadata = false) }
+                            if (!silent) {
+                                _toastMessage.tryEmit(outcome.message)
+                            }
                         }
                     }
                 }
@@ -3189,6 +3487,14 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateEnhanceCategory(category: DocumentCategory) {
+        val prevCategory = _enhanceState.value.documentCategory
+        val categoryOverrideFilter = if (category != prevCategory) {
+            settings.value.categoryDefaultFilters[category]
+        } else {
+            null
+        }
+        val shouldApplyCategoryFilter = categoryOverrideFilter != null &&
+            categoryOverrideFilter != _enhanceState.value.filter
         _enhanceState.update { state ->
             val currentAutoOld = generateDefaultTitle(state.documentCategory)
             val shouldRefreshTitle = state.documentTitle.isBlank() ||
@@ -3219,6 +3525,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             )
             state.copy(
                 documentCategory = category,
+                filter = if (shouldApplyCategoryFilter) categoryOverrideFilter else state.filter,
                 documentTitle = if (shouldRefreshTitle) generateDefaultTitle(category) else state.documentTitle,
                 tags = updatedTags,
                 targetFolderId = when (dest) {
@@ -3238,6 +3545,11 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     else -> state.autoSuggestedFolderColorHex
                 }
             )
+        }
+        if (shouldApplyCategoryFilter) {
+            persistActiveEnhanceToPending()
+            recomputeEnhancePreview()
+            _toastMessage.tryEmit("${category.label} varsayılan filtresi uygulandı: ${categoryOverrideFilter.shortLabel}")
         }
     }
 
@@ -3379,6 +3691,36 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun applyEnhanceTouchUpEraser(strokes: List<DocumentImageProcessor.EraserStroke>) {
+        if (strokes.isEmpty()) return
+        val currentRaw = _enhanceState.value.rawCroppedBitmap ?: return
+        if (_enhanceState.value.isProcessing || _enhanceState.value.isCleaningWithAi) return
+        safeLaunch(
+            source = "Rötuş Silgisi",
+            userErrorMessage = "Rötuş uygulanırken bir hata oluştu."
+        ) {
+            _enhanceState.update { it.copy(isProcessing = true, aiCleanupError = null) }
+            try {
+                val touched = withContext(Dispatchers.Default) {
+                    DocumentImageProcessor.applyTouchUpEraserStrokes(currentRaw, strokes)
+                }
+                preAiCleanupBitmap = currentRaw
+                _enhanceState.update {
+                    it.copy(
+                        rawCroppedBitmap = touched,
+                        canUndoAiCleanup = true,
+                        isProcessing = false
+                    )
+                }
+                persistActiveEnhanceToPending()
+                recomputeEnhancePreview()
+                _toastMessage.tryEmit("Leke ve parmak rötuşu uygulandı")
+            } finally {
+                _enhanceState.update { it.copy(isProcessing = false) }
+            }
+        }
+    }
+
     fun undoEnhanceAiCleanup() {
         val prev = preAiCleanupBitmap ?: return
         preAiCleanupBitmap = null
@@ -3390,7 +3732,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         recomputeEnhancePreview()
-        _toastMessage.tryEmit("YZ temizliği geri alındı")
+        _toastMessage.tryEmit("Önceki düzenleme geri alındı")
     }
 
     fun clearEnhanceAiCleanupError() {
@@ -5525,7 +5867,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // AI Summary
-    fun analyzeDocumentSummary(pagePath: String) {
+    fun analyzeDocumentSummary(pagePath: String, documentId: Long? = null) {
         safeLaunch(source = "Belge YZ Özeti", userErrorMessage = "Özet oluşturulamadı.") {
             _summaryState.value = AiSummaryUiState.Loading
             val context = getApplication<Application>()
@@ -5538,10 +5880,51 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     _summaryState.value = AiSummaryUiState.Error("Belge görüntüsü okunamadı.")
                     return@safeLaunch
                 }
+                val runOfflineSummaryFallback: suspend () -> Unit = {
+                    val docRecord = documentId?.let { id ->
+                        withContext(Dispatchers.IO) {
+                            AppDatabase.getInstance(context).scanDao().getDocumentByIdOnce(id)
+                        }
+                    }
+                    val existingText = docRecord?.document?.extractedText.orEmpty()
+                    val ocrText = if (existingText.isNotBlank()) {
+                        existingText
+                    } else {
+                        when (val ocr = OnDeviceOcrEngine.extractText(bmp, context)) {
+                            is OnDeviceOcrOutcome.Success -> ocr.result.fullText
+                            is OnDeviceOcrOutcome.Error -> ""
+                        }
+                    }
+                    val title = docRecord?.document?.title ?: "Belge Özeti"
+                    val localSummary = OfflineAiEngine.summarizeText(title, ocrText)
+                    _summaryState.value = AiSummaryUiState.Success(localSummary)
+                    if (documentId != null) {
+                        withContext(Dispatchers.IO) {
+                            OfflineAiJobQueue.enqueue(
+                                context = context,
+                                documentId = documentId,
+                                documentTitle = title,
+                                jobType = OfflineAiJobType.SUMMARY
+                            )
+                            _offlineAiPendingCount.value = OfflineAiJobQueue.pendingCount(context)
+                        }
+                        OfflineAiQueueWorker.schedule(context)
+                    }
+                }
                 try {
+                    if (!_isOnline.value) {
+                        runOfflineSummaryFallback()
+                        return@safeLaunch
+                    }
                     when (val outcome = aiAnalyzer.summarizeDocument(bmp)) {
                         is AiSummaryOutcome.Success -> _summaryState.value = AiSummaryUiState.Success(outcome.summary)
-                        is AiSummaryOutcome.Error -> _summaryState.value = AiSummaryUiState.Error(outcome.message)
+                        is AiSummaryOutcome.Error -> {
+                            if (!_isOnline.value || NetworkConnectivityMonitor.isOfflineFailure(RuntimeException(outcome.message))) {
+                                runOfflineSummaryFallback()
+                            } else {
+                                _summaryState.value = AiSummaryUiState.Error(outcome.message)
+                            }
+                        }
                     }
                 } finally {
                     if (!bmp.isRecycled) bmp.recycle()
@@ -5549,8 +5932,21 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                CrashGuard.recordException(context, "Belge YZ Özeti", e)
-                _summaryState.value = AiSummaryUiState.Error("Belge özeti çıkarılamadı.")
+                if (!_isOnline.value || NetworkConnectivityMonitor.isOfflineFailure(e)) {
+                    val docRecord = documentId?.let { id ->
+                        withContext(Dispatchers.IO) {
+                            AppDatabase.getInstance(context).scanDao().getDocumentByIdOnce(id)
+                        }
+                    }
+                    val localSummary = OfflineAiEngine.summarizeText(
+                        docRecord?.document?.title ?: "Belge Özeti",
+                        docRecord?.document?.extractedText.orEmpty()
+                    )
+                    _summaryState.value = AiSummaryUiState.Success(localSummary)
+                } else {
+                    CrashGuard.recordException(context, "Belge YZ Özeti", e)
+                    _summaryState.value = AiSummaryUiState.Error("Belge özeti çıkarılamadı.")
+                }
             }
         }
     }
@@ -5579,14 +5975,23 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     fun setCameraGridGuide(guide: com.example.scanner.CameraGridGuide) = safeLaunch(source = "Kamera Hizalama Izgarası") {
         settingsPrefs.setCameraGridGuide(guide)
     }
+    fun setCameraGridCustomization(customization: com.example.scanner.CameraGridCustomization) =
+        safeLaunch(source = "Kamera Izgara Özelleştirme") {
+            settingsPrefs.setCameraGridCustomization(customization)
+        }
     fun setCameraSpiritLevelEnabled(enabled: Boolean) = safeLaunch(source = "Kamera Su Terazisi") {
         settingsPrefs.setCameraSpiritLevelEnabled(enabled)
+    }
+    fun setCameraTimerSeconds(seconds: Int) = safeLaunch(source = "Kamera Zamanlayıcı") {
+        settingsPrefs.setCameraTimerSeconds(seconds)
     }
     fun setAutoClassifyAndRouteOnCapture(enabled: Boolean) = safeLaunch(source = "Çekimde Otomatik Sınıflandırma") { settingsPrefs.setAutoClassifyAndRouteOnCapture(enabled) }
     fun setAutoEnhanceOnCrop(enabled: Boolean) = safeLaunch(source = "Kırpmada Otomatik İyileştirme") { settingsPrefs.setAutoEnhanceOnCrop(enabled) }
     fun setMonthlyReceiptBudgetLimit(limit: Double) = safeLaunch(source = "Aylık Bütçe Limiti") { settingsPrefs.setMonthlyReceiptBudgetLimit(limit) }
     fun setReaderPaperModeKey(key: String) = safeLaunch(source = "Okuma Kağıt Modu") { settingsPrefs.setReaderPaperModeKey(key) }
     fun setDefaultFilter(filter: ScanFilter) = safeLaunch(source = "Varsayılan Filtre") { settingsPrefs.setDefaultFilter(filter) }
+    fun setCategoryDefaultFilter(category: DocumentCategory, filter: ScanFilter?) =
+        safeLaunch(source = "Kategori Varsayılan Filtresi") { settingsPrefs.setCategoryDefaultFilter(category, filter) }
     fun setPdfPageSize(size: PdfPageSize) = safeLaunch(source = "PDF Sayfa Boyutu") { settingsPrefs.setPdfPageSize(size) }
     fun setPdfCompression(preset: PdfCompressionPreset) = safeLaunch(source = "PDF Sıkıştırma") { settingsPrefs.setPdfCompression(preset) }
     fun setPdfIncludePageNumbers(enabled: Boolean) = safeLaunch(source = "PDF Sayfa Numarası") { settingsPrefs.setPdfIncludePageNumbers(enabled) }
@@ -8310,6 +8715,31 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     val readable = VaultSecurityManager.resolveReadablePath(context, path)
                     DocumentImageProcessor.loadBitmapFromFile(readable, 1280)
                 }
+                val runOfflineChatFallback: suspend () -> Unit = {
+                    val sourceText = if (state.extractedText.isNotBlank()) {
+                        state.extractedText
+                    } else if (coverBmp != null) {
+                        when (val ocr = OnDeviceOcrEngine.extractText(coverBmp, context)) {
+                            is OnDeviceOcrOutcome.Success -> ocr.result.fullText
+                            is OnDeviceOcrOutcome.Error -> ""
+                        }
+                    } else {
+                        ""
+                    }
+                    val answer = OfflineAiEngine.answerQuestion(sourceText, trimmed)
+                    val botMsg = DocumentChatMessage(isUser = false, text = answer)
+                    _documentChatState.update {
+                        it.copy(
+                            messages = it.messages + botMsg,
+                            isSending = false,
+                            errorMessage = null
+                        )
+                    }
+                }
+                if (!_isOnline.value) {
+                    runOfflineChatFallback()
+                    return@safeLaunch
+                }
                 when (
                     val res = aiAnalyzer.askAboutDocument(
                         documentTitle = state.documentTitle,
@@ -8331,11 +8761,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                     is AiTextOutcome.Error -> {
-                        _documentChatState.update {
-                            it.copy(
-                                isSending = false,
-                                errorMessage = res.message
-                            )
+                        if (!_isOnline.value || NetworkConnectivityMonitor.isOfflineFailure(RuntimeException(res.message))) {
+                            runOfflineChatFallback()
+                        } else {
+                            _documentChatState.update {
+                                it.copy(
+                                    isSending = false,
+                                    errorMessage = res.message
+                                )
+                            }
                         }
                     }
                 }

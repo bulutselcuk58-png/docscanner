@@ -80,7 +80,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -89,10 +91,14 @@ import coil.compose.AsyncImage
 import com.example.core.safeCopyPlainText
 import com.example.scanner.HandwritingTaskItem
 import com.example.scanner.TaskPriority
+import com.example.ui.components.HandwritingEditorToolsBar
+import com.example.ui.components.cleanupHandwritingWhitespace
 import com.example.ui.components.computeTextStats
 import com.example.ui.components.countTurkishSearchMatches
 import com.example.ui.components.filterMatchingLinesTurkish
 import com.example.ui.components.formatTextStatsChip
+import com.example.ui.components.joinHandwritingBrokenLines
+import com.example.ui.components.lowercaseHandwritingTurkish
 import com.example.viewmodel.HandwritingUiState
 import com.example.core.safeLaunchActivityResult
 import java.io.File
@@ -124,6 +130,8 @@ fun HandwritingToTextScreen(
     val clipboardScope = rememberCoroutineScope()
     var lastPickedUri by remember { mutableStateOf<Uri?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var editorFontSizeSp by remember { mutableIntStateOf(15) }
+    var previousCleanText by remember(state.title) { mutableStateOf<String?>(null) }
     val textStats = remember(state.cleanText) { computeTextStats(state.cleanText) }
     val searchMatchCount = remember(state.cleanText, searchQuery) {
         countTurkishSearchMatches(state.cleanText, searchQuery)
@@ -524,10 +532,50 @@ fun HandwritingToTextScreen(
                                     }
                                 }
 
+                                if (state.cleanText.isNotBlank()) {
+                                    HandwritingEditorToolsBar(
+                                        fontSizeSp = editorFontSizeSp,
+                                        canUndo = previousCleanText != null,
+                                        onDecreaseFontSize = { editorFontSizeSp = (editorFontSizeSp - 1).coerceAtLeast(12) },
+                                        onIncreaseFontSize = { editorFontSizeSp = (editorFontSizeSp + 1).coerceAtMost(22) },
+                                        onCleanupWhitespace = {
+                                            val updated = cleanupHandwritingWhitespace(state.cleanText)
+                                            if (updated != state.cleanText) {
+                                                previousCleanText = state.cleanText
+                                                onTextChange(updated)
+                                            }
+                                        },
+                                        onJoinLines = {
+                                            val updated = joinHandwritingBrokenLines(state.cleanText)
+                                            if (updated != state.cleanText) {
+                                                previousCleanText = state.cleanText
+                                                onTextChange(updated)
+                                            }
+                                        },
+                                        onLowercaseTurkish = {
+                                            val updated = lowercaseHandwritingTurkish(state.cleanText)
+                                            if (updated != state.cleanText) {
+                                                previousCleanText = state.cleanText
+                                                onTextChange(updated)
+                                            }
+                                        },
+                                        onUndo = {
+                                            previousCleanText?.let { prev ->
+                                                onTextChange(prev)
+                                                previousCleanText = null
+                                            }
+                                        }
+                                    )
+                                }
+
                                 OutlinedTextField(
                                     value = state.cleanText,
                                     onValueChange = onTextChange,
                                     label = { Text("Dijital Metin (Düzenlenebilir)") },
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = editorFontSizeSp.sp,
+                                        lineHeight = (editorFontSizeSp * 1.45f).sp
+                                    ),
                                     minLines = 7,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier

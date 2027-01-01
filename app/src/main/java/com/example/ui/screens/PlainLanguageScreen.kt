@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -67,12 +68,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.speech.tts.TextToSpeech
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +87,8 @@ import com.example.core.safeCopyPlainText
 import com.example.core.safeLaunchActivityResult
 import com.example.scanner.PlainLanguageDomain
 import com.example.scanner.PlainLanguageExampleItem
+import com.example.ui.components.PlainLanguageReaderControlsBar
+import com.example.ui.components.formatPlainLanguageAsMarkdown
 import com.example.viewmodel.PlainLanguageUiState
 import java.io.File
 import java.util.Locale
@@ -113,6 +118,8 @@ fun PlainLanguageScreen(
     }
 
     var isSpeaking by remember { mutableStateOf(false) }
+    var fontSizeSp by remember { mutableIntStateOf(15) }
+    var checkedKeyPoints by remember(state.result) { mutableStateOf(emptySet<Int>()) }
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember(context) {
         var instance: TextToSpeech? = null
@@ -433,6 +440,32 @@ fun PlainLanguageScreen(
                 // Result view
                 val res = state.result
                 if (!state.isLoading && res != null) {
+                    item(key = "reader_controls") {
+                        PlainLanguageReaderControlsBar(
+                            fontSizeSp = fontSizeSp,
+                            onDecreaseFont = { if (fontSizeSp > 12) fontSizeSp -= 1 },
+                            onIncreaseFont = { if (fontSizeSp < 22) fontSizeSp += 1 },
+                            onCopyMarkdown = {
+                                val md = formatPlainLanguageAsMarkdown(
+                                    title = res.title.ifBlank { state.documentTitle },
+                                    plainSummary = res.plainSummary,
+                                    keyPoints = res.keyPoints,
+                                    checkedKeyPointIndices = checkedKeyPoints,
+                                    glossaryPairs = res.glossary.map { it.term to it.plainMeaning }
+                                )
+                                clipboardScope.launch {
+                                    safeCopyPlainText(
+                                        context = context,
+                                        clipboard = clipboard,
+                                        label = "Sade Türkçe (Markdown)",
+                                        text = md,
+                                        source = "Sade Türkçe Markdown Kopyalama"
+                                    )
+                                }
+                            }
+                        )
+                    }
+
                     item(key = "summary_card") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -489,7 +522,10 @@ fun PlainLanguageScreen(
                                 }
                                 Text(
                                     text = res.plainSummary,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = fontSizeSp.sp,
+                                        lineHeight = (fontSizeSp + 7).sp
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -635,26 +671,41 @@ fun PlainLanguageScreen(
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Text(
-                                            text = "Önemli Noktalar",
+                                            text = "Önemli Noktalar (${checkedKeyPoints.size} / ${res.keyPoints.size})",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    res.keyPoints.forEach { point ->
+                                    res.keyPoints.forEachIndexed { idx, point ->
+                                        val isChecked = idx in checkedKeyPoints
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.Top
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text(
-                                                text = "•",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary
+                                            Checkbox(
+                                                checked = isChecked,
+                                                onCheckedChange = {
+                                                    checkedKeyPoints = if (isChecked) {
+                                                        checkedKeyPoints - idx
+                                                    } else {
+                                                        checkedKeyPoints + idx
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("plain_key_point_check_$idx")
                                             )
                                             Text(
                                                 text = point,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = fontSizeSp.sp,
+                                                    lineHeight = (fontSizeSp + 6).sp
+                                                ),
+                                                color = if (isChecked) {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                                modifier = Modifier.weight(1f)
                                             )
                                         }
                                     }

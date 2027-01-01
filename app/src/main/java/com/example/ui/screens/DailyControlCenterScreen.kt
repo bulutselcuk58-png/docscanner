@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -62,21 +63,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
+import com.example.core.safeCopyPlainText
 import com.example.data.DocumentWithPages
 import com.example.scanner.DocumentChecklistItem
 import com.example.scanner.MeetingActionItem
 import com.example.scanner.SavedMeetingRecord
+import com.example.ui.components.formatDailyControlBriefingAsMarkdown
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -255,6 +263,39 @@ fun DailyControlCenterScreen(
                     }
                 },
                 actions = {
+                    val ccContext = LocalContext.current
+                    val ccClipboard = LocalClipboard.current
+                    val ccScope = rememberCoroutineScope()
+                    IconButton(
+                        onClick = {
+                            val md = formatDailyControlBriefingAsMarkdown(
+                                overdueTitles = overdueReminders.map { it.document.title },
+                                todayTitles = todayReminders.map { it.document.title },
+                                openMeetingTasks = openMeetingTasks.map { "${it.action.task} (${it.record.title})" },
+                                openDocTasks = openDocTasks.map { "${it.second.text} (${it.first.document.title})" }
+                            )
+                            if (md.isNotBlank()) {
+                                ccScope.launch {
+                                    safeCopyPlainText(
+                                        context = ccContext,
+                                        clipboard = ccClipboard,
+                                        label = "Günlük Kontrol Özeti (Markdown)",
+                                        text = md,
+                                        source = "Kontrol Merkezi Markdown Kopyalama"
+                                    )
+                                }
+                                Toast.makeText(ccContext, "Günlük özet Markdown olarak kopyalandı", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = overdueReminders.isNotEmpty() || todayReminders.isNotEmpty() || openMeetingTasks.isNotEmpty() || openDocTasks.isNotEmpty(),
+                        modifier = Modifier.testTag("control_center_copy_markdown_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = "Günlük özeti Markdown kopyala",
+                            tint = primaryColor
+                        )
+                    }
                     IconButton(
                         onClick = onExportOpenTasksPdf,
                         enabled = openMeetingTasks.isNotEmpty() || meetingRecords.isNotEmpty(),

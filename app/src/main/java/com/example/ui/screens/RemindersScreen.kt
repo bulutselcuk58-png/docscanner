@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AlarmOff
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.EventAvailable
@@ -81,7 +82,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboard
+import com.example.core.safeCopyPlainText
+import com.example.ui.components.formatRemindersDigestForCopy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,6 +102,9 @@ fun RemindersScreen(
     onSnoozeReminder: (DocumentWithPages, Long) -> Unit = { _, _ -> },
     onOpenQuickCommand: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val now = remember { System.currentTimeMillis() }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(ReminderStatusFilter.ALL) }
@@ -145,6 +155,30 @@ fun RemindersScreen(
                     }
                 },
                 actions = {
+                    if (reminderDocs.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                val digest = formatRemindersDigestForCopy(overdueDocs, upcomingDocs)
+                                if (digest.isNotBlank()) {
+                                    scope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Hatırlatıcı Özeti",
+                                            text = digest,
+                                            source = "Hatırlatıcı Özeti Kopyala",
+                                            onSuccess = {
+                                                Toast.makeText(context, "Hatırlatıcı özeti kopyalandı.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("reminders_copy_digest_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Özeti kopyala")
+                        }
+                    }
                     IconButton(
                         onClick = onOpenQuickCommand,
                         modifier = Modifier.testTag("reminders_quick_command_button")
@@ -275,11 +309,37 @@ fun RemindersScreen(
 
                 if (overdueDocs.isNotEmpty()) {
                     item {
-                        SectionTitleRow(
-                            title = "Süresi Geçenler",
-                            count = overdueDocs.size,
-                            isOverdue = true
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SectionTitleRow(
+                                title = "Süresi Geçenler",
+                                count = overdueDocs.size,
+                                isOverdue = true
+                            )
+                            if (overdueDocs.size >= 2) {
+                                TextButton(
+                                    onClick = {
+                                        overdueDocs.forEach { doc ->
+                                            val nextAt = computeSnoozedReminderAt(
+                                                doc.document.reminderAt,
+                                                ReminderSnoozePreset.TOMORROW,
+                                                now
+                                            )
+                                            onSnoozeReminder(doc, nextAt)
+                                        }
+                                        Toast.makeText(context, "${overdueDocs.size} geciken hatırlatıcı yarına ertelendi.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("reminders_snooze_all_overdue_button")
+                                ) {
+                                    Text("Tümünü Yarına Ertele", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                     items(overdueDocs, key = { "overdue_${it.document.id}" }) { doc ->
                         ReminderItemCard(

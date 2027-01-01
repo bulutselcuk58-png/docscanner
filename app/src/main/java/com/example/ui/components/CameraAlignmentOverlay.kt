@@ -31,7 +31,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.scanner.CameraGridColor
+import com.example.scanner.CameraGridCustomization
 import com.example.scanner.CameraGridGuide
+import com.example.scanner.CameraGridLineStyle
 import com.example.ui.theme.ScannerHudSurface
 import com.example.ui.theme.ScannerLaserCyan
 import com.example.ui.theme.ScannerLevelGreen
@@ -302,7 +305,28 @@ fun TopDownSpiritBubbleOverlay(
 }
 
 /**
- * Draws the optional alignment grid ([CameraGridGuide]) within the fitted camera content bounds.
+ * Resolves the active base tint for alignment grid lines according to user preference
+ * or automatic low-light / level feedback.
+ */
+fun resolveCameraGridBaseColor(
+    colorMode: CameraGridColor,
+    isLowLight: Boolean,
+    isLevel: Boolean,
+    defaultAccent: Color
+): Color = when (colorMode) {
+    CameraGridColor.AUTO -> when {
+        isLevel -> ScannerLevelGreen
+        isLowLight -> defaultAccent
+        else -> Color.White
+    }
+    CameraGridColor.WHITE -> Color.White
+    CameraGridColor.CYAN -> ScannerLaserCyan
+    CameraGridColor.AMBER -> ScannerWarningAmber
+    CameraGridColor.GREEN -> ScannerLevelGreen
+}
+
+/**
+ * Draws the optional customizable alignment grid ([CameraGridGuide]) within the fitted camera content bounds.
  * Perspective tilt reticle is rendered only when [showSpiritLevel] is enabled so both overlays
  * remain independently toggleable.
  */
@@ -318,38 +342,115 @@ fun DrawScope.drawViewfinderAlignmentGrid(
     rollDegrees: Float,
     pitchDegrees: Float,
     isLevel: Boolean,
-    showSpiritLevel: Boolean
+    showSpiritLevel: Boolean,
+    customization: CameraGridCustomization = CameraGridCustomization()
 ) {
+    val safeConfig = customization.sanitized()
+    val baseColor = resolveCameraGridBaseColor(
+        colorMode = safeConfig.color,
+        isLowLight = isLowLight,
+        isLevel = isLevel,
+        defaultAccent = visibilitySpec.guideAccentColor
+    )
+    val effectiveAlpha = safeConfig.opacity
+    val primaryLineColor = baseColor.copy(alpha = effectiveAlpha)
+    val shadowHaloColor = Color.Black.copy(alpha = (effectiveAlpha * 0.34f).coerceIn(0.08f, 0.38f))
+    val primaryStrokePx = safeConfig.strokeWidthDp.dp.toPx()
+    val haloStrokePx = primaryStrokePx + 1.4.dp.toPx()
+    val linePathEffect = when (safeConfig.lineStyle) {
+        CameraGridLineStyle.SOLID -> null
+        CameraGridLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(16f, 12f))
+    }
+
     when (gridGuide) {
         CameraGridGuide.THIRDS -> {
-            val lineColor = if (isLowLight) {
-                visibilitySpec.guideAccentColor.copy(alpha = visibilitySpec.primaryLineAlpha)
-            } else {
-                Color.White.copy(alpha = visibilitySpec.primaryLineAlpha)
-            }
+            // Draw soft dark halo first so grid lines stay legible on bright white paper
             for (i in 1..2) {
                 val x = contentLeft + contentWidth * i / 3f
                 val y = contentTop + contentHeight * i / 3f
                 drawLine(
-                    color = lineColor,
+                    color = shadowHaloColor,
                     start = Offset(x, contentTop),
                     end = Offset(x, contentTop + contentHeight),
-                    strokeWidth = 1.dp.toPx()
+                    strokeWidth = haloStrokePx,
+                    pathEffect = linePathEffect
                 )
                 drawLine(
-                    color = lineColor,
+                    color = shadowHaloColor,
                     start = Offset(contentLeft, y),
                     end = Offset(contentLeft + contentWidth, y),
-                    strokeWidth = 1.dp.toPx()
+                    strokeWidth = haloStrokePx,
+                    pathEffect = linePathEffect
+                )
+                drawLine(
+                    color = primaryLineColor,
+                    start = Offset(x, contentTop),
+                    end = Offset(x, contentTop + contentHeight),
+                    strokeWidth = primaryStrokePx,
+                    pathEffect = linePathEffect
+                )
+                drawLine(
+                    color = primaryLineColor,
+                    start = Offset(contentLeft, y),
+                    end = Offset(contentLeft + contentWidth, y),
+                    strokeWidth = primaryStrokePx,
+                    pathEffect = linePathEffect
                 )
             }
-            // Subtle center framing crosshair ticks for top-down centering
+
+            // Perimeter 1/3 & 2/3 alignment ticks to help keep page edges straight
+            val edgeTickLen = 8.dp.toPx()
+            val tickColor = baseColor.copy(alpha = (effectiveAlpha * 1.1f).coerceAtMost(1f))
+            for (i in 1..2) {
+                val x = contentLeft + contentWidth * i / 3f
+                val y = contentTop + contentHeight * i / 3f
+                drawLine(tickColor, Offset(x, contentTop), Offset(x, contentTop + edgeTickLen), strokeWidth = primaryStrokePx + 0.6.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(tickColor, Offset(x, contentTop + contentHeight - edgeTickLen), Offset(x, contentTop + contentHeight), strokeWidth = primaryStrokePx + 0.6.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(tickColor, Offset(contentLeft, y), Offset(contentLeft + edgeTickLen, y), strokeWidth = primaryStrokePx + 0.6.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(tickColor, Offset(contentLeft + contentWidth - edgeTickLen, y), Offset(contentLeft + contentWidth, y), strokeWidth = primaryStrokePx + 0.6.dp.toPx(), cap = StrokeCap.Round)
+            }
+
+            // Optional 3x3 intersection anchor dots
+            if (safeConfig.showIntersectionDots) {
+                val outerR = (safeConfig.strokeWidthDp + 2.4f).dp.toPx()
+                val innerR = (safeConfig.strokeWidthDp + 1.0f).dp.toPx()
+                for (ix in 1..2) {
+                    for (iy in 1..2) {
+                        val pt = Offset(
+                            contentLeft + contentWidth * ix / 3f,
+                            contentTop + contentHeight * iy / 3f
+                        )
+                        drawCircle(color = shadowHaloColor, radius = outerR, center = pt)
+                        drawCircle(color = tickColor, radius = innerR, center = pt)
+                    }
+                }
+            }
+
             val cx = contentLeft + contentWidth * 0.5f
             val cy = contentTop + contentHeight * 0.5f
-            val tick = 9.dp.toPx()
-            val centerColor = visibilitySpec.guideAccentColor.copy(alpha = visibilitySpec.crosshairAlpha * 0.65f)
-            drawLine(centerColor, Offset(cx - tick, cy), Offset(cx + tick, cy), strokeWidth = 1.2.dp.toPx(), cap = StrokeCap.Round)
-            drawLine(centerColor, Offset(cx, cy - tick), Offset(cx, cy + tick), strokeWidth = 1.2.dp.toPx(), cap = StrokeCap.Round)
+
+            // Optional center framing crosshair + ring for centering documents
+            if (safeConfig.showCenterCrosshair) {
+                val tick = 11.dp.toPx()
+                val crossStroke = (safeConfig.strokeWidthDp + 0.2f).dp.toPx()
+                val crossColor = baseColor.copy(alpha = (effectiveAlpha * 0.95f).coerceAtLeast(0.4f))
+                drawCircle(
+                    color = shadowHaloColor,
+                    radius = 15.dp.toPx(),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = crossStroke + 1.dp.toPx())
+                )
+                drawCircle(
+                    color = crossColor.copy(alpha = crossColor.alpha * 0.6f),
+                    radius = 15.dp.toPx(),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = crossStroke * 0.85f)
+                )
+                drawLine(shadowHaloColor, Offset(cx - tick, cy), Offset(cx + tick, cy), strokeWidth = crossStroke + 1.2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(shadowHaloColor, Offset(cx, cy - tick), Offset(cx, cy + tick), strokeWidth = crossStroke + 1.2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(crossColor, Offset(cx - tick, cy), Offset(cx + tick, cy), strokeWidth = crossStroke, cap = StrokeCap.Round)
+                drawLine(crossColor, Offset(cx, cy - tick), Offset(cx, cy + tick), strokeWidth = crossStroke, cap = StrokeCap.Round)
+            }
 
             if (showSpiritLevel) {
                 drawPerspectiveAlignmentReticle(
@@ -367,28 +468,30 @@ fun DrawScope.drawViewfinderAlignmentGrid(
             val bottomBound = contentTop + contentHeight * 0.94f
             val leftBound = contentLeft + contentWidth * 0.06f
             val rightBound = contentLeft + contentWidth * 0.94f
-            val majorColor = visibilitySpec.guideAccentColor.copy(alpha = visibilitySpec.primaryLineAlpha)
-            val minorColor = Color.White.copy(alpha = visibilitySpec.secondaryLineAlpha)
+            val majorColor = primaryLineColor
+            val minorColor = baseColor.copy(alpha = (effectiveAlpha * 0.62f).coerceIn(0.14f, 0.85f))
             val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
 
             for (i in 0..4) {
                 val frac = i / 4f
                 val isCenterAxis = i == 2
                 val lineColor = if (isCenterAxis) majorColor else minorColor
-                val strokeW = if (isCenterAxis) 1.4.dp.toPx() else 1.dp.toPx()
-                val effect = if (isCenterAxis) null else dash
+                val strokeW = if (isCenterAxis) primaryStrokePx + 0.4.dp.toPx() else primaryStrokePx
+                val effect = if (isCenterAxis) linePathEffect else (linePathEffect ?: dash)
                 val gx = leftBound + (rightBound - leftBound) * frac
                 val gy = topBound + (bottomBound - topBound) * frac
+                drawLine(shadowHaloColor, Offset(gx, topBound), Offset(gx, bottomBound), strokeWidth = strokeW + 1.dp.toPx(), pathEffect = effect)
+                drawLine(shadowHaloColor, Offset(leftBound, gy), Offset(rightBound, gy), strokeWidth = strokeW + 1.dp.toPx(), pathEffect = effect)
                 drawLine(lineColor, Offset(gx, topBound), Offset(gx, bottomBound), strokeWidth = strokeW, pathEffect = effect)
                 drawLine(lineColor, Offset(leftBound, gy), Offset(rightBound, gy), strokeWidth = strokeW, pathEffect = effect)
             }
 
             val diagLen = 18.dp.toPx()
-            val diagColor = visibilitySpec.guideAccentColor.copy(alpha = visibilitySpec.crosshairAlpha)
-            drawLine(diagColor, Offset(leftBound, topBound), Offset(leftBound + diagLen, topBound + diagLen), strokeWidth = 1.4.dp.toPx())
-            drawLine(diagColor, Offset(rightBound, topBound), Offset(rightBound - diagLen, topBound + diagLen), strokeWidth = 1.4.dp.toPx())
-            drawLine(diagColor, Offset(rightBound, bottomBound), Offset(rightBound - diagLen, bottomBound - diagLen), strokeWidth = 1.4.dp.toPx())
-            drawLine(diagColor, Offset(leftBound, bottomBound), Offset(leftBound + diagLen, bottomBound - diagLen), strokeWidth = 1.4.dp.toPx())
+            val diagColor = baseColor.copy(alpha = (effectiveAlpha * 1.05f).coerceAtMost(1f))
+            drawLine(diagColor, Offset(leftBound, topBound), Offset(leftBound + diagLen, topBound + diagLen), strokeWidth = primaryStrokePx + 0.3.dp.toPx())
+            drawLine(diagColor, Offset(rightBound, topBound), Offset(rightBound - diagLen, topBound + diagLen), strokeWidth = primaryStrokePx + 0.3.dp.toPx())
+            drawLine(diagColor, Offset(rightBound, bottomBound), Offset(rightBound - diagLen, bottomBound - diagLen), strokeWidth = primaryStrokePx + 0.3.dp.toPx())
+            drawLine(diagColor, Offset(leftBound, bottomBound), Offset(leftBound + diagLen, bottomBound - diagLen), strokeWidth = primaryStrokePx + 0.3.dp.toPx())
 
             if (showSpiritLevel) {
                 drawPerspectiveAlignmentReticle(
@@ -406,19 +509,18 @@ fun DrawScope.drawViewfinderAlignmentGrid(
             val frameH = frameW / 0.707f
             val left = contentLeft + (contentWidth - frameW) / 2f
             val top = contentTop + (contentHeight - frameH) / 2f
-            val a4Color = if (isLowLight || isLevel) {
-                visibilitySpec.guideAccentColor.copy(alpha = 0.65f)
-            } else {
-                Color.White.copy(alpha = 0.48f)
-            }
+            val frameEffect = linePathEffect ?: PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
             drawRect(
-                color = a4Color,
+                color = shadowHaloColor,
                 topLeft = Offset(left, top),
                 size = Size(frameW, frameH),
-                style = Stroke(
-                    width = if (isLowLight) 1.8.dp.toPx() else 1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
-                )
+                style = Stroke(width = haloStrokePx, pathEffect = frameEffect)
+            )
+            drawRect(
+                color = primaryLineColor,
+                topLeft = Offset(left, top),
+                size = Size(frameW, frameH),
+                style = Stroke(width = primaryStrokePx + 0.3.dp.toPx(), pathEffect = frameEffect)
             )
             drawAnimatedCornerBrackets(
                 corners = listOf(
@@ -429,8 +531,15 @@ fun DrawScope.drawViewfinderAlignmentGrid(
                 ),
                 spec = cornerSpec,
                 bracketColor = Color.White.copy(alpha = 0.9f),
-                glowColor = visibilitySpec.guideAccentColor
+                glowColor = baseColor
             )
+            if (safeConfig.showCenterCrosshair) {
+                val cx = contentLeft + contentWidth * 0.5f
+                val cy = contentTop + contentHeight * 0.5f
+                val tick = 10.dp.toPx()
+                drawLine(primaryLineColor, Offset(cx - tick, cy), Offset(cx + tick, cy), strokeWidth = primaryStrokePx, cap = StrokeCap.Round)
+                drawLine(primaryLineColor, Offset(cx, cy - tick), Offset(cx, cy + tick), strokeWidth = primaryStrokePx, cap = StrokeCap.Round)
+            }
             if (showSpiritLevel) {
                 drawPerspectiveAlignmentReticle(
                     center = Offset(contentLeft + contentWidth * 0.5f, contentTop + contentHeight * 0.5f),
@@ -456,3 +565,4 @@ fun DrawScope.drawViewfinderAlignmentGrid(
         }
     }
 }
+

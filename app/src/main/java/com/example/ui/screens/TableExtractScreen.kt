@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -84,13 +86,20 @@ import coil.compose.AsyncImage
 import com.example.core.safeCopyPlainText
 import com.example.core.safeLaunchActivityResult
 import com.example.ui.components.TableChartCard
+import com.example.ui.components.TableColumnSort
+import com.example.ui.components.TableExtractToolsBar
+import com.example.ui.components.TableSortDirection
 import com.example.ui.components.ZoomableDocumentContainer
 import com.example.ui.components.computeAdjacentTableCell
 import com.example.ui.components.computeNumericColumnTotals
+import com.example.ui.components.computeTableQualityStats
 import com.example.ui.components.filterTableRowsWithIndices
 import com.example.ui.components.formatTableAsCsv
+import com.example.ui.components.formatTableAsJson
+import com.example.ui.components.formatTableAsMarkdown
 import com.example.ui.components.formatTableAsTsv
 import com.example.ui.components.formatTableTotalsForCopy
+import com.example.ui.components.sortIndexedTableRows
 import com.example.viewmodel.TableExtractUiState
 import kotlinx.coroutines.launch
 import java.io.File
@@ -123,6 +132,8 @@ fun TableExtractScreen(
 ) {
     var editingTarget by remember { mutableStateOf<EditingCellTarget?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var activeSort by remember { mutableStateOf<TableColumnSort?>(null) }
+    var isCompactDensity by remember { mutableStateOf(true) }
     var showSourceZoomDialog by remember { mutableStateOf(false) }
     val horizontalScroll = rememberScrollState()
     val totalsScroll = rememberScrollState()
@@ -130,11 +141,20 @@ fun TableExtractScreen(
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
+    val colCount = remember(state.headers, state.rows) {
+        maxOf(state.headers.size, state.rows.maxOfOrNull { it.size } ?: 0)
+    }
     val filteredRows = remember(state.rows, searchQuery) {
         filterTableRowsWithIndices(state.rows, searchQuery)
     }
-    val visiblePlainRows = remember(filteredRows) {
-        filteredRows.map { it.cells }
+    val displayedRows = remember(filteredRows, activeSort) {
+        sortIndexedTableRows(filteredRows, activeSort)
+    }
+    val visiblePlainRows = remember(displayedRows) {
+        displayedRows.map { it.cells }
+    }
+    val qualityStats = remember(visiblePlainRows, state.rows.size, colCount) {
+        computeTableQualityStats(visiblePlainRows, state.rows.size, colCount)
     }
     val columnTotals = remember(state.headers, visiblePlainRows) {
         computeNumericColumnTotals(state.headers, visiblePlainRows)
@@ -651,6 +671,46 @@ fun TableExtractScreen(
                             }
                         }
 
+                        TableExtractToolsBar(
+                            stats = qualityStats,
+                            activeSort = activeSort,
+                            sortedHeaderLabel = activeSort?.let { s ->
+                                state.headers.getOrElse(s.colIndex) { "Sütun ${s.colIndex + 1}" }.ifBlank { "Sütun ${s.colIndex + 1}" }
+                            },
+                            isCompactDensity = isCompactDensity,
+                            hasVisibleRows = visiblePlainRows.isNotEmpty(),
+                            onCopyMarkdown = {
+                                val md = formatTableAsMarkdown(state.headers, visiblePlainRows)
+                                if (md.isNotBlank()) {
+                                    scope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Tablo (Markdown)",
+                                            text = md,
+                                            source = "Tablo Markdown Kopyalama"
+                                        )
+                                    }
+                                }
+                            },
+                            onCopyJson = {
+                                val json = formatTableAsJson(state.headers, visiblePlainRows)
+                                if (json.isNotBlank() && json != "[]") {
+                                    scope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Tablo (JSON)",
+                                            text = json,
+                                            source = "Tablo JSON Kopyalama"
+                                        )
+                                    }
+                                }
+                            },
+                            onToggleDensity = { isCompactDensity = !isCompactDensity },
+                            onClearSort = { activeSort = null }
+                        )
+
                         // Search & Filter Input
                         OutlinedTextField(
                             value = searchQuery,
@@ -826,24 +886,28 @@ fun TableExtractScreen(
                         }
                         for (c in 0 until colCount) {
                             val headerVal = state.headers.getOrElse(c) { "Sütun ${c + 1}" }
-                            Box(
+                            val isSortedCol = activeSort?.colIndex == c && activeSort?.direction != TableSortDirection.NONE
+                            Row(
                                 modifier = Modifier
-                                    .width(140.dp)
+                                    .width(168.dp)
                                     .height(48.dp)
-                                    .clickable {
-                                        editingTarget = EditingCellTarget(
-                                            isHeader = true,
-                                            rowIndex = -1,
-                                            colIndex = c,
-                                            label = "Sütun ${c + 1} Başlığı",
-                                            currentValue = headerVal
-                                        )
-                                    }
-                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.CenterStart
+                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clickable {
+                                            val nextDir = if (activeSort?.colIndex == c) {
+                                                activeSort!!.direction.next()
+                                            } else {
+                                                TableSortDirection.ASC
+                                            }
+                                            activeSort = if (nextDir == TableSortDirection.NONE) null else TableColumnSort(c, nextDir)
+                                        }
+                                        .padding(start = 10.dp, end = 4.dp)
+                                        .testTag("table_sort_header_$c"),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -851,16 +915,49 @@ fun TableExtractScreen(
                                         text = headerVal.ifBlank { "Sütun ${c + 1}" },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        color = if (isSortedCol) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (isSortedCol) {
+                                        Icon(
+                                            imageVector = if (activeSort?.direction == TableSortDirection.ASC) {
+                                                Icons.Rounded.ArrowUpward
+                                            } else {
+                                                Icons.Rounded.ArrowDownward
+                                            },
+                                            contentDescription = if (activeSort?.direction == TableSortDirection.ASC) {
+                                                "Artan sıralama"
+                                            } else {
+                                                "Azalan sıralama"
+                                            },
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingTarget = EditingCellTarget(
+                                            isHeader = true,
+                                            rowIndex = -1,
+                                            colIndex = c,
+                                            label = "Sütun ${c + 1} Başlığı",
+                                            currentValue = headerVal
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("table_edit_header_$c")
+                                ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
                                         contentDescription = "Başlığı düzenle",
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -898,12 +995,13 @@ fun TableExtractScreen(
                     }
                 } else {
                     itemsIndexed(
-                        items = filteredRows,
+                        items = displayedRows,
                         key = { _, item -> "row_${item.originalIndex}" }
                     ) { displayIdx, indexedRow ->
                         val rowIdx = indexedRow.originalIndex
                         val row = indexedRow.cells
-                        val colCount = maxOf(state.headers.size, state.rows.maxOfOrNull { it.size } ?: 0)
+                        val rowHeight = if (isCompactDensity) 48.dp else 64.dp
+                        val cellMaxLines = if (isCompactDensity) 1 else 3
                         val rowBg = if (displayIdx % 2 == 0) {
                             MaterialTheme.colorScheme.surface
                         } else {
@@ -920,7 +1018,7 @@ fun TableExtractScreen(
                             Box(
                                 modifier = Modifier
                                     .width(44.dp)
-                                    .height(48.dp),
+                                    .height(rowHeight),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -933,8 +1031,8 @@ fun TableExtractScreen(
                                 val cellVal = row.getOrElse(c) { "" }
                                 Box(
                                     modifier = Modifier
-                                        .width(140.dp)
-                                        .height(48.dp)
+                                        .width(168.dp)
+                                        .height(rowHeight)
                                         .clickable {
                                             val colTitle = state.headers.getOrElse(c) { "Sütun ${c + 1}" }
                                             editingTarget = EditingCellTarget(
@@ -957,7 +1055,7 @@ fun TableExtractScreen(
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         },
-                                        maxLines = 2,
+                                        maxLines = cellMaxLines,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }

@@ -97,9 +97,11 @@ import com.example.scanner.AiContractRevisionDraft
 import com.example.scanner.ContractClauseSeverity
 import com.example.scanner.ContractRiskLevel
 import com.example.ui.components.ContractClauseFilter
+import com.example.ui.components.ContractRiskDistributionBar
 import com.example.ui.components.computeContractSeverityCounts
 import com.example.ui.components.filterContractClauses
 import com.example.ui.components.formatContractClausesForCopy
+import com.example.ui.components.formatContractReviewAsMarkdown
 import com.example.ui.components.formatHighRiskClausesForCopy
 import com.example.viewmodel.ContractAnalyzeUiState
 import com.example.core.safeLaunchActivityResult
@@ -127,14 +129,17 @@ fun ContractAnalysisScreen(
     val clipboard = LocalClipboard.current
     val clipboardScope = rememberCoroutineScope()
     var checkedQuestions by remember(state.analysis) { mutableStateOf(setOf<Int>()) }
+    var reviewedClauseIndices by remember(state.analysis) { mutableStateOf(setOf<Int>()) }
+    var onlyUnreviewedClauses by remember(state.analysis) { mutableStateOf(false) }
     var clauseFilter by remember(state.analysis) { mutableStateOf(ContractClauseFilter.ALL) }
     var clauseSearchQuery by remember(state.analysis) { mutableStateOf("") }
     val allClauses = state.analysis?.riskyClauses.orEmpty()
     val severityCounts = remember(allClauses) {
         computeContractSeverityCounts(allClauses)
     }
-    val filteredClauses = remember(allClauses, clauseFilter, clauseSearchQuery) {
-        filterContractClauses(allClauses, clauseFilter, clauseSearchQuery)
+    val filteredClauses = remember(allClauses, clauseFilter, clauseSearchQuery, onlyUnreviewedClauses, reviewedClauseIndices) {
+        val base = filterContractClauses(allClauses, clauseFilter, clauseSearchQuery)
+        if (onlyUnreviewedClauses) base.filter { it.originalIndex !in reviewedClauseIndices } else base
     }
 
     val pickMediaLauncher = rememberLauncherForActivityResult(
@@ -620,6 +625,31 @@ fun ContractAnalysisScreen(
                                 }
                             }
 
+                            ContractRiskDistributionBar(
+                                counts = severityCounts,
+                                reviewedCount = reviewedClauseIndices.size,
+                                onlyUnreviewedActive = onlyUnreviewedClauses,
+                                onToggleOnlyUnreviewed = { onlyUnreviewedClauses = !onlyUnreviewedClauses },
+                                onCopyMarkdownChecklist = {
+                                    val md = formatContractReviewAsMarkdown(
+                                        documentTitle = state.documentTitle,
+                                        overallSummary = analysis.summary,
+                                        clauses = analysis.riskyClauses,
+                                        reviewedIndices = reviewedClauseIndices
+                                    )
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Sözleşme Kontrol Listesi (Markdown)",
+                                            text = md,
+                                            source = "Sözleşme Markdown Kopyalama",
+                                            onSuccess = onNotifyCopied
+                                        )
+                                    }
+                                }
+                            )
+
                             OutlinedTextField(
                                 value = clauseSearchQuery,
                                 onValueChange = { clauseSearchQuery = it },
@@ -764,6 +794,14 @@ fun ContractAnalysisScreen(
                             RiskyClauseCard(
                                 index = idx,
                                 clause = clause,
+                                isReviewed = idx in reviewedClauseIndices,
+                                onToggleReviewed = {
+                                    reviewedClauseIndices = if (idx in reviewedClauseIndices) {
+                                        reviewedClauseIndices - idx
+                                    } else {
+                                        reviewedClauseIndices + idx
+                                    }
+                                },
                                 revisionDraft = state.revisionDrafts[idx],
                                 isRevising = state.revisingClauseIndex == idx,
                                 anyRevising = state.revisingClauseIndex != null,
@@ -998,6 +1036,8 @@ fun ContractAnalysisScreen(
 private fun RiskyClauseCard(
     index: Int,
     clause: AiContractClause,
+    isReviewed: Boolean,
+    onToggleReviewed: () -> Unit,
     revisionDraft: AiContractRevisionDraft?,
     isRevising: Boolean,
     anyRevising: Boolean,
@@ -1012,8 +1052,17 @@ private fun RiskyClauseCard(
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isReviewed) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(
+            1.dp,
+            if (isReviewed) MaterialTheme.colorScheme.outlineVariant else accent.copy(alpha = 0.35f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1025,11 +1074,16 @@ private fun RiskyClauseCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Checkbox(
+                    checked = isReviewed,
+                    onCheckedChange = { onToggleReviewed() },
+                    modifier = Modifier.testTag("contract_clause_reviewed_$index")
+                )
                 Text(
                     text = clause.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (isReviewed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))

@@ -86,6 +86,8 @@ import com.example.data.AppSettings
 import com.example.data.formatLastSettingsBackupLabel
 import com.example.scanner.DocumentCategory
 import com.example.scanner.DocumentImageProcessor
+import com.example.ui.components.BackupFreshnessStatusStrip
+import com.example.ui.components.evaluateBackupFreshnessStatus
 import com.example.viewmodel.BackupUiState
 import com.example.viewmodel.StorageStats
 import java.text.SimpleDateFormat
@@ -225,6 +227,37 @@ fun BackupSyncScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val freshnessStatus = remember(
+                settings.lastFirestoreSyncAt,
+                settings.lastBackupAt,
+                settings.lastSettingsBackupAt,
+                settings.backupReminderDays
+            ) {
+                evaluateBackupFreshnessStatus(
+                    lastFirestoreSyncAtMs = settings.lastFirestoreSyncAt,
+                    lastDriveBackupAtMs = settings.lastBackupAt,
+                    lastSettingsBackupAtMs = settings.lastSettingsBackupAt,
+                    nowMs = System.currentTimeMillis(),
+                    reminderThresholdDays = settings.backupReminderDays
+                )
+            }
+            BackupFreshnessStatusStrip(
+                status = freshnessStatus,
+                isBusy = backupState.isBusy || firestoreSyncState.isSyncing,
+                primaryActionLabel = when {
+                    firestoreSyncState.isAuthenticated -> "Şimdi Buluta Eşitle"
+                    settings.isDriveConnected -> "Şimdi Google Drive'a Yedekle"
+                    else -> "Google Drive'a Yedekle"
+                },
+                onPrimaryAction = {
+                    if (firestoreSyncState.isAuthenticated) {
+                        onSyncToFirestore()
+                    } else {
+                        onBackupToGoogleDrive()
+                    }
+                }
+            )
+
             // Firebase Firestore Real-Time Cloud Sync Card
             Surface(
                 shape = RoundedCornerShape(18.dp),

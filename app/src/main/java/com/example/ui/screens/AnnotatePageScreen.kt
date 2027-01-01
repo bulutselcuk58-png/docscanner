@@ -8,7 +8,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,8 +47,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,8 +87,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -94,10 +104,15 @@ import com.example.scanner.NormPoint
 import com.example.scanner.NormalizedRectBox
 import com.example.scanner.NormalizedStroke
 import com.example.scanner.NormalizedTextStamp
+import com.example.ui.components.AnnotateQuickStampsBar
 import com.example.ui.components.HIGHLIGHTER_BRUSH_PRESETS
 import com.example.ui.components.PEN_BRUSH_PRESETS
-import com.example.ui.components.ZoomableDocumentContainer
+import com.example.ui.components.clampAnnotationPanOffset
+import com.example.ui.components.clampAnnotationZoom
 import com.example.ui.components.computeSmoothQuadraticSegments
+import com.example.ui.components.computeStaggeredStampPosition
+import com.example.ui.components.computeStraightLineLengthFraction
+import com.example.ui.components.snapLineEndPoint
 import com.example.ui.theme.ErrorContainerDark
 import com.example.ui.theme.HighlightCyanSwatch
 import com.example.ui.theme.HighlightGreenSwatch
@@ -127,8 +142,9 @@ import kotlin.math.roundToInt
 private enum class AnnotationTool(val label: String, val icon: ImageVector) {
     HIGHLIGHT("Fosforlu", Icons.Rounded.BorderColor),
     PEN("Kalem", Icons.Rounded.Edit),
+    LINE("Çizgi", Icons.Rounded.HorizontalRule),
     REDACT("Sansür", Icons.Rounded.Block),
-    NOTE("Not / Tarih", Icons.AutoMirrored.Rounded.NoteAdd)
+    NOTE("Not", Icons.AutoMirrored.Rounded.NoteAdd)
 }
 
 private sealed interface AnnotationAction {
@@ -174,7 +190,10 @@ fun AnnotatePageScreen(
     var penWidthFraction by remember { mutableFloatStateOf(0.0085f) }
     var highlightWidthFraction by remember { mutableFloatStateOf(0.044f) }
     var highlightOpacity by remember { mutableFloatStateOf(0.37f) }
+    var lineSnap45 by remember { mutableStateOf(true) }
     var isZoomInspectMode by remember { mutableStateOf(false) }
+    var zoomScale by remember(state.page.id) { mutableFloatStateOf(1f) }
+    var panOffset by remember(state.page.id) { mutableStateOf(Offset.Zero) }
 
     val strokes = remember(state.page.id) { mutableStateListOf<NormalizedStroke>() }
     val redactions = remember(state.page.id) { mutableStateListOf<NormalizedRectBox>() }
@@ -186,6 +205,8 @@ fun AnnotatePageScreen(
     val activeStrokePoints = remember { mutableStateListOf<NormPoint>() }
     var dragRectStart by remember { mutableStateOf<NormPoint?>(null) }
     var dragRectEnd by remember { mutableStateOf<NormPoint?>(null) }
+    var dragLineStart by remember { mutableStateOf<NormPoint?>(null) }
+    var dragLineEnd by remember { mutableStateOf<NormPoint?>(null) }
 
     LaunchedEffect(state.readableImagePath) {
         pageBitmap = withContext(Dispatchers.IO) {
@@ -244,11 +265,12 @@ fun AnnotatePageScreen(
                 Text("İşaretle ve Düzenle", style = MaterialTheme.typography.titleMedium, color = Color.White)
                 Text(
                     text = if (isZoomInspectMode) {
-                        "Yakınlaştırmak için çimdikleyin • çizmek için kapatın"
+                        "Gezinme modu açık • çizmek için tekrar dokunun"
                     } else {
                         when (activeTool) {
-                            AnnotationTool.HIGHLIGHT -> "Fosforlu vurgu çizmek için sürükleyin"
-                            AnnotationTool.PEN -> "Sayfa üzerine kalemle not çizin"
+                            AnnotationTool.HIGHLIGHT -> "Sürükleyerek vurgulayın • 2 parmakla yakınlaştırın"
+                            AnnotationTool.PEN -> "Kalemle çizin • 2 parmakla yakınlaştırın"
+                            AnnotationTool.LINE -> if (lineSnap45) "Düz çizgi (45° kilitli) • 2 parmakla yakınlaştırın" else "Serbest açılı düz çizgi çizin"
                             AnnotationTool.REDACT -> "Hassas bilgiyi kapatmak için kutu çizin"
                             AnnotationTool.NOTE -> "Metin veya tarih damgası ekleyip sürükleyin"
                         }
@@ -259,13 +281,22 @@ fun AnnotatePageScreen(
                 )
             }
             IconButton(
-                onClick = { isZoomInspectMode = !isZoomInspectMode },
+                onClick = {
+                    if (isZoomInspectMode) {
+                        isZoomInspectMode = false
+                    } else if (zoomScale < 1.15f) {
+                        zoomScale = 2.25f
+                        isZoomInspectMode = true
+                    } else {
+                        isZoomInspectMode = true
+                    }
+                },
                 modifier = Modifier.testTag("annotate_zoom_toggle")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ZoomIn,
-                    contentDescription = if (isZoomInspectMode) "Çizim moduna dön" else "Yakınlaştırma / İnceleme modu",
-                    tint = if (isZoomInspectMode) ScannerLaserCyan else Color.White
+                    imageVector = if (isZoomInspectMode) Icons.Rounded.PanTool else Icons.Rounded.ZoomIn,
+                    contentDescription = if (isZoomInspectMode) "Çizim moduna dön" else "Yakınlaştır ve gezin",
+                    tint = if (isZoomInspectMode || zoomScale > 1.05f) ScannerLaserCyan else Color.White
                 )
             }
             IconButton(
@@ -319,25 +350,93 @@ fun AnnotatePageScreen(
                 val density = LocalDensity.current
 
                 BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     val boxW = with(density) { maxWidth.toPx() }
                     val boxH = with(density) { maxHeight.toPx() }
                     val imgW = pBmp.width.toFloat().coerceAtLeast(1f)
                     val imgH = pBmp.height.toFloat().coerceAtLeast(1f)
+                    val pageAspect = (imgW / imgH).coerceAtLeast(0.1f)
                     val fitScale = min(boxW / imgW, boxH / imgH)
                     val drawW = imgW * fitScale
                     val drawH = imgH * fitScale
                     val minDraw = min(drawW, drawH).coerceAtLeast(1f)
 
-                    val pageStageContent: @Composable () -> Unit = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // Always-on 2-finger pinch-zoom & pan in viewport pixel space
+                            .pointerInput(boxW, boxH, drawW, drawH) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    var pinchActive = false
+                                    do {
+                                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2) {
+                                            if (!pinchActive) {
+                                                pinchActive = true
+                                                // Cancel accidental 1-finger stroke when pinching starts
+                                                activeStrokePoints.clear()
+                                                dragRectStart = null
+                                                dragRectEnd = null
+                                                dragLineStart = null
+                                                dragLineEnd = null
+                                            }
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val nextScale = clampAnnotationZoom(zoomScale * zoomChange, 1f, 5f)
+                                            val (clampedX, clampedY) = clampAnnotationPanOffset(
+                                                offsetX = panOffset.x + panChange.x,
+                                                offsetY = panOffset.y + panChange.y,
+                                                viewportWidth = boxW,
+                                                viewportHeight = boxH,
+                                                contentWidth = drawW,
+                                                contentHeight = drawH,
+                                                scale = nextScale
+                                            )
+                                            zoomScale = nextScale
+                                            panOffset = Offset(clampedX, clampedY)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
+                            // 1-finger pan when user explicitly enables pan/inspect mode
+                            .pointerInput(isZoomInspectMode, boxW, boxH, drawW, drawH) {
+                                if (!isZoomInspectMode) return@pointerInput
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = clampAnnotationZoom(zoomScale * zoom, 1f, 5f)
+                                    val (clampedX, clampedY) = clampAnnotationPanOffset(
+                                        offsetX = panOffset.x + pan.x,
+                                        offsetY = panOffset.y + pan.y,
+                                        viewportWidth = boxW,
+                                        viewportHeight = boxH,
+                                        contentWidth = drawW,
+                                        contentHeight = drawH,
+                                        scale = nextScale
+                                    )
+                                    zoomScale = nextScale
+                                    panOffset = Offset(clampedX, clampedY)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(
                                     width = with(density) { drawW.toDp() },
                                     height = with(density) { drawH.toDp() }
                                 )
+                                .graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                }
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.White)
                         ) {
@@ -348,7 +447,7 @@ fun AnnotatePageScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            // Drawing & Redaction Canvas Layer
+                            // Drawing, Straight-Line & Redaction Canvas Layer
                             Canvas(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -358,77 +457,116 @@ fun AnnotatePageScreen(
                                         selectedHighlightColor,
                                         penWidthFraction,
                                         highlightWidthFraction,
+                                        lineSnap45,
+                                        pageAspect,
                                         isZoomInspectMode
                                     ) {
                                         if (isZoomInspectMode || activeTool == AnnotationTool.NOTE) return@pointerInput
                                         detectDragGestures(
-                                        onDragStart = { start ->
-                                            val np = NormPoint(
-                                                (start.x / drawW).coerceIn(0f, 1f),
-                                                (start.y / drawH).coerceIn(0f, 1f)
-                                            )
-                                            if (activeTool == AnnotationTool.REDACT) {
-                                                dragRectStart = np
-                                                dragRectEnd = np
-                                            } else {
-                                                activeStrokePoints.clear()
-                                                activeStrokePoints.add(np)
-                                            }
-                                        },
-                                        onDrag = { change, _ ->
-                                            change.consume()
-                                            val np = NormPoint(
-                                                (change.position.x / drawW).coerceIn(0f, 1f),
-                                                (change.position.y / drawH).coerceIn(0f, 1f)
-                                            )
-                                            if (activeTool == AnnotationTool.REDACT) {
-                                                dragRectEnd = np
-                                            } else {
-                                                activeStrokePoints.add(np)
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            if (activeTool == AnnotationTool.REDACT) {
-                                                val s = dragRectStart
-                                                val e = dragRectEnd
-                                                if (s != null && e != null) {
-                                                    val left = min(s.x, e.x)
-                                                    val top = min(s.y, e.y)
-                                                    val right = max(s.x, e.x)
-                                                    val bottom = max(s.y, e.y)
-                                                    if (right - left > 0.02f && bottom - top > 0.015f) {
-                                                        val box = NormalizedRectBox(left, top, right, bottom)
-                                                        redactions.add(box)
-                                                        undoStack.add(AnnotationAction.AddRedaction(box))
-                                                        redoStack.clear()
+                                            onDragStart = { start ->
+                                                val np = NormPoint(
+                                                    (start.x / drawW).coerceIn(0f, 1f),
+                                                    (start.y / drawH).coerceIn(0f, 1f)
+                                                )
+                                                when (activeTool) {
+                                                    AnnotationTool.REDACT -> {
+                                                        dragRectStart = np
+                                                        dragRectEnd = np
+                                                    }
+                                                    AnnotationTool.LINE -> {
+                                                        dragLineStart = np
+                                                        dragLineEnd = np
+                                                    }
+                                                    else -> {
+                                                        activeStrokePoints.clear()
+                                                        activeStrokePoints.add(np)
                                                     }
                                                 }
+                                            },
+                                            onDrag = { change, _ ->
+                                                change.consume()
+                                                val np = NormPoint(
+                                                    (change.position.x / drawW).coerceIn(0f, 1f),
+                                                    (change.position.y / drawH).coerceIn(0f, 1f)
+                                                )
+                                                when (activeTool) {
+                                                    AnnotationTool.REDACT -> dragRectEnd = np
+                                                    AnnotationTool.LINE -> {
+                                                        val startPt = dragLineStart ?: np
+                                                        dragLineEnd = snapLineEndPoint(
+                                                            start = startPt,
+                                                            end = np,
+                                                            snapEnabled = lineSnap45,
+                                                            aspectRatioWidthOverHeight = pageAspect
+                                                        )
+                                                    }
+                                                    else -> activeStrokePoints.add(np)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                when (activeTool) {
+                                                    AnnotationTool.REDACT -> {
+                                                        val s = dragRectStart
+                                                        val e = dragRectEnd
+                                                        if (s != null && e != null) {
+                                                            val left = min(s.x, e.x)
+                                                            val top = min(s.y, e.y)
+                                                            val right = max(s.x, e.x)
+                                                            val bottom = max(s.y, e.y)
+                                                            if (right - left > 0.02f && bottom - top > 0.015f) {
+                                                                val box = NormalizedRectBox(left, top, right, bottom)
+                                                                redactions.add(box)
+                                                                undoStack.add(AnnotationAction.AddRedaction(box))
+                                                                redoStack.clear()
+                                                            }
+                                                        }
+                                                        dragRectStart = null
+                                                        dragRectEnd = null
+                                                    }
+                                                    AnnotationTool.LINE -> {
+                                                        val s = dragLineStart
+                                                        val e = dragLineEnd
+                                                        if (s != null && e != null && computeStraightLineLengthFraction(s, e) > 0.018f) {
+                                                            val stroke = NormalizedStroke(
+                                                                points = listOf(s, e),
+                                                                argbColor = selectedPenColor.toArgb(),
+                                                                widthFraction = penWidthFraction,
+                                                                isHighlighter = false
+                                                            )
+                                                            strokes.add(stroke)
+                                                            undoStack.add(AnnotationAction.AddStroke(stroke))
+                                                            redoStack.clear()
+                                                        }
+                                                        dragLineStart = null
+                                                        dragLineEnd = null
+                                                    }
+                                                    else -> {
+                                                        if (activeStrokePoints.size >= 2) {
+                                                            val isHi = activeTool == AnnotationTool.HIGHLIGHT
+                                                            val stroke = NormalizedStroke(
+                                                                points = activeStrokePoints.toList(),
+                                                                argbColor = if (isHi) selectedHighlightColor.toArgb() else selectedPenColor.toArgb(),
+                                                                widthFraction = if (isHi) highlightWidthFraction else penWidthFraction,
+                                                                isHighlighter = isHi
+                                                            )
+                                                            strokes.add(stroke)
+                                                            undoStack.add(AnnotationAction.AddStroke(stroke))
+                                                            redoStack.clear()
+                                                        }
+                                                        activeStrokePoints.clear()
+                                                    }
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                activeStrokePoints.clear()
                                                 dragRectStart = null
                                                 dragRectEnd = null
-                                            } else if (activeStrokePoints.size >= 2) {
-                                                val isHi = activeTool == AnnotationTool.HIGHLIGHT
-                                                val stroke = NormalizedStroke(
-                                                    points = activeStrokePoints.toList(),
-                                                    argbColor = if (isHi) selectedHighlightColor.toArgb() else selectedPenColor.toArgb(),
-                                                    widthFraction = if (isHi) highlightWidthFraction else penWidthFraction,
-                                                    isHighlighter = isHi
-                                                )
-                                                strokes.add(stroke)
-                                                undoStack.add(AnnotationAction.AddStroke(stroke))
-                                                redoStack.clear()
-                                                activeStrokePoints.clear()
-                                            } else {
-                                                activeStrokePoints.clear()
+                                                dragLineStart = null
+                                                dragLineEnd = null
                                             }
-                                        },
-                                        onDragCancel = {
-                                            activeStrokePoints.clear()
-                                            dragRectStart = null
-                                            dragRectEnd = null
-                                        }
-                                    )
-                                }
-                        ) {
+                                        )
+                                    }
+                            ) {
                             // Committed highlighters (smooth Bezier curves)
                             strokes.filter { it.isHighlighter }.forEach { s ->
                                 if (s.points.size >= 2) {
@@ -529,6 +667,30 @@ fun AnnotatePageScreen(
                                     )
                                 }
                             }
+                            // Active straight-line live preview with endpoint anchors
+                            val ls = dragLineStart
+                            val le = dragLineEnd
+                            if (ls != null && le != null) {
+                                val startPx = Offset(ls.x * size.width, ls.y * size.height)
+                                val endPx = Offset(le.x * size.width, le.y * size.height)
+                                drawLine(
+                                    color = selectedPenColor,
+                                    start = startPx,
+                                    end = endPx,
+                                    strokeWidth = (penWidthFraction * minDraw).coerceAtLeast(3f),
+                                    cap = StrokeCap.Round
+                                )
+                                drawCircle(
+                                    color = ScannerLaserCyan,
+                                    radius = 5.dp.toPx() / zoomScale.coerceAtLeast(1f),
+                                    center = startPx
+                                )
+                                drawCircle(
+                                    color = ScannerLaserCyan,
+                                    radius = 5.dp.toPx() / zoomScale.coerceAtLeast(1f),
+                                    center = endPx
+                                )
+                            }
                             // Active redaction preview
                             val rs = dragRectStart
                             val re = dragRectEnd
@@ -611,22 +773,46 @@ fun AnnotatePageScreen(
                             }
                         }
                     }
-                    }
 
-                    if (isZoomInspectMode) {
-                        ZoomableDocumentContainer(
-                            resetKey = state.page.id,
-                            maxScale = 5f,
-                            doubleTapScale = 2.6f,
-                            showZoomControlsOverlay = true,
-                            controlsPadding = PaddingValues(10.dp),
-                            testTagPrefix = "annotate_zoom",
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            pageStageContent()
+                        // Floating Zoom HUD pill when zoomed in
+                        if (zoomScale > 1.04f) {
+                            Surface(
+                                color = StudioSurfaceDark.copy(alpha = 0.90f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, ScannerLaserCyan.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .testTag("annotate_zoom_hud")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp, end = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "%${(zoomScale * 100f).roundToInt()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ScannerLaserCyan
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            zoomScale = 1f
+                                            panOffset = Offset.Zero
+                                            isZoomInspectMode = false
+                                        },
+                                        modifier = Modifier.testTag("annotate_zoom_reset")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ZoomOutMap,
+                                            contentDescription = "Yakınlaştırmayı sıfırla",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    } else {
-                        pageStageContent()
                     }
                 }
             }
@@ -800,6 +986,79 @@ fun AnnotatePageScreen(
                         )
                     }
                 }
+                AnnotationTool.LINE -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            penColors.forEach { c ->
+                                val selected = c == selectedPenColor
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                        .border(
+                                            width = if (selected) 3.dp else 1.dp,
+                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.3f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { selectedPenColor = c }
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            FilterChip(
+                                selected = lineSnap45,
+                                onClick = { lineSnap45 = !lineSnap45 },
+                                label = {
+                                    Text(
+                                        text = "45° Kilit",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ScannerLaserCyan.copy(alpha = 0.24f),
+                                    selectedLabelColor = ScannerLaserCyan,
+                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    labelColor = Color.White.copy(alpha = 0.8f)
+                                ),
+                                modifier = Modifier.testTag("annotate_line_snap_toggle")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PEN_BRUSH_PRESETS.forEach { preset ->
+                                val isSel = kotlin.math.abs(penWidthFraction - preset.widthFraction) < 0.002f
+                                Surface(
+                                    onClick = { penWidthFraction = preset.widthFraction },
+                                    color = if (isSel) ScannerLaserCyan.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, if (isSel) ScannerLaserCyan else Color.White.copy(alpha = 0.16f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .weight(1f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSel) ScannerLaserCyan else Color.White.copy(alpha = 0.85f),
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 AnnotationTool.REDACT -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -926,58 +1185,76 @@ fun AnnotatePageScreen(
                     }
                 }
                 AnnotationTool.NOTE -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            onClick = { showNoteDialog = true },
-                            color = ScannerLaserCyan.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, ScannerLaserCyan),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                onClick = { showNoteDialog = true },
+                                color = ScannerLaserCyan.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, ScannerLaserCyan),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = null, tint = ScannerLaserCyan, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Metin / Damga", color = ScannerLaserCyan, style = MaterialTheme.typography.labelLarge)
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = null, tint = ScannerLaserCyan, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Metin / Damga", color = ScannerLaserCyan, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    val today = SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
+                                    val (cx, cy) = computeStaggeredStampPosition(textNotes.size)
+                                    val stamp = NormalizedTextStamp(
+                                        id = UUID.randomUUID().toString(),
+                                        text = today,
+                                        centerX = cx,
+                                        centerY = cy,
+                                        argbColor = selectedPenColor.toArgb()
+                                    )
+                                    textNotes.add(stamp)
+                                    undoStack.add(AnnotationAction.AddText(stamp))
+                                    redoStack.clear()
+                                },
+                                color = Color.White.copy(alpha = 0.1f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Bugünün Tarihi", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                }
                             }
                         }
-                        Surface(
-                            onClick = {
-                                val today = SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr-TR")).format(Date())
+                        AnnotateQuickStampsBar(
+                            onStampSelected = { preset ->
+                                val (cx, cy) = computeStaggeredStampPosition(textNotes.size)
                                 val stamp = NormalizedTextStamp(
                                     id = UUID.randomUUID().toString(),
-                                    text = today,
-                                    centerX = 0.72f,
-                                    centerY = 0.16f,
-                                    argbColor = selectedPenColor.toArgb()
+                                    text = preset.label,
+                                    centerX = cx,
+                                    centerY = cy,
+                                    argbColor = preset.argbColor
                                 )
                                 textNotes.add(stamp)
                                 undoStack.add(AnnotationAction.AddText(stamp))
                                 redoStack.clear()
-                            },
-                            color = Color.White.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Bugünün Tarihi", color = Color.White, style = MaterialTheme.typography.labelLarge)
                             }
-                        }
+                        )
                     }
                 }
             }

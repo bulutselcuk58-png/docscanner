@@ -12,7 +12,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.scanner.AutoLockTimeout
+import com.example.scanner.CameraGridCustomization
 import com.example.scanner.CameraGridGuide
+import com.example.scanner.parseCameraGridCustomization
+import com.example.scanner.serializeCameraGridCustomization
 import com.example.scanner.DocumentCategory
 import com.example.scanner.ExternalShareMode
 import com.example.scanner.NamingTemplate
@@ -96,10 +99,15 @@ data class AppSettings(
     val customEnhancePresets: List<CustomEnhancePreset> = emptyList(),
     val preferWideAngleA4: Boolean = false,
     val cameraGridGuide: CameraGridGuide = CameraGridGuide.THIRDS,
-    val cameraSpiritLevelEnabled: Boolean = true
+    val cameraGridCustomization: CameraGridCustomization = CameraGridCustomization(),
+    val cameraSpiritLevelEnabled: Boolean = true,
+    val cameraTimerSeconds: Int = 0,
+    val categoryDefaultFilters: Map<DocumentCategory, ScanFilter> = emptyMap()
 ) {
     val hasPinSet: Boolean get() = pinHash.isNotBlank() && pinSalt.isNotBlank()
     val isDriveConnected: Boolean get() = driveAccountEmail.isNotBlank()
+    fun defaultFilterFor(category: DocumentCategory): ScanFilter =
+        resolveDefaultFilterForCategory(category, categoryDefaultFilters, defaultFilter)
 }
 
 class SettingsPreferences(private val context: Context) {
@@ -159,7 +167,10 @@ class SettingsPreferences(private val context: Context) {
         val CUSTOM_ENHANCE_PRESETS = stringPreferencesKey("custom_enhance_presets")
         val PREFER_WIDE_ANGLE_A4 = booleanPreferencesKey("prefer_wide_angle_a4")
         val CAMERA_GRID_GUIDE = stringPreferencesKey("camera_grid_guide")
+        val CAMERA_GRID_CUSTOMIZATION = stringPreferencesKey("camera_grid_customization")
         val CAMERA_SPIRIT_LEVEL_ENABLED = booleanPreferencesKey("camera_spirit_level_enabled")
+        val CAMERA_TIMER_SECONDS = intPreferencesKey("camera_timer_seconds")
+        val CATEGORY_DEFAULT_FILTERS = stringPreferencesKey("category_default_filters")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data
@@ -180,7 +191,9 @@ class SettingsPreferences(private val context: Context) {
             cameraGridGuide = prefs[Keys.CAMERA_GRID_GUIDE]
                 ?.let { runCatching { CameraGridGuide.valueOf(it) }.getOrNull() }
                 ?: CameraGridGuide.THIRDS,
+            cameraGridCustomization = parseCameraGridCustomization(prefs[Keys.CAMERA_GRID_CUSTOMIZATION]),
             cameraSpiritLevelEnabled = prefs[Keys.CAMERA_SPIRIT_LEVEL_ENABLED] ?: true,
+            cameraTimerSeconds = sanitizeCameraTimerSeconds(prefs[Keys.CAMERA_TIMER_SECONDS] ?: 0),
             defaultFilter = prefs[Keys.DEFAULT_FILTER]
                 ?.let { runCatching { ScanFilter.valueOf(it) }.getOrNull() }
                 ?: ScanFilter.AUTO,
@@ -252,7 +265,8 @@ class SettingsPreferences(private val context: Context) {
             defaultPdfProfileId = prefs[Keys.DEFAULT_PDF_PROFILE_ID] ?: "",
             lastSettingsBackupAt = prefs[Keys.LAST_SETTINGS_BACKUP_AT] ?: 0L,
             savedFilterPresets = decodeSavedFilterPresets(prefs[Keys.SAVED_FILTER_PRESETS]),
-            customEnhancePresets = decodeCustomEnhancePresets(prefs[Keys.CUSTOM_ENHANCE_PRESETS])
+            customEnhancePresets = decodeCustomEnhancePresets(prefs[Keys.CUSTOM_ENHANCE_PRESETS]),
+            categoryDefaultFilters = parseCategoryDefaultFilters(prefs[Keys.CATEGORY_DEFAULT_FILTERS])
         )
     }
 
@@ -274,6 +288,23 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setDefaultFilter(filter: ScanFilter) {
         context.settingsDataStore.edit { it[Keys.DEFAULT_FILTER] = filter.name }
+    }
+
+    suspend fun setCategoryDefaultFilter(category: DocumentCategory, filter: ScanFilter?) {
+        if (category == DocumentCategory.ALL) return
+        context.settingsDataStore.edit { prefs ->
+            val current = parseCategoryDefaultFilters(prefs[Keys.CATEGORY_DEFAULT_FILTERS]).toMutableMap()
+            if (filter == null) {
+                current.remove(category)
+            } else {
+                current[category] = filter
+            }
+            if (current.isEmpty()) {
+                prefs.remove(Keys.CATEGORY_DEFAULT_FILTERS)
+            } else {
+                prefs[Keys.CATEGORY_DEFAULT_FILTERS] = serializeCategoryDefaultFilters(current)
+            }
+        }
     }
 
     suspend fun setPdfPageSize(size: PdfPageSize) {
@@ -337,8 +368,18 @@ class SettingsPreferences(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.CAMERA_GRID_GUIDE] = guide.name }
     }
 
+    suspend fun setCameraGridCustomization(customization: CameraGridCustomization) {
+        context.settingsDataStore.edit {
+            it[Keys.CAMERA_GRID_CUSTOMIZATION] = serializeCameraGridCustomization(customization)
+        }
+    }
+
     suspend fun setCameraSpiritLevelEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.CAMERA_SPIRIT_LEVEL_ENABLED] = enabled }
+    }
+
+    suspend fun setCameraTimerSeconds(seconds: Int) {
+        context.settingsDataStore.edit { it[Keys.CAMERA_TIMER_SECONDS] = sanitizeCameraTimerSeconds(seconds) }
     }
 
     suspend fun savePinCredentials(hash: String, salt: String) {
@@ -640,6 +681,7 @@ class SettingsPreferences(private val context: Context) {
             prefs.remove(Keys.AUTO_AI_REFINE)
             prefs.remove(Keys.AUTO_ENHANCE)
             prefs.remove(Keys.DEFAULT_FILTER)
+            prefs.remove(Keys.CATEGORY_DEFAULT_FILTERS)
             prefs.remove(Keys.PDF_PAGE_SIZE)
             prefs.remove(Keys.PDF_COMPRESSION)
             prefs.remove(Keys.PDF_INCLUDE_PAGE_NUMBERS)
@@ -661,6 +703,8 @@ class SettingsPreferences(private val context: Context) {
             prefs.remove(Keys.MONTHLY_RECEIPT_BUDGET_LIMIT)
             prefs.remove(Keys.READER_PAPER_MODE)
             prefs.remove(Keys.EXTERNAL_SHARE_MODE)
+            prefs.remove(Keys.CAMERA_TIMER_SECONDS)
+            prefs.remove(Keys.CAMERA_GRID_CUSTOMIZATION)
             prefs.remove(Keys.DEFAULT_PDF_PROFILE_ID)
         }
     }
@@ -705,8 +749,16 @@ class SettingsPreferences(private val context: Context) {
             prefs[Keys.DEFAULT_OCR_ENGINE] = payload.defaultOcrEngine.key
             prefs[Keys.LOW_LIGHT_SUGGESTIONS_ENABLED] = payload.lowLightSuggestionsEnabled
             prefs[Keys.CAMERA_GRID_GUIDE] = payload.cameraGridGuide.name
+            prefs[Keys.CAMERA_GRID_CUSTOMIZATION] = serializeCameraGridCustomization(payload.cameraGridCustomization)
             prefs[Keys.CAMERA_SPIRIT_LEVEL_ENABLED] = payload.cameraSpiritLevelEnabled
+            prefs[Keys.CAMERA_TIMER_SECONDS] = sanitizeCameraTimerSeconds(payload.cameraTimerSeconds)
             prefs[Keys.DEFAULT_FILTER] = payload.defaultFilter.name
+            val restoredCatFilters = payload.categoryDefaultFilters.filterKeys { it != DocumentCategory.ALL }
+            if (restoredCatFilters.isEmpty()) {
+                prefs.remove(Keys.CATEGORY_DEFAULT_FILTERS)
+            } else {
+                prefs[Keys.CATEGORY_DEFAULT_FILTERS] = serializeCategoryDefaultFilters(restoredCatFilters)
+            }
             prefs[Keys.SCAN_QUALITY] = payload.scanQuality.name
             prefs[Keys.PDF_PAGE_SIZE] = payload.pdfPageSize.name
             prefs[Keys.PDF_COMPRESSION] = payload.pdfCompression.name
@@ -847,3 +899,58 @@ fun removeRecentSearchQueryFromList(
     if (normalizedTarget.isEmpty()) return current
     return current.filterNot { normalizeTurkishSearch(it.trim()) == normalizedTarget }
 }
+
+/**
+ * Pure-Kotlin helper that returns the configured default scan filter for [category],
+ * falling back to [globalDefault] when no category-specific override exists.
+ */
+fun resolveDefaultFilterForCategory(
+    category: DocumentCategory,
+    overrides: Map<DocumentCategory, ScanFilter>,
+    globalDefault: ScanFilter
+): ScanFilter {
+    if (category == DocumentCategory.ALL) return globalDefault
+    return overrides[category] ?: globalDefault
+}
+
+fun parseCategoryDefaultFilters(raw: String?): Map<DocumentCategory, ScanFilter> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val result = LinkedHashMap<DocumentCategory, ScanFilter>()
+    raw.split(",").forEach { entry ->
+        val parts = entry.split("=")
+        if (parts.size == 2) {
+            val cat = DocumentCategory.entries.firstOrNull {
+                it != DocumentCategory.ALL && it.key.equals(parts[0].trim(), ignoreCase = true)
+            }
+            val filter = ScanFilter.entries.firstOrNull {
+                it.name.equals(parts[1].trim(), ignoreCase = true)
+            }
+            if (cat != null && filter != null) {
+                result[cat] = filter
+            }
+        }
+    }
+    return result
+}
+
+fun serializeCategoryDefaultFilters(map: Map<DocumentCategory, ScanFilter>): String {
+    return map.entries
+        .filter { it.key != DocumentCategory.ALL }
+        .sortedBy { it.key.ordinal }
+        .joinToString(",") { "${it.key.key}=${it.value.name}" }
+}
+
+/**
+ * Ensures the camera self-timer setting is always one of the supported values: 0 (off), 2s, or 5s.
+ */
+fun sanitizeCameraTimerSeconds(raw: Int): Int = if (raw in setOf(0, 2, 5)) raw else 0
+
+/**
+ * Cycles the camera self-timer preset: Off (0) -> 2s -> 5s -> Off (0).
+ */
+fun nextCameraTimerSeconds(current: Int): Int = when (sanitizeCameraTimerSeconds(current)) {
+    0 -> 2
+    2 -> 5
+    else -> 0
+}
+

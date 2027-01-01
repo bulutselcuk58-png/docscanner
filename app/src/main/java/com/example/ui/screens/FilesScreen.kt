@@ -163,11 +163,17 @@ import com.example.ui.components.BatchSecureArchivePdfDialog
 import com.example.ui.components.CategoryFolderRulesDialog
 import com.example.ui.components.CategorySearchGroupBanner
 import com.example.ui.components.DocumentGridDensity
+import com.example.ui.components.FilesArchiveHealthBar
+import com.example.ui.components.FilesHealthFilter
+import com.example.ui.components.FilesHealthFilterChipItem
 import com.example.ui.components.FilesTabletPreviewPane
 import com.example.ui.components.GridCardMultiPageThumbnailStrip
 import com.example.ui.components.QuickBatchMoveFolderDialog
 import com.example.ui.components.QuickBatchTagsDialog
 import com.example.ui.components.RecentSearchChipsRow
+import com.example.ui.components.computeFilesArchiveHealthSummary
+import com.example.ui.components.computeFilesHealthCounts
+import com.example.ui.components.matchesFilesHealthFilter
 import com.example.ui.components.SaveFilterPresetDialog
 import com.example.ui.components.SavedFilterPresetsRow
 import com.example.ui.components.ScannedDocumentThumbnailPreviewSheet
@@ -354,28 +360,35 @@ fun FilesScreen(
         counts
     }
 
+    var selectedHealthFilter by remember { mutableStateOf(FilesHealthFilter.NONE) }
+    val healthCounts = remember(documents) { computeFilesHealthCounts(documents) }
+
     val displayedDocuments = remember(
         documents,
         allStatuses,
         selectedStatusFilter,
         selectedSmartCollection,
-        selectedOcrLanguageFilter
+        selectedOcrLanguageFilter,
+        selectedHealthFilter
     ) {
         val nowMs = System.currentTimeMillis()
         val filter = selectedStatusFilter
         val langFilter = selectedOcrLanguageFilter
+        val health = selectedHealthFilter
         documents.filter { doc ->
             val st = allStatuses[doc.document.id] ?: DocumentWorkflowStatus.NONE
             val matchesStatus = filter == null || st == filter
             val matchesSmart = matchesSmartCollection(doc, selectedSmartCollection, st, nowMs)
             val matchesOcrLang = matchesOcrLanguageFilter(doc, langFilter)
-            matchesStatus && matchesSmart && matchesOcrLang
+            val matchesHealth = matchesFilesHealthFilter(doc, health)
+            matchesStatus && matchesSmart && matchesOcrLang && matchesHealth
         }
     }
 
     val activeFilterCount = (if (dateFilter != DateFilter.ALL) 1 else 0) +
         (if (favoritesOnly) 1 else 0) +
-        (if (!selectedTag.isNullOrBlank()) 1 else 0)
+        (if (!selectedTag.isNullOrBlank()) 1 else 0) +
+        (if (selectedHealthFilter != FilesHealthFilter.NONE) 1 else 0)
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -619,34 +632,21 @@ fun FilesScreen(
         val emptyFolderCount = remember(folders, folderDocCounts) {
             folders.count { (folderDocCounts[it.id] ?: 0) == 0 }
         }
-        if (emptyFolderCount > 0 && !isSelectionMode) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .minimumInteractiveComponentSize()
-                    .clickable(onClick = onCleanEmptyFolders)
-                    .testTag("files_clean_empty_folders_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.FolderOff, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "$emptyFolderCount boş klasörü tek dokunuşla temizle",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(Icons.Rounded.CleaningServices, contentDescription = "Temizle", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                }
+        if (!isSelectionMode) {
+            val healthSummary = remember(emptyFolderCount, missingOcrCount, lockedCount) {
+                computeFilesArchiveHealthSummary(
+                    emptyFolderCount = emptyFolderCount,
+                    missingOcrCount = missingOcrCount,
+                    lockedCount = lockedCount
+                )
             }
+            FilesArchiveHealthBar(
+                summary = healthSummary,
+                isOcrIndexing = ocrIndexState.isIndexing,
+                onCleanEmptyFolders = onCleanEmptyFolders,
+                onIndexMissingOcr = onIndexMissingOcr,
+                onOpenVault = onOpenVault
+            )
         }
 
         // Always-Visible Search Bar & Quick Filters
@@ -864,6 +864,48 @@ fun FilesScreen(
                             },
                             label = { Text("Sadece OCR Metni", style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier.testTag("files_search_mode_ocr")
+                        )
+                    }
+                    item {
+                        FilesHealthFilterChipItem(
+                            filter = FilesHealthFilter.UNTAGGED,
+                            count = healthCounts.untaggedCount,
+                            selected = selectedHealthFilter == FilesHealthFilter.UNTAGGED,
+                            onToggle = {
+                                selectedHealthFilter = if (selectedHealthFilter == FilesHealthFilter.UNTAGGED) {
+                                    FilesHealthFilter.NONE
+                                } else {
+                                    FilesHealthFilter.UNTAGGED
+                                }
+                            }
+                        )
+                    }
+                    item {
+                        FilesHealthFilterChipItem(
+                            filter = FilesHealthFilter.NO_OCR,
+                            count = healthCounts.noOcrCount,
+                            selected = selectedHealthFilter == FilesHealthFilter.NO_OCR,
+                            onToggle = {
+                                selectedHealthFilter = if (selectedHealthFilter == FilesHealthFilter.NO_OCR) {
+                                    FilesHealthFilter.NONE
+                                } else {
+                                    FilesHealthFilter.NO_OCR
+                                }
+                            }
+                        )
+                    }
+                    item {
+                        FilesHealthFilterChipItem(
+                            filter = FilesHealthFilter.MULTI_PAGE,
+                            count = healthCounts.multiPageCount,
+                            selected = selectedHealthFilter == FilesHealthFilter.MULTI_PAGE,
+                            onToggle = {
+                                selectedHealthFilter = if (selectedHealthFilter == FilesHealthFilter.MULTI_PAGE) {
+                                    FilesHealthFilter.NONE
+                                } else {
+                                    FilesHealthFilter.MULTI_PAGE
+                                }
+                            }
                         )
                     }
                     if (ocrIndexState.isIndexing || missingOcrCount > 0) {
@@ -1561,8 +1603,12 @@ fun FilesScreen(
                     emptyList()
                 }
             }
-            val viewDuplicateGroups = remember(displayedDocuments) {
-                if (displayedDocuments.size >= 2) findDuplicateDocumentGroups(displayedDocuments) else emptyList()
+            val viewDuplicateGroups = remember(displayedDocuments, duplicateGroups, hasActiveSearchOrFilters) {
+                when {
+                    !hasActiveSearchOrFilters -> duplicateGroups
+                    displayedDocuments.size >= 2 -> findDuplicateDocumentGroups(displayedDocuments)
+                    else -> emptyList()
+                }
             }
             if (viewDuplicateGroups.isNotEmpty() && !isSelectionMode && (hasActiveSearchOrFilters)) {
                 val viewExtraDupCount = viewDuplicateGroups.sumOf { (it.docs.size - 1).coerceAtLeast(0) }
@@ -1925,350 +1971,42 @@ fun FilesScreen(
         }
     }
 
-    AnimatedVisibility(
+    FilesBatchActionDock(
         visible = isSelectionMode,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
+        documents = documents,
+        displayedDocuments = displayedDocuments,
+        selectedIds = selectedIds,
+        isAutoTagging = isAutoTagging,
+        onUpdateSelection = { selectedIds = it },
+        onCloseSelectionMode = {
+            isSelectionMode = false
+            selectedIds = emptySet()
+        },
+        onSmartAutoTag = onSmartAutoTag,
+        onBatchToggleFavorite = onBatchToggleFavorite,
+        onBatchTogglePin = onBatchTogglePin,
+        onBatchCatalogPdf = onBatchCatalogPdf,
+        onRunAiOrganize = onRunAiOrganize,
+        onOpenBatchSecurePdf = { showBatchSecurePdfDialog = true },
+        onOpenPortfolioWithDocs = onOpenPortfolioWithDocs,
+        onOpenBriefingWithDocs = onOpenBriefingWithDocs,
+        onSharePdf = onSharePdf,
+        onMergeDocuments = onMergeDocuments,
+        onOpenMoveDialog = { showMoveDialog = true },
+        onOpenBatchStatusDialog = { showBatchStatusDialog = true },
+        onOpenBatchTagsDialog = { showBatchTagsDialog = true },
+        onOpenBatchCategoryDialog = { showBatchCategoryDialog = true },
+        onOpenBatchDeleteConfirm = { showBatchDeleteConfirm = true },
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .padding(start = 12.dp, end = 12.dp, bottom = 92.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("files_batch_action_bar")
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                val allSelectedDock = displayedDocuments.isNotEmpty() && selectedIds.size == displayedDocuments.size
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = "${selectedIds.size} seçili",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                selectedIds = if (allSelectedDock) emptySet() else displayedDocuments.map { it.document.id }.toSet()
-                            },
-                            modifier = Modifier.testTag("files_batch_dock_select_all")
-                        ) {
-                            Text(if (allSelectedDock) "Temizle" else "Tümü", style = MaterialTheme.typography.labelMedium)
-                        }
-                        val untaggedIds = remember(displayedDocuments) {
-                            displayedDocuments.filter { it.document.tags.isBlank() }.map { it.document.id }.toSet()
-                        }
-                        if (untaggedIds.isNotEmpty()) {
-                            TextButton(
-                                onClick = { selectedIds = untaggedIds },
-                                modifier = Modifier.testTag("files_batch_dock_select_untagged")
-                            ) {
-                                Text("Etiketsiz (${untaggedIds.size})", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        val unfiledIds = remember(displayedDocuments) {
-                            displayedDocuments.filter { it.document.folderId == null }.map { it.document.id }.toSet()
-                        }
-                        if (unfiledIds.isNotEmpty()) {
-                            TextButton(
-                                onClick = { selectedIds = unfiledIds },
-                                modifier = Modifier.testTag("files_batch_dock_select_unfiled")
-                            ) {
-                                Text("Klasörsüz (${unfiledIds.size})", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        if (displayedDocuments.isNotEmpty()) {
-                            TextButton(
-                                onClick = {
-                                    val allIds = displayedDocuments.map { it.document.id }.toSet()
-                                    selectedIds = allIds - selectedIds
-                                },
-                                modifier = Modifier.testTag("files_batch_dock_invert")
-                            ) {
-                                Text("Ters Seç", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            isSelectionMode = false
-                            selectedIds = emptySet()
-                        },
-                        modifier = Modifier.testTag("files_batch_dock_close")
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Toplu işlem çubuğunu kapat")
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Tag,
-                            label = if (isAutoTagging) "Etiketliyor" else "Oto Etiket",
-                            enabled = selectedIds.isNotEmpty() && !isAutoTagging,
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_auto_tag_button",
-                            onClick = {
-                                val chosen = documents.filter { it.document.id in selectedIds }
-                                if (chosen.isNotEmpty()) {
-                                    onSmartAutoTag(chosen)
-                                    isSelectionMode = false
-                                    selectedIds = emptySet()
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Star,
-                            label = "Favori",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = FavoriteGold,
-                            testTag = "files_batch_favorite_button",
-                            onClick = {
-                                val chosen = documents.filter { it.document.id in selectedIds }
-                                if (chosen.isNotEmpty()) {
-                                    onBatchToggleFavorite(chosen)
-                                    isSelectionMode = false
-                                    selectedIds = emptySet()
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.PushPin,
-                            label = "Sabitle",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_pin_button",
-                            onClick = {
-                                val chosen = documents.filter { it.document.id in selectedIds }
-                                if (chosen.isNotEmpty()) {
-                                    onBatchTogglePin(chosen)
-                                    isSelectionMode = false
-                                    selectedIds = emptySet()
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.AutoMirrored.Rounded.MenuBook,
-                            label = "Katalog PDF",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.secondary,
-                            testTag = "files_batch_catalog_pdf_button",
-                            onClick = {
-                                val chosen = displayedDocuments.filter { it.document.id in selectedIds }
-                                if (chosen.isNotEmpty()) {
-                                    onBatchCatalogPdf(chosen)
-                                    isSelectionMode = false
-                                    selectedIds = emptySet()
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.AutoAwesome,
-                            label = "YZ Düzenle",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_ai_organize_button",
-                            onClick = {
-                                val chosen = documents.filter { it.document.id in selectedIds }
-                                if (chosen.isNotEmpty()) {
-                                    onRunAiOrganize(chosen)
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Lock,
-                            label = "Güvenli PDF",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_secure_pdf_button",
-                            onClick = { showBatchSecurePdfDialog = true }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.PictureAsPdf,
-                            label = "Proje PDF",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.secondary,
-                            testTag = "files_batch_portfolio_pdf_button",
-                            onClick = {
-                                val ordered = displayedDocuments
-                                    .map { it.document.id }
-                                    .filter { it in selectedIds }
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                                onOpenPortfolioWithDocs(ordered)
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Summarize,
-                            label = "YZ Özet",
-                            enabled = selectedIds.size >= 2,
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_briefing_button",
-                            onClick = {
-                                val chosenIds = selectedIds
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                                onOpenBriefingWithDocs(chosenIds)
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Share,
-                            label = "PDF Paylaş",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_share_pdf_button",
-                            onClick = {
-                                val chosen = documents.filter { it.document.id in selectedIds }
-                                if (chosen.size == 1) {
-                                    onSharePdf(chosen.first())
-                                } else if (chosen.size >= 2) {
-                                    onMergeDocuments(chosen)
-                                }
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                            label = "Taşı",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_move_button",
-                            onClick = { showMoveDialog = true }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Verified,
-                            label = "Durum",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_status_button",
-                            onClick = { showBatchStatusDialog = true }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Tag,
-                            label = "Etiket",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.secondary,
-                            testTag = "files_batch_tag_button",
-                            onClick = { showBatchTagsDialog = true }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.Category,
-                            label = "Kategori",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            testTag = "files_batch_category_button",
-                            onClick = { showBatchCategoryDialog = true }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.AutoMirrored.Rounded.MergeType,
-                            label = "Birleştir",
-                            enabled = selectedIds.size >= 2,
-                            tint = MaterialTheme.colorScheme.primary,
-                            testTag = "files_batch_merge_button",
-                            onClick = {
-                                val chosen = documents.filter { it.document.id in selectedIds }
-                                if (chosen.isNotEmpty()) onMergeDocuments(chosen)
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                            }
-                        )
-                    }
-                    item {
-                        BatchActionPill(
-                            icon = Icons.Rounded.DeleteOutline,
-                            label = "Sil",
-                            enabled = selectedIds.isNotEmpty(),
-                            tint = MaterialTheme.colorScheme.error,
-                            testTag = "files_batch_delete_button",
-                            onClick = { showBatchDeleteConfirm = true }
-                        )
-                    }
-                }
-            }
-        }
-    }
+    )
 }
 
     if (showNewFolderDialog) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("Yeni Klasör") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    placeholder = { Text("Örn. Faturalar 2026") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (name.isNotBlank()) onCreateFolder(name)
-                        showNewFolderDialog = false
-                    }
-                ) { Text("Oluştur") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewFolderDialog = false }) { Text("İptal") }
-            }
+        FilesNewFolderDialog(
+            onCreate = onCreateFolder,
+            onDismiss = { showNewFolderDialog = false }
         )
     }
 
@@ -2284,166 +2022,33 @@ fun FilesScreen(
     }
 
     if (showMoveDialog) {
-        var inlineFolderName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showMoveDialog = false },
-            title = { Text("${selectedIds.size} Belgeyi Klasöre Taşı") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = inlineFolderName,
-                            onValueChange = { inlineFolderName = it.take(32) },
-                            placeholder = { Text("Yeni klasör adı…") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("move_dialog_new_folder_input")
-                        )
-                        IconButton(
-                            onClick = {
-                                val clean = inlineFolderName.trim()
-                                if (clean.isNotEmpty()) {
-                                    onCreateFolder(clean)
-                                    inlineFolderName = ""
-                                }
-                            },
-                            enabled = inlineFolderName.isNotBlank(),
-                            modifier = Modifier.testTag("move_dialog_create_folder_btn")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = "Yeni klasör ekle",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    HorizontalDivider()
-                    Surface(
-                        onClick = {
-                            onMoveDocsToFolder(selectedIds, null)
-                            showMoveDialog = false
-                            isSelectionMode = false
-                            selectedIds = emptySet()
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Folder, contentDescription = null)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Ana Klasör (Klasörsüz)")
-                        }
-                    }
-                    folders.forEach { folder ->
-                        Surface(
-                            onClick = {
-                                onMoveDocsToFolder(selectedIds, folder.id)
-                                showMoveDialog = false
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(folder.name)
-                            }
-                        }
-                    }
-                }
+        FilesMoveToFolderDialog(
+            title = "${selectedIds.size} Belgeyi Klasöre Taşı",
+            folders = folders,
+            newFolderInputTag = "move_dialog_new_folder_input",
+            createFolderBtnTag = "move_dialog_create_folder_btn",
+            onCreateFolder = onCreateFolder,
+            onSelectFolder = { folderId ->
+                onMoveDocsToFolder(selectedIds, folderId)
+                showMoveDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
             },
-            confirmButton = {
-                TextButton(onClick = { showMoveDialog = false }) { Text("Kapat") }
-            }
+            onDismiss = { showMoveDialog = false }
         )
     }
 
     quickFolderDoc?.let { target ->
-        var inlineFolderName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { quickFolderDoc = null },
-            title = { Text("Klasöre Taşı") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = target.document.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = inlineFolderName,
-                            onValueChange = { inlineFolderName = it },
-                            placeholder = { Text("Yeni klasör adı…") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = {
-                                val clean = inlineFolderName.trim()
-                                if (clean.isNotEmpty()) {
-                                    onCreateFolder(clean)
-                                    inlineFolderName = ""
-                                }
-                            },
-                            enabled = inlineFolderName.isNotBlank()
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Yeni klasör ekle", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                    HorizontalDivider()
-                    Surface(
-                        onClick = {
-                            onMoveDocsToFolder(setOf(target.document.id), null)
-                            quickFolderDoc = null
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Folder, contentDescription = null)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Ana Klasör (Klasörsüz)")
-                        }
-                    }
-                    folders.forEach { folder ->
-                        Surface(
-                            onClick = {
-                                onMoveDocsToFolder(setOf(target.document.id), folder.id)
-                                quickFolderDoc = null
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(folder.name)
-                            }
-                        }
-                    }
-                }
+        FilesMoveToFolderDialog(
+            title = "Klasöre Taşı",
+            subtitle = target.document.title,
+            folders = folders,
+            onCreateFolder = onCreateFolder,
+            onSelectFolder = { folderId ->
+                onMoveDocsToFolder(setOf(target.document.id), folderId)
+                quickFolderDoc = null
             },
-            confirmButton = {
-                TextButton(onClick = { quickFolderDoc = null }) { Text("Kapat") }
-            }
+            onDismiss = { quickFolderDoc = null }
         )
     }
 
@@ -2461,56 +2066,15 @@ fun FilesScreen(
     }
 
     if (showBatchStatusDialog) {
-        AlertDialog(
-            onDismissRequest = { showBatchStatusDialog = false },
-            title = { Text("Toplu Durum Ata") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "${selectedIds.size} seçili belge için durum etiketi seçin:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    DocumentWorkflowStatus.entries.forEach { st ->
-                        val stColor = Color(st.colorArgb)
-                        Surface(
-                            onClick = {
-                                onBatchUpdateStatus(selectedIds, st)
-                                showBatchStatusDialog = false
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("batch_status_${st.key.lowercase()}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(stColor)
-                                )
-                                Text(
-                                    text = if (st == DocumentWorkflowStatus.NONE) "Durumu Kaldır (Yok)" else st.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
+        FilesBatchStatusDialog(
+            selectedCount = selectedIds.size,
+            onSelectStatus = { st ->
+                onBatchUpdateStatus(selectedIds, st)
+                showBatchStatusDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
             },
-            confirmButton = {
-                TextButton(onClick = { showBatchStatusDialog = false }) { Text("Kapat") }
-            }
+            onDismiss = { showBatchStatusDialog = false }
         )
     }
 
@@ -2612,278 +2176,64 @@ fun FilesScreen(
     }
 
     pendingDeleteFolder?.let { folder ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteFolder = null },
-            title = { Text("Klasörü sil?") },
-            text = { Text("\"${folder.name}\" klasörü silinecek. İçindeki belgeler korunur ve klasörsüz listesine taşınır.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteFolder(folder)
-                        pendingDeleteFolder = null
-                    },
-                    modifier = Modifier.testTag("confirm_delete_folder_btn")
-                ) {
-                    Text("Sil", color = MaterialTheme.colorScheme.error)
-                }
+        FilesDeleteFolderConfirmDialog(
+            folderName = folder.name,
+            onConfirm = {
+                onDeleteFolder(folder)
+                pendingDeleteFolder = null
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteFolder = null }) { Text("İptal") }
-            }
+            onDismiss = { pendingDeleteFolder = null }
         )
     }
 
     if (showBatchDeleteConfirm) {
-        val chosenCount = selectedIds.size
-        AlertDialog(
-            onDismissRequest = { showBatchDeleteConfirm = false },
-            title = { Text("Seçili belgeleri sil?") },
-            text = { Text("$chosenCount belge çöp kutusuna taşınacak. İsterseniz daha sonra geri yükleyebilirsiniz.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val chosen = documents.filter { it.document.id in selectedIds }
-                        onBatchDelete(chosen)
-                        showBatchDeleteConfirm = false
-                        isSelectionMode = false
-                        selectedIds = emptySet()
-                    },
-                    modifier = Modifier.testTag("files_batch_delete_confirm_button")
-                ) {
-                    Text("Sil", color = MaterialTheme.colorScheme.error)
-                }
+        FilesBatchDeleteConfirmDialog(
+            selectedCount = selectedIds.size,
+            onConfirm = {
+                val chosen = documents.filter { it.document.id in selectedIds }
+                onBatchDelete(chosen)
+                showBatchDeleteConfirm = false
+                isSelectionMode = false
+                selectedIds = emptySet()
             },
-            dismissButton = {
-                TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("İptal") }
-            }
+            onDismiss = { showBatchDeleteConfirm = false }
         )
     }
 
     if (showBatchCategoryDialog) {
-        AlertDialog(
-            onDismissRequest = { showBatchCategoryDialog = false },
-            title = { Text("Toplu Kategori Ata") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "${selectedIds.size} seçili belge için yeni kategori seçin:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    DocumentCategory.selectableCategories.forEach { cat ->
-                        Surface(
-                            onClick = {
-                                onBatchUpdateCategory(selectedIds, cat)
-                                showBatchCategoryDialog = false
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("batch_cat_${cat.key.lowercase()}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Category,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(cat.label, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                }
+        FilesBatchCategoryDialog(
+            selectedCount = selectedIds.size,
+            onSelectCategory = { cat ->
+                onBatchUpdateCategory(selectedIds, cat)
+                showBatchCategoryDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
             },
-            confirmButton = {
-                TextButton(onClick = { showBatchCategoryDialog = false }) { Text("Kapat") }
-            }
+            onDismiss = { showBatchCategoryDialog = false }
         )
     }
 
     if (showBatchTagsDialog) {
-        var tagsInput by remember { mutableStateOf("") }
-        var replaceExisting by remember { mutableStateOf(false) }
         val chosenDocsForTags = remember(documents, selectedIds) {
             documents.filter { it.document.id in selectedIds }
         }
-        val smartSuggestedTags = remember(chosenDocsForTags) {
-            val tr = Locale.forLanguageTag("tr-TR")
-            val combined = chosenDocsForTags.joinToString(" ") {
-                "${it.document.title} ${DocumentCategory.fromKey(it.document.categoryKey).label} ${it.document.extractedText.take(400)}"
-            }.lowercase(tr)
-            val yearStr = SimpleDateFormat("yyyy", Locale.US).format(Date())
-            buildList {
-                if (listOf("fatura", "fiş", "fis", "kdv", "tutar", "toplam").any { it in combined }) add("Fatura")
-                if (listOf("vergi", "beyanname", "kdv", "stopaj", "maliye").any { it in combined }) add("Vergi")
-                if (listOf("sözleşme", "sozlesme", "kira", "protokol", "taahhüt").any { it in combined }) add("Sözleşme")
-                if (listOf("garanti", "servis", "bakım", "bakim").any { it in combined }) add("Garanti")
-                if (listOf("kimlik", "pasaport", "ehliyet", "nüfus").any { it in combined }) add("Kimlik")
-                if (listOf("imza", "kaşe", "kase", "onay").any { it in combined }) add("İmzalı")
-                if (listOf("sağlık", "saglik", "rapor", "reçete", "recete", "hastane").any { it in combined }) add("Sağlık")
-                if (listOf("iban", "dekont", "havale", "eft", "banka").any { it in combined }) add("Banka")
-                if (listOf("acil", "son gün", "son tarih", "vade").any { it in combined }) add("Acil")
-                add(yearStr)
-                add("Arşiv")
-            }.distinct().take(8)
-        }
-        AlertDialog(
-            onDismissRequest = { showBatchTagsDialog = false },
-            title = { Text("Akıllı & Toplu Etiket Ata") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "${selectedIds.size} seçili belge için etiket yazın veya akıllı önerilere dokunun:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = tagsInput,
-                        onValueChange = { tagsInput = it },
-                        placeholder = { Text("Örn. Ödendi, 2026, Vergi") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("batch_tags_input")
-                    )
-                    if (smartSuggestedTags.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Akıllı Öneriler",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            val current = tagsInput.split(",")
-                                                .map { it.trim() }
-                                                .filter { it.isNotEmpty() }
-                                                .toMutableList()
-                                            smartSuggestedTags.take(3).forEach { s ->
-                                                if (current.none { it.equals(s, ignoreCase = true) }) current.add(s)
-                                            }
-                                            tagsInput = current.joinToString(", ")
-                                        },
-                                        modifier = Modifier.testTag("batch_tags_add_top_smart")
-                                    ) {
-                                        Text("İlk 3'ü Ekle", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            onSmartAutoTag(chosenDocsForTags)
-                                            showBatchTagsDialog = false
-                                            isSelectionMode = false
-                                            selectedIds = emptySet()
-                                        },
-                                        enabled = !isAutoTagging,
-                                        modifier = Modifier.testTag("batch_tags_ai_auto_button")
-                                    ) {
-                                        Text("YZ Oto-Etiketle", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(smartSuggestedTags) { tag ->
-                                    val selected = tagsInput.split(",").map { it.trim() }.any { it.equals(tag, ignoreCase = true) }
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            val current = tagsInput.split(",")
-                                                .map { it.trim() }
-                                                .filter { it.isNotEmpty() }
-                                                .toMutableList()
-                                            val existingIdx = current.indexOfFirst { it.equals(tag, ignoreCase = true) }
-                                            if (existingIdx >= 0) current.removeAt(existingIdx) else current.add(tag)
-                                            tagsInput = current.joinToString(", ")
-                                        },
-                                        label = { Text(tag, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (availableTags.isNotEmpty()) {
-                        Text(
-                            text = "Mevcut Etiketler",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(availableTags) { tag ->
-                                FilterChip(
-                                    selected = tagsInput.split(",").map { it.trim() }.contains(tag),
-                                    onClick = {
-                                        val current = tagsInput.split(",")
-                                            .map { it.trim() }
-                                            .filter { it.isNotEmpty() }
-                                            .toMutableList()
-                                        if (tag in current) current.remove(tag) else current.add(tag)
-                                        tagsInput = current.joinToString(", ")
-                                    },
-                                    label = { Text(tag, style = MaterialTheme.typography.labelSmall) }
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Mevcut etiketlerin üzerine yaz",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = replaceExisting,
-                            onCheckedChange = { replaceExisting = it },
-                            modifier = Modifier.testTag("batch_tags_replace_switch")
-                        )
-                    }
-                }
+        FilesBatchTagsDialog(
+            chosenDocs = chosenDocsForTags,
+            availableTags = availableTags,
+            isAutoTagging = isAutoTagging,
+            onSmartAutoTag = { chosen ->
+                onSmartAutoTag(chosen)
+                showBatchTagsDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val parsed = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                        val chosen = documents.filter { it.document.id in selectedIds }
-                        onBatchApplyTags(chosen, parsed, replaceExisting)
-                        showBatchTagsDialog = false
-                        isSelectionMode = false
-                        selectedIds = emptySet()
-                    },
-                    modifier = Modifier.testTag("batch_tags_save_button")
-                ) { Text("Uygula") }
+            onApplyTags = { parsed, replaceExisting ->
+                onBatchApplyTags(chosenDocsForTags, parsed, replaceExisting)
+                showBatchTagsDialog = false
+                isSelectionMode = false
+                selectedIds = emptySet()
             },
-            dismissButton = {
-                TextButton(onClick = { showBatchTagsDialog = false }) { Text("İptal") }
-            }
+            onDismiss = { showBatchTagsDialog = false }
         )
     }
 

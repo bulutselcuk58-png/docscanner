@@ -1025,6 +1025,8 @@ private fun ToolsTabContent(
     val pinnedToolIds by viewModel.pinnedToolIds.collectAsStateWithLifecycle()
     val recentToolIds by viewModel.recentToolIds.collectAsStateWithLifecycle()
     val usageProfile by viewModel.usageProfile.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val offlineAiPendingCount by viewModel.offlineAiPendingCount.collectAsStateWithLifecycle()
 
     ToolsScreen(
         allDocuments = allDocumentsRaw,
@@ -1396,7 +1398,10 @@ private fun ToolsTabContent(
         onClearRecentTools = viewModel::clearRecentTools,
         onOpenQuickCommand = onOpenQuickCommand,
         usageProfile = usageProfile,
-        onChangeUsageProfile = viewModel::setUsageProfile
+        onChangeUsageProfile = viewModel::setUsageProfile,
+        isOnline = isOnline,
+        offlineAiPendingCount = offlineAiPendingCount,
+        onSyncOfflineAiNow = viewModel::syncOfflineAiQueueNow
     )
 }
 
@@ -1424,6 +1429,7 @@ private fun SettingsTabContent(
         onToggleAutoAi = viewModel::setAutoAiRefine,
         onToggleAutoEnhance = viewModel::setAutoEnhanceOnCrop,
         onSelectDefaultFilter = viewModel::setDefaultFilter,
+        onSetCategoryDefaultFilter = viewModel::setCategoryDefaultFilter,
         onSelectPdfSize = viewModel::setPdfPageSize,
         onSelectPdfCompression = viewModel::setPdfCompression,
         onTogglePdfPageNumbers = viewModel::setPdfIncludePageNumbers,
@@ -1470,6 +1476,7 @@ private fun SettingsTabContent(
         onSelectReaderPaperMode = viewModel::setReaderPaperModeKey,
         onSelectExternalShareMode = viewModel::setExternalShareMode,
         onSelectCameraGridGuide = viewModel::setCameraGridGuide,
+        onChangeCameraGridCustomization = viewModel::setCameraGridCustomization,
         onToggleCameraSpiritLevel = viewModel::setCameraSpiritLevelEnabled,
         onDeleteCustomPdfProfile = viewModel::deleteCustomPdfProfile,
         onRenameCustomPdfProfile = viewModel::renameCustomPdfProfile,
@@ -1492,6 +1499,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
     openPdfSheetForDocId: () -> Long?,
     openPdfLayoutOverride: () -> PdfPageLayoutMode?,
     onConsumeOpenPdfSheet: () -> Unit,
+    onOpenPdfSheetForDoc: (Long) -> Unit = {},
     onSwitchTab: (MainTab) -> Unit = {}
 ) {
     composable(Routes.CAMERA) {
@@ -1500,6 +1508,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
         val pendingPages by viewModel.pendingPages.collectAsStateWithLifecycle()
         val idFrontCaptured by viewModel.idFrontCaptured.collectAsStateWithLifecycle()
         val cameraRetakeIndex by viewModel.cameraRetakeIndex.collectAsStateWithLifecycle()
+        val batchBundleProgress by viewModel.batchBundleProgress.collectAsStateWithLifecycle()
 
         CameraScannerScreen(
             settings = settings,
@@ -1512,7 +1521,9 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onToggleAutoAi = viewModel::setAutoAiRefine,
             onTogglePreferWideAngleA4 = viewModel::setPreferWideAngleA4,
             onChangeGridGuide = viewModel::setCameraGridGuide,
+            onChangeGridCustomization = viewModel::setCameraGridCustomization,
             onToggleSpiritLevel = viewModel::setCameraSpiritLevelEnabled,
+            onChangeTimerSeconds = viewModel::setCameraTimerSeconds,
             onCapturedFile = { file, liveQuad, previewFilter, autoFixPerspShadow, instantEnhance ->
                 viewModel.handleCapturedFile(
                     file = file,
@@ -1533,6 +1544,23 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             },
             onOpenBatchReview = {
                 viewModel.openPendingBatchInCrop { navController.safeNavigate(Routes.CROP) }
+            },
+            batchBundleProgress = batchBundleProgress,
+            defaultBatchBundleTitle = viewModel.generateDefaultTitle(DocumentCategory.OTHER),
+            onClearPendingPages = viewModel::clearPendingPagesInCamera,
+            onBundleBatchToPdf = { title, autoFix, shareImmediately ->
+                viewModel.bundlePendingBatchPagesToPdf(
+                    title = title,
+                    autoFixPerspectiveAndShadows = autoFix,
+                    shareImmediately = shareImmediately
+                ) { docId, openPdfSheet ->
+                    if (openPdfSheet) {
+                        onOpenPdfSheetForDoc(docId)
+                    }
+                    navController.safeNavigate(Routes.detail(docId)) {
+                        popUpTo(Routes.MAIN) { inclusive = false }
+                    }
+                }
             },
             onRemovePendingPage = { index -> viewModel.removePendingPageInCamera(index) },
             onRestorePendingPage = { index, page -> viewModel.restorePendingPageInCamera(index, page) },
@@ -1569,6 +1597,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onRunAiDetect = viewModel::runAiCornerDetection,
             onSnapOnDevice = viewModel::snapQuadOnDevice,
             onSnapAllPages = viewModel::snapAllPendingQuadsOnDevice,
+            onApplyQuadToAllPages = viewModel::applyActiveQuadToAllPendingPages,
             onFullFrame = viewModel::selectFullFrameQuad,
             onRotate90 = viewModel::rotateCropImage90,
             onSplitBookSpread = viewModel::splitActiveCropAsBookSpread,
@@ -1638,6 +1667,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
             onSuggestMetadata = { viewModel.suggestMetadataForEnhance(silent = false) },
             onToggleShadowClean = viewModel::toggleEnhanceShadowClean,
             onOneTapLocalFix = viewModel::applyOneTapLocalDeskewAndShadowClean,
+            onApplyTouchUpEraser = viewModel::applyEnhanceTouchUpEraser,
             onCleanWithAi = viewModel::cleanEnhanceWithAi,
             onRestorePerspectiveSkewGlare = viewModel::restoreEnhancePerspectiveSkewAndGlareWithAi,
             onUndoAiClean = viewModel::undoEnhanceAiCleanup,
@@ -1802,7 +1832,7 @@ internal fun NavGraphBuilder.registerCoreScannerRoutes(
                 docState?.let { viewModel.writePdfToUriWithOptions(it, uri, opts) }
             },
             onShareCurrentImage = { path -> docState?.let { viewModel.sharePageImages(it, path) } },
-            onRequestAiSummary = { path -> viewModel.analyzeDocumentSummary(path) },
+            onRequestAiSummary = { path -> viewModel.analyzeDocumentSummary(path, docId) },
             onDismissAiSummary = viewModel::clearSummaryState,
             onBatchOcrDocument = {
                 docState?.let {

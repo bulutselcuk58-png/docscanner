@@ -93,7 +93,10 @@ import com.example.core.safeCopyPlainText
 import com.example.core.safeLaunchActivityResult
 import com.example.scanner.AnomalySeverity
 import com.example.scanner.DocumentAnomalyFinding
+import com.example.ui.components.AnomalySeverityDistributionBar
+import com.example.ui.components.computeAnomalySeverityCounts
 import com.example.ui.components.filterAnomalyFindings
+import com.example.ui.components.formatAnomalyAuditAsMarkdown
 import com.example.viewmodel.AnomalyAuditUiState
 import java.io.File
 
@@ -546,9 +549,30 @@ fun AnomalyAuditScreen(
                 if (res.findings.isNotEmpty()) {
                     val reviewedCount = res.findings.count { it.id in state.reviewedFindingIds }
                     val openCount = res.findings.size - reviewedCount
+                    val severityCounts = computeAnomalySeverityCounts(res.findings)
 
                     item(key = "review_progress_and_filters") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AnomalySeverityDistributionBar(
+                                counts = severityCounts,
+                                onCopyMarkdown = {
+                                    val md = formatAnomalyAuditAsMarkdown(
+                                        documentTitle = state.documentTitle,
+                                        verdictSummary = res.verdictSummary,
+                                        findings = res.findings,
+                                        reviewedIds = state.reviewedFindingIds
+                                    )
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Denetim Listesi (Markdown)",
+                                            text = md,
+                                            source = "Anomali Markdown Kopyalama"
+                                        )
+                                    }
+                                }
+                            )
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface,

@@ -94,8 +94,15 @@ enum class ScanFilter(val label: String, val shortLabel: String) {
     GRAY("Gri Ton", "Gri"),
     BW("Siyah-Beyaz", "S/B"),
     BW_HIGH_CONTRAST("S/B Yüksek Kontrast", "S/B+"),
+    BW_OTSU("Otsu S/B", "Otsu"),
+    WOLF_BW("Wolf S/B", "Wolf"),
     LOW_LIGHT_ADAPTIVE("Düşük Işık Adaptif", "Gece S/B"),
     NIGHT_ENHANCE("Düşük Işık Renkli", "Gece Renk"),
+    WHITEBOARD("Beyaz Tahta", "Tahta"),
+    OCR_ULTRA("OCR Netleştirme", "OCR+"),
+    ECO_PRINT("Toner Tasarrufu", "Toner"),
+    INK_POP("Mürekkep+", "Mürekkep+"),
+    SEPIA_ARCHIVE("Arşiv Sepya", "Sepya"),
     BRIGHTEN("Aydınlık", "Aydınlık"),
     ORIGINAL("Orijinal", "Orijinal")
 }
@@ -198,6 +205,93 @@ enum class CameraGridGuide(val label: String, val fullLabel: String) {
         A4_FRAME -> NONE
         NONE -> THIRDS
     }
+}
+
+enum class CameraGridColor(val label: String, val testTagSuffix: String) {
+    AUTO("Otomatik", "auto"),
+    WHITE("Beyaz", "white"),
+    CYAN("Camgöbeği", "cyan"),
+    AMBER("Amber", "amber"),
+    GREEN("Yeşil", "green")
+}
+
+enum class CameraGridLineStyle(val label: String, val testTagSuffix: String) {
+    SOLID("Düz", "solid"),
+    DASHED("Kesikli", "dashed")
+}
+
+const val CAMERA_GRID_MIN_OPACITY = 0.2f
+const val CAMERA_GRID_MAX_OPACITY = 1.0f
+const val CAMERA_GRID_MIN_STROKE_DP = 0.8f
+const val CAMERA_GRID_MAX_STROKE_DP = 2.6f
+
+data class CameraGridCustomization(
+    val opacity: Float = 0.6f,
+    val strokeWidthDp: Float = 1.2f,
+    val color: CameraGridColor = CameraGridColor.AUTO,
+    val lineStyle: CameraGridLineStyle = CameraGridLineStyle.SOLID,
+    val showCenterCrosshair: Boolean = true,
+    val showIntersectionDots: Boolean = true
+) {
+    fun sanitized(): CameraGridCustomization = copy(
+        opacity = sanitizeCameraGridOpacity(opacity),
+        strokeWidthDp = sanitizeCameraGridStrokeWidth(strokeWidthDp)
+    )
+
+    fun summaryLabel(): String {
+        val pct = (sanitizeCameraGridOpacity(opacity) * 100f).toInt()
+        return "${color.label} • %$pct • ${lineStyle.label}"
+    }
+}
+
+fun sanitizeCameraGridOpacity(raw: Float): Float =
+    if (raw.isFinite()) raw.coerceIn(CAMERA_GRID_MIN_OPACITY, CAMERA_GRID_MAX_OPACITY) else 0.6f
+
+fun sanitizeCameraGridStrokeWidth(raw: Float): Float =
+    if (raw.isFinite()) raw.coerceIn(CAMERA_GRID_MIN_STROKE_DP, CAMERA_GRID_MAX_STROKE_DP) else 1.2f
+
+fun serializeCameraGridCustomization(config: CameraGridCustomization): String {
+    val safe = config.sanitized()
+    return buildString {
+        append("o=").append(String.format(java.util.Locale.US, "%.2f", safe.opacity))
+        append(";w=").append(String.format(java.util.Locale.US, "%.2f", safe.strokeWidthDp))
+        append(";c=").append(safe.color.name)
+        append(";s=").append(safe.lineStyle.name)
+        append(";x=").append(if (safe.showCenterCrosshair) "1" else "0")
+        append(";d=").append(if (safe.showIntersectionDots) "1" else "0")
+    }
+}
+
+fun parseCameraGridCustomization(raw: String?): CameraGridCustomization {
+    if (raw.isNullOrBlank()) return CameraGridCustomization()
+    var opacity = 0.6f
+    var strokeWidth = 1.2f
+    var color = CameraGridColor.AUTO
+    var lineStyle = CameraGridLineStyle.SOLID
+    var crosshair = true
+    var dots = true
+    raw.split(";").forEach { entry ->
+        val idx = entry.indexOf('=')
+        if (idx <= 0 || idx >= entry.lastIndex) return@forEach
+        val key = entry.substring(0, idx).trim()
+        val value = entry.substring(idx + 1).trim()
+        when (key) {
+            "o" -> value.toFloatOrNull()?.let { opacity = sanitizeCameraGridOpacity(it) }
+            "w" -> value.toFloatOrNull()?.let { strokeWidth = sanitizeCameraGridStrokeWidth(it) }
+            "c" -> CameraGridColor.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }?.let { color = it }
+            "s" -> CameraGridLineStyle.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }?.let { lineStyle = it }
+            "x" -> crosshair = value != "0" && !value.equals("false", ignoreCase = true)
+            "d" -> dots = value != "0" && !value.equals("false", ignoreCase = true)
+        }
+    }
+    return CameraGridCustomization(
+        opacity = opacity,
+        strokeWidthDp = strokeWidth,
+        color = color,
+        lineStyle = lineStyle,
+        showCenterCrosshair = crosshair,
+        showIntersectionDots = dots
+    )
 }
 
 enum class NamingTemplate(val label: String, val patternHint: String) {
@@ -320,7 +414,9 @@ enum class QuickSharePreset(
     val targetSizeEnabled: Boolean,
     val targetMaxSizeMb: Float,
     val layoutMode: PdfPageLayoutMode,
-    val includeSearchableText: Boolean
+    val includeSearchableText: Boolean,
+    val includeCoverPage: Boolean = false,
+    val includeTableOfContents: Boolean = false
 ) {
     WHATSAPP(
         label = "WhatsApp",
@@ -339,6 +435,17 @@ enum class QuickSharePreset(
         targetMaxSizeMb = 5.0f,
         layoutMode = PdfPageLayoutMode.SINGLE,
         includeSearchableText = true
+    ),
+    ARCHIVE(
+        label = "Arşiv",
+        subtitle = "Kapak + İçindekiler + OCR",
+        compression = PdfCompressionPreset.BALANCED,
+        targetSizeEnabled = false,
+        targetMaxSizeMb = 5.0f,
+        layoutMode = PdfPageLayoutMode.SINGLE,
+        includeSearchableText = true,
+        includeCoverPage = true,
+        includeTableOfContents = true
     ),
     PRINT(
         label = "Yüksek Baskı",
@@ -470,7 +577,10 @@ data class PdfExportOptions(
         targetSizeEnabled = preset.targetSizeEnabled,
         targetMaxSizeMb = preset.targetMaxSizeMb,
         layoutMode = preset.layoutMode,
-        includeSearchableTextLayer = preset.includeSearchableText && hasOcrText
+        includeSearchableTextLayer = preset.includeSearchableText && hasOcrText,
+        includeCoverPage = preset.includeCoverPage,
+        includeTableOfContents = preset.includeTableOfContents,
+        includePageNumbers = if (preset == QuickSharePreset.ARCHIVE) true else includePageNumbers
     )
 }
 

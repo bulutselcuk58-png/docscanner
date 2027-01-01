@@ -119,20 +119,27 @@ import com.example.core.safeCopyPlainText
 import com.example.core.safeLaunchActivityResult
 import com.example.data.DocumentWithPages
 import com.example.scanner.CaptureMode
+import com.example.ui.components.CatalogToolEntry
+import com.example.ui.components.OfflineAiStatusBanner
+import com.example.ui.components.ToolGridRow
+import com.example.ui.components.ToolItem
+import com.example.ui.components.ToolPinManagerDialog
+import com.example.ui.components.ToolSearchResultRow
+import com.example.ui.components.ToolSection
+import com.example.ui.components.ToolsCompactHalfCard
+import com.example.ui.components.ToolsDensityMode
+import com.example.ui.components.ToolsDensityToggleChip
+import com.example.ui.components.ToolsGlobalDocumentMatchRow
+import com.example.ui.components.ToolsDocPickerCallbacks
+import com.example.ui.components.ToolsDocumentPickerDialog
+import com.example.ui.components.ToolsPinnedStripSection
+import com.example.ui.components.ToolsSearchEmptyState
+import com.example.ui.components.ToolsWideBannerCard
+import com.example.ui.components.computeToolsFilterSummary
+import com.example.ui.components.filterMatchingDocumentsForGlobalSearch
 import com.example.ui.theme.FavoriteGold
 import com.example.scanner.ToolCatalogCategory
 import com.example.viewmodel.QrResultState
-
-private data class CatalogToolEntry(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val keywords: String,
-    val category: ToolCatalogCategory,
-    val icon: ImageVector,
-    val color: Color,
-    val onClick: () -> Unit
-)
 
 @Composable
 fun ToolsScreen(
@@ -251,6 +258,9 @@ fun ToolsScreen(
     onOpenQuickCommand: () -> Unit = {},
     usageProfile: String = "BUSINESS",
     onChangeUsageProfile: (String) -> Unit = {},
+    isOnline: Boolean = true,
+    offlineAiPendingCount: Int = 0,
+    onSyncOfflineAiNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -362,6 +372,11 @@ fun ToolsScreen(
         onRecordToolUsed(entry.id)
         entry.onClick()
     }
+    var densityMode by remember { mutableStateOf(ToolsDensityMode.DETAILED) }
+    val matchingDocs = remember(allDocuments, toolSearchQuery) {
+        if (toolSearchQuery.isBlank()) emptyList()
+        else filterMatchingDocumentsForGlobalSearch(allDocuments, toolSearchQuery, limit = 5)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 104.dp),
@@ -405,10 +420,15 @@ fun ToolsScreen(
                         }
                     }
                 }
+                OfflineAiStatusBanner(
+                    isOnline = isOnline,
+                    pendingJobCount = offlineAiPendingCount,
+                    onSyncNow = onSyncOfflineAiNow
+                )
                 OutlinedTextField(
                     value = toolSearchQuery,
                     onValueChange = { toolSearchQuery = it },
-                    placeholder = { Text("Araç ara (örn. sansür, 300 dpi, garanti)…") },
+                    placeholder = { Text("Araç veya belge ara (örn. sansür, fatura, garanti)…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (toolSearchQuery.isNotEmpty()) {
@@ -426,7 +446,16 @@ fun ToolsScreen(
                         .fillMaxWidth()
                         .testTag("tools_search_input")
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item(key = "tools_density_toggle_item") {
+                        ToolsDensityToggleChip(
+                            mode = densityMode,
+                            onToggle = { densityMode = densityMode.toggle() }
+                        )
+                    }
                     items(ToolCatalogCategory.entries, key = { it.key }) { cat ->
                         FilterChip(
                             selected = selectedToolCategory == cat,
@@ -460,7 +489,7 @@ fun ToolsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (filtered.isEmpty()) "Sonuç yok" else "${filtered.size} araç bulundu",
+                        text = computeToolsFilterSummary(filtered.size, matchingDocs.size),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold
@@ -476,82 +505,37 @@ fun ToolsScreen(
                     }
                 }
             }
-            if (filtered.isEmpty()) {
+            if (filtered.isEmpty() && matchingDocs.isEmpty()) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
-                            Text("Eşleşen araç bulunamadı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Farklı bir anahtar kelime veya kategori deneyin.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                    ToolsSearchEmptyState()
                 }
             } else {
                 items(filtered, key = { it.id }) { entry ->
-                    val isPinned = entry.id in pinnedToolIds
-                    Surface(
-                        onClick = { launchEntry(entry) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = if (isPinned) 1.5.dp else 1.dp,
-                            color = if (isPinned) FavoriteGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("tool_search_item_${entry.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(entry.color.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(entry.icon, contentDescription = null, tint = entry.color, modifier = Modifier.size(22.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(entry.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Text(
-                                    text = entry.category.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onTogglePinTool(entry.id) },
-                                modifier = Modifier.testTag("tool_pin_toggle_${entry.id}")
-                            ) {
-                                Icon(
-                                    imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                    contentDescription = if (isPinned) "Favoriden çıkar" else "Favoriye sabitle",
-                                    tint = if (isPinned) FavoriteGold else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    ToolSearchResultRow(
+                        entry = entry,
+                        isPinned = entry.id in pinnedToolIds,
+                        onLaunch = { launchEntry(entry) },
+                        onTogglePin = { onTogglePinTool(entry.id) }
+                    )
+                }
+                if (matchingDocs.isNotEmpty()) {
+                    item(key = "tools_global_doc_matches_header") {
+                        Text(
+                            text = "Eşleşen Belgeler",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .testTag("tools_doc_matches_header")
+                        )
+                    }
+                    items(matchingDocs, key = { "global_doc_${it.document.id}" }) { doc ->
+                        ToolsGlobalDocumentMatchRow(
+                            doc = doc,
+                            onOpenDocument = { onOpenDocumentForOcr(doc) },
+                            onQuickPdf = { onOpenQuickPdf(doc) }
+                        )
                     }
                 }
             }
@@ -582,100 +566,12 @@ fun ToolsScreen(
             }
         }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Sabitlenen Araçlar",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    TextButton(onClick = { showPinManagerDialog = true }) {
-                        Text(if (pinnedEntries.isEmpty()) "Favori Seç" else "Düzenle (${pinnedEntries.size})")
-                    }
-                }
-                if (pinnedEntries.isEmpty()) {
-                    Surface(
-                        onClick = { showPinManagerDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("tools_pinned_empty_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.StarOutline, contentDescription = null, tint = FavoriteGold)
-                            Text(
-                                text = "Sık kullandığınız araçları üstte sabitlemek için dokunun.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(pinnedEntries, key = { "pinned_${it.id}" }) { entry ->
-                            Surface(
-                                onClick = { launchEntry(entry) },
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, entry.color.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .width(148.dp)
-                                    .testTag("tool_pinned_card_${entry.id}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(9.dp))
-                                                .background(entry.color.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(entry.icon, contentDescription = null, tint = entry.color, modifier = Modifier.size(18.dp))
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.Star,
-                                            contentDescription = "Sabitli",
-                                            tint = FavoriteGold,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = entry.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = entry.subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            ToolsPinnedStripSection(
+                pinnedEntries = pinnedEntries,
+                onLaunchEntry = launchEntry,
+                onUnpinTool = onTogglePinTool,
+                onOpenPinManager = { showPinManagerDialog = true }
+            )
         }
 
         if (recentEntries.isNotEmpty()) {
@@ -721,685 +617,297 @@ fun ToolsScreen(
         }
 
         item {
-            Surface(
+            ToolsWideBannerCard(
+                title = "Tüm Arşiv YZ Asistanı",
+                subtitle = "Tüm belgelerinizi tarayıp kaynaklı Türkçe yanıt alın",
+                icon = Icons.Rounded.QuestionAnswer,
+                highlighted = true,
+                densityMode = densityMode,
+                testTag = "tool_archive_assistant_banner",
                 onClick = {
                     onRecordToolUsed("archive_assistant")
                     onOpenArchiveAssistant()
-                },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_archive_assistant_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.QuestionAnswer, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Tüm Arşiv YZ Asistanı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                        Text("Tüm belgelerinizi tarayıp kaynaklı Türkçe yanıt alın", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                    }
                 }
-            }
+            )
         }
-
         item {
-            Surface(
+            ToolsWideBannerCard(
+                title = "Hedef Boyutlu PDF Paketleyici",
+                subtitle = "2 MB, 5 MB veya 10 MB altına otomatik boyut optimizasyonu",
+                icon = Icons.Rounded.Compress,
+                accentColor = MaterialTheme.colorScheme.secondary,
+                densityMode = densityMode,
+                testTag = "tool_pdf_target_packager_banner",
                 onClick = {
                     onRecordToolUsed("pdf_target_packager")
                     showDocPickerFor = "PDF_TARGET_SIZE"
-                },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_pdf_target_packager_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Rounded.Compress,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Hedef Boyutlu PDF Paketleyici", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("2 MB, 5 MB veya 10 MB altına otomatik boyut optimizasyonu", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
-            }
+            )
         }
-
         item {
-            Surface(
+            ToolsWideBannerCard(
+                title = "PDF Form Doldurma & Damga",
+                subtitle = "Metin, tik ✓, tarih ve damga ekleyip doğrudan dışa aktar",
+                icon = Icons.Rounded.EditNote,
+                accentColor = MaterialTheme.colorScheme.primary,
+                densityMode = densityMode,
+                testTag = "tool_pdf_form_fill_banner",
                 onClick = {
                     onRecordToolUsed("pdf_form_fill")
                     showDocPickerFor = "PDF_FORM_FILL"
-                },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_pdf_form_fill_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("PDF Form Doldurma & Damga", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("Metin, tik ✓, tarih ve damga ekleyip doğrudan dışa aktar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
-            }
+            )
         }
-
         item {
-            Surface(
+            ToolsWideBannerCard(
+                title = "PDF Meta Veri Temizleme & Güvenli Paketleme",
+                subtitle = "Paylaşım öncesi yazar, XMP ve not izlerini silip tek adımda şifreli paketle",
+                icon = Icons.Rounded.VerifiedUser,
+                accentColor = MaterialTheme.colorScheme.primary,
+                densityMode = densityMode,
+                testTag = "tool_pdf_privacy_banner",
                 onClick = {
                     onRecordToolUsed("pdf_privacy_packager")
                     showDocPickerFor = "PDF_PRIVACY"
-                },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_pdf_privacy_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("PDF Meta Veri Temizleme & Güvenli Paketleme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("Paylaşım öncesi yazar, XMP ve not izlerini silip tek adımda şifreli paketle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
-            }
+            )
         }
-
         item {
-            Surface(
+            ToolsWideBannerCard(
+                title = "PDF Kenar Kırpma & Kitapçık Dizimi",
+                subtitle = "Beyaz kenar boşluklarını kırpıp katlanabilir A4 kitapçık oluştur",
+                icon = Icons.Rounded.AutoStories,
+                accentColor = MaterialTheme.colorScheme.tertiary,
+                densityMode = densityMode,
+                testTag = "tool_pdf_booklet_banner",
                 onClick = {
                     onRecordToolUsed("pdf_booklet_trim")
                     showDocPickerFor = "PDF_BOOKLET"
-                },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_pdf_booklet_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.tertiaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("PDF Kenar Kırpma & Kitapçık Dizimi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("Beyaz kenar boşluklarını kırpıp katlanabilir A4 kitapçık oluştur", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
-            }
+            )
         }
-
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolsCompactHalfCard(
+                    title = "Anomali & Gizli Ücret",
+                    subtitle = "Fatura & sözleşme denetle",
+                    icon = Icons.Rounded.GppMaybe,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    densityMode = densityMode,
+                    testTag = "tool_anomaly_audit_banner",
                     onClick = {
                         onRecordToolUsed("anomaly_audit")
                         showDocPickerFor = "ANOMALY_AUDIT"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_anomaly_audit_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.errorContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.GppMaybe, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                        }
-                        Text("Anomali & Gizli Ücret", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Fatura & sözleşme denetle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-
-                Surface(
+                    modifier = Modifier.weight(1f)
+                )
+                ToolsCompactHalfCard(
+                    title = "Çoklu Sayfa A4 Dizim",
+                    subtitle = "Tek A4'e 2'li / 4'lü / 6'lı",
+                    icon = Icons.Rounded.GridView,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    densityMode = densityMode,
+                    testTag = "tool_pdf_nup_banner",
                     onClick = {
                         onRecordToolUsed("pdf_nup_layout")
                         showDocPickerFor = "PDF_NUP"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_pdf_nup_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.secondaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                        Text("Çoklu Sayfa A4 Dizim", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Tek A4'e 2'li / 4'lü / 6'lı", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolsCompactHalfCard(
+                    title = "İki Dilli Çeviri",
+                    subtitle = "Yan yana & özetli",
+                    icon = Icons.Rounded.Translate,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    densityMode = densityMode,
+                    testTag = "tool_bilingual_translate_banner",
                     onClick = {
                         onRecordToolUsed("bilingual_translate")
                         showDocPickerFor = "BILINGUAL_TRANSLATE"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_bilingual_translate_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.tertiaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                        }
-                        Text("İki Dilli Çeviri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Yan yana & özetli", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-
-                Surface(
+                    modifier = Modifier.weight(1f)
+                )
+                ToolsCompactHalfCard(
+                    title = "Tek Tip A4 PDF",
+                    subtitle = "Boyutları A4'e eşitle",
+                    icon = Icons.Rounded.AspectRatio,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    densityMode = densityMode,
+                    testTag = "tool_pdf_normalizer_banner",
                     onClick = {
                         onRecordToolUsed("pdf_a4_normalizer")
                         showDocPickerFor = "PDF_NORMALIZER"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_pdf_normalizer_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                        Text("Tek Tip A4 PDF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Boyutları A4'e eşitle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolsCompactHalfCard(
+                    title = "Kimlik & Form Oku",
+                    subtitle = "Alanları otomatik çıkar",
+                    icon = Icons.Rounded.Badge,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    densityMode = densityMode,
+                    testTag = "tool_form_extractor_banner",
                     onClick = {
                         onRecordToolUsed("form_extractor")
                         showDocPickerFor = "FORM_EXTRACTOR"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_form_extractor_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.tertiaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                        }
-                        Text("Kimlik & Form Oku", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Alanları otomatik çıkar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-
-                Surface(
+                    modifier = Modifier.weight(1f)
+                )
+                ToolsCompactHalfCard(
+                    title = "PDF Filigran & Bates",
+                    subtitle = "Damga ve sayfa no bas",
+                    icon = Icons.AutoMirrored.Rounded.BrandingWatermark,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    densityMode = densityMode,
+                    testTag = "tool_pdf_watermark_banner",
                     onClick = {
                         onRecordToolUsed("pdf_watermark_stamp")
                         showDocPickerFor = "PDF_WATERMARK"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_pdf_watermark_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.errorContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.BrandingWatermark, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                        }
-                        Text("PDF Filigran & Bates", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Damga ve sayfa no bas", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolsCompactHalfCard(
+                    title = "Yönetici Brifingi",
+                    subtitle = "Çoklu belge özeti & risk",
+                    icon = Icons.Rounded.Summarize,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    densityMode = densityMode,
+                    testTag = "tool_multi_doc_briefing_banner",
                     onClick = {
                         onRecordToolUsed("multi_doc_briefing")
                         onOpenMultiDocBriefing()
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_multi_doc_briefing_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.secondaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Summarize, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                        Text("Yönetici Brifingi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Çoklu belge özeti & risk", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-
-                Surface(
+                    modifier = Modifier.weight(1f)
+                )
+                ToolsCompactHalfCard(
+                    title = "Kapaklı Dosya PDF",
+                    subtitle = "Kapak + İçindekiler + PDF",
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    densityMode = densityMode,
+                    testTag = "tool_portfolio_pdf_banner",
                     onClick = {
                         onRecordToolUsed("portfolio_pdf")
                         onOpenPortfolioPdf()
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_portfolio_pdf_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                        Text("Kapaklı Dosya PDF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Kapak + İçindekiler + PDF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-
         item {
-            Surface(
+            ToolsWideBannerCard(
+                title = "Tarama Kalitesi & Belge Kontrolü",
+                subtitle = "Netlik, ışık, kontrast, çözünürlük ve eksik OCR/durum denetimi",
+                icon = Icons.AutoMirrored.Rounded.FactCheck,
+                accentColor = MaterialTheme.colorScheme.primary,
+                densityMode = densityMode,
+                testTag = "tool_quality_audit_banner",
                 onClick = {
                     onRecordToolUsed("quality_audit")
                     showDocPickerFor = "QUALITY_AUDIT"
-                },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_quality_audit_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.FactCheck, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Tarama Kalitesi & Belge Kontrolü", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("Netlik, ışık, kontrast, çözünürlük ve eksik OCR/durum denetimi", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
-            }
+            )
         }
-
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolsCompactHalfCard(
+                    title = "Sunum Slayt Özeti",
+                    subtitle = "Slayt + konuşma notu",
+                    icon = Icons.Rounded.CoPresent,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    densityMode = densityMode,
+                    testTag = "tool_presentation_banner",
                     onClick = {
                         onRecordToolUsed("presentation_deck")
                         showDocPickerFor = "PRESENTATION_DECK"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_presentation_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.CoPresent, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                        Text("Sunum Slayt Özeti", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Slayt + konuşma notu", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-
-                Surface(
+                    modifier = Modifier.weight(1f)
+                )
+                ToolsCompactHalfCard(
+                    title = "Toplu QR (A4)",
+                    subtitle = "Tek sayfada 6 veya 8 etiket",
+                    icon = Icons.Rounded.Print,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    densityMode = densityMode,
+                    testTag = "tool_batch_qr_banner",
                     onClick = {
                         onRecordToolUsed("batch_qr_sheet")
                         onOpenBatchQrSheet()
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_batch_qr_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Print, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        }
-                        Text("Toplu QR (A4)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Tek sayfada 6 veya 8 etiket", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolsCompactHalfCard(
+                    title = "YZ Sansürleme",
+                    subtitle = "T.C., IBAN, imza gizle",
+                    icon = Icons.Rounded.PrivacyTip,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    densityMode = densityMode,
+                    testTag = "tool_smart_redact_banner",
                     onClick = {
                         onRecordToolUsed("smart_redact")
                         showDocPickerFor = "SMART_REDACT"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_smart_redact_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                        }
-                        Text("YZ Sansürleme", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("T.C., IBAN, imza gizle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-
-                Surface(
+                    modifier = Modifier.weight(1f)
+                )
+                ToolsCompactHalfCard(
+                    title = "PDF → HD Görsel",
+                    subtitle = "150-450 DPI PNG/JPG",
+                    icon = Icons.Rounded.Hd,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    densityMode = densityMode,
+                    testTag = "tool_pdf_hires_banner",
                     onClick = {
                         onRecordToolUsed("pdf_hires_img")
                         showDocPickerFor = "PDF_HIRES_IMG"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_pdf_hires_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Hd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                        Text("PDF → HD Görsel", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("150-450 DPI PNG/JPG", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolsCompactHalfCard(
+                    title = "Garanti & İade",
+                    subtitle = "Hak ve servis rehberi",
+                    icon = Icons.Rounded.VerifiedUser,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    densityMode = densityMode,
+                    testTag = "tool_warranty_guide_banner",
                     onClick = {
                         onRecordToolUsed("warranty")
                         showDocPickerFor = "WARRANTY_GUIDE"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_warranty_guide_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                        Text("Garanti & İade", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Hak ve servis rehberi", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
-
-                Surface(
+                    modifier = Modifier.weight(1f)
+                )
+                ToolsCompactHalfCard(
+                    title = "QR Arşiv Etiketi",
+                    subtitle = "Klasör etiketi üret",
+                    icon = Icons.Rounded.QrCode2,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    densityMode = densityMode,
+                    testTag = "tool_qr_label_banner",
                     onClick = {
                         onRecordToolUsed("qr_label")
                         showDocPickerFor = "QR_LABEL"
                     },
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tool_qr_label_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        }
-                        Text("QR Arşiv Etiketi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text("Klasör etiketi üret", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -2112,621 +1620,24 @@ fun ToolsScreen(
             }
         }
 
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "PLAIN_LANGUAGE" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_plain_language_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Hukuki / Tıbbi Metni Sadeleştir",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Ağır sözleşme, rapor ve banka evraklarını terim sözlüğüyle sade Türkçeye çevir",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "COMPARE" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_document_compare_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "İki Belgeyi Karşılaştır (Fark Analizi)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Eski ve yeni sürüm arasındaki değişen, eklenen ve silinen maddeleri bul",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "REPLY_DRAFT" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_reply_draft_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.EditNote,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Dilekçe & Resmi Yanıt Yaz",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Belgeye göre itiraz dilekçesi, fesih talebi veya resmi yanıt taslağı oluştur",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            ToolSection(title = "PDF ve Düzenleme") {
-                ToolGridRow(
-                    listOf(
-                        ToolItem("PDF Birleştir", Icons.AutoMirrored.Rounded.MergeType, MaterialTheme.colorScheme.error) {
-                            showMergeDialog = true
-                        },
-                        ToolItem("PDF Böl / Ayır", Icons.AutoMirrored.Rounded.CallSplit, MaterialTheme.colorScheme.secondary) {
-                            showDocPickerFor = "SPLIT_PAGES"
-                        },
-                        ToolItem("PDF İçe Aktar", Icons.Rounded.PictureAsPdf, MaterialTheme.colorScheme.error) {
-                            safeLaunchActivityResult(
-                                context = context,
-                                launcher = pdfPicker,
-                                input = arrayOf("application/pdf"),
-                                source = "Araçlar PDF İçe Aktar"
-                            )
-                        }
-                    )
+        toolsSecondaryBannersSection(
+            onPickDoc = { showDocPickerFor = it },
+            onOpenMergeDialog = { showMergeDialog = true },
+            onImportPdf = {
+                safeLaunchActivityResult(
+                    context = context,
+                    launcher = pdfPicker,
+                    input = arrayOf("application/pdf"),
+                    source = "Araçlar PDF İçe Aktar"
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                ToolGridRow(
-                    listOf(
-                        ToolItem("Uzun Görsel", Icons.Rounded.ViewStream, MaterialTheme.colorScheme.primary) {
-                            showDocPickerFor = "LONG_IMAGE"
-                        },
-                        ToolItem("Kimlik A4", Icons.Rounded.Badge, MaterialTheme.colorScheme.secondary) {
-                            onOpenIdCardA4()
-                        },
-                        ToolItem("Filigran Ekle", Icons.AutoMirrored.Rounded.BrandingWatermark, MaterialTheme.colorScheme.tertiary) {
-                            showDocPickerFor = "WATERMARK"
-                        }
-                    )
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                ToolGridRow(
-                    listOf(
-                        ToolItem("İmza Stüdyosu", Icons.Rounded.Draw, MaterialTheme.colorScheme.primary) {
-                            onOpenSignatures()
-                        },
-                        ToolItem("Gizli Kasa", Icons.Rounded.Lock, MaterialTheme.colorScheme.secondary) {
-                            onOpenVault()
-                        },
-                        ToolItem("Drive Yedek", Icons.Rounded.CloudUpload, MaterialTheme.colorScheme.primary) {
-                            onOpenBackup()
-                        }
-                    )
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    onClick = onOpenCloudArchive,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tool_cloud_archive_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudDone,
-                                contentDescription = "Bulut Arşivi",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Firestore Bulut Arşivi & Etiket Filtreleme",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Senkronize edilmiş belgeleri listeleyin, etiketlerle filtreleyin veya cihaza indirin",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                ToolGridRow(
-                    listOf(
-                        ToolItem("Otomatik Sansür", Icons.Rounded.PrivacyTip, MaterialTheme.colorScheme.error) {
-                            showDocPickerFor = "AUTO_REDACT"
-                        },
-                        ToolItem("2'li / 4'lü PDF", Icons.Rounded.GridView, MaterialTheme.colorScheme.primary) {
-                            showDocPickerFor = "MULTI_UP_PDF"
-                        },
-                        ToolItem("Hızlı Paylaş", Icons.Rounded.Bolt, MaterialTheme.colorScheme.secondary) {
-                            showDocPickerFor = "QUICK_PDF"
-                        }
-                    )
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    onClick = { showDocPickerFor = "BOOK_SPLIT" },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tool_book_split_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                contentDescription = "Kitap Sayfasını İkiye Böl",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Çift Sayfa Kitap Çekimini İkiye Böl",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Tek karedeki sol ve sağ sayfayı orta kıvrımdan iki ayrı sayfaya ayır",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "SEARCHABLE_PDF" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_searchable_pdf_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Aranabilir PDF Oluştur (OCR)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Metni seçilebilen, kopyalanabilen ve aranabilen PDF dosyası dışa aktar",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "PDF_SECURITY" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_pdf_security_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "PDF Şifreleme & Şifre Kaldırma",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "PDF dosyalarına parola koy, izinleri yönet veya mevcut şifreyi kaldır",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "HANDWRITING" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_handwriting_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Draw,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "El Yazısı → Dijital Metin",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "El yazısı defter veya tahta notlarını düzenli, kopyalanabilir metne çevir",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = onOpenExpiryDashboard,
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_expiry_dashboard_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.EventAvailable,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Son Kullanma Panosu",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Pasaport, sigorta, garanti ve sözleşme bitiş geri sayımlarını takip et",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "DEADLINE_CALENDAR" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_deadline_calendar_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Son Tarih Çıkar & Takvime Ekle",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Belgedeki ödeme, yenileme ve bitiş tarihlerini bulup takvim etkinliği yap",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "PDF_IMAGES" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_pdf_images_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Collections,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "PDF'ten Görsel Çıkar",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "PDF içindeki gömülü görselleri veya tüm sayfaları ayrı JPG/ZIP olarak kaydet",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                onClick = { showDocPickerFor = "DOCX" },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tool_export_docx_banner")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Description,
-                            contentDescription = "Word (.docx) Olarak Dışa Aktar",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Word (.docx) Olarak Dışa Aktar",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Taranmış sayfaları ve OCR metnini düzenlenebilir Word belgesine dönüştür",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
+            },
+            onOpenIdCardA4 = onOpenIdCardA4,
+            onOpenSignatures = onOpenSignatures,
+            onOpenVault = onOpenVault,
+            onOpenBackup = onOpenBackup,
+            onOpenCloudArchive = onOpenCloudArchive,
+            onOpenExpiryDashboard = onOpenExpiryDashboard
+        )
 
         item {
             Row(
@@ -2851,1283 +1762,120 @@ fun ToolsScreen(
 
     // Merge PDF Dialog
     if (showMergeDialog) {
-        var selectedIds by remember { mutableStateOf(setOf<Long>()) }
-        var title by remember { mutableStateOf("Birleştirilmiş PDF") }
-        AlertDialog(
-            onDismissRequest = { showMergeDialog = false },
-            title = { Text("PDF Birleştir") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (allDocuments.size < 2) {
-                        Text("Birleştirme için en az 2 taranmış belge gereklidir.")
-                    } else {
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Çıktı Adı") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        LazyColumn(
-                            modifier = Modifier.height(220.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(allDocuments, key = { it.document.id }) { doc ->
-                                val isSel = doc.document.id in selectedIds
-                                Surface(
-                                    onClick = {
-                                        selectedIds = if (isSel) selectedIds - doc.document.id else selectedIds + doc.document.id
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = null,
-                                            tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(doc.document.title, style = MaterialTheme.typography.titleSmall)
-                                            Text(
-                                                text = "${doc.pages.size} sayfa",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        ToolsMergePdfDialog(
+            allDocuments = allDocuments,
+            onConfirm = { chosen, title ->
+                onMergeDocuments(chosen, title)
+                showMergeDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    enabled = selectedIds.size >= 2,
-                    onClick = {
-                        val chosen = allDocuments.filter { it.document.id in selectedIds }
-                        onMergeDocuments(chosen, title)
-                        showMergeDialog = false
-                    }
-                ) { Text("Birleştir ve Paylaş") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMergeDialog = false }) { Text("İptal") }
-            }
+            onDismiss = { showMergeDialog = false }
         )
     }
 
     // Document Picker for Translate / Watermark
     showDocPickerFor?.let { mode ->
-        AlertDialog(
-            onDismissRequest = { showDocPickerFor = null },
-            title = {
-                Text(
-                    when (mode) {
-                        "WATERMARK" -> "Filigran için Belge Seç"
-                        "LONG_IMAGE" -> "Uzun Görsel için Belge Seç"
-                        "BATCH_OCR" -> "Toplu OCR için Belge Seç"
-                        "SPLIT_PAGES" -> "Sayfa Bölmek için Belge Seç"
-                        "CHAT" -> "Soru Sormak için Belge Seç"
-                        "DOCX" -> "Word (.docx) için Belge Seç"
-                        "AUTO_REDACT" -> "Otomatik Sansür için Belge Seç"
-                        "MULTI_UP_PDF" -> "2'li / 4'lü PDF için Belge Seç"
-                        "QUICK_PDF" -> "Hızlı Paylaşım için Belge Seç"
-                        "CONTRACT_RISK" -> "Sözleşme Risk Analizi"
-                        "BOOK_SPLIT" -> "İkiye Bölünecek Belgeyi Seç"
-                        "REPLY_DRAFT" -> "Dilekçe / Resmi Yanıt Yaz"
-                        "SEARCHABLE_PDF" -> "Aranabilir PDF için Belge Seç"
-                        "PDF_SECURITY" -> "PDF Şifreleme & Kilit Açma"
-                        "HANDWRITING" -> "El Yazısı → Dijital Metin"
-                        "DEADLINE_CALENDAR" -> "Son Tarih & Takvim"
-                        "PDF_IMAGES" -> "PDF'ten Görsel Çıkar"
-                        "COMPARE" -> "Belge Karşılaştırma (Belge A)"
-                        "STUDY_PACK" -> "Çalışma Kartları & Test Üret"
-                        "PLAIN_LANGUAGE" -> "Sade Türkçeye Çevir"
-                        "AUDIO_READER" -> "Sesli Oku & Dinleme Özeti"
-                        "PDF_COMPRESS" -> "PDF Boyut Küçültme"
-                        "KEY_ENTITIES" -> "Önemli Bilgileri Çıkar"
-                        "QUICK_MESSAGE" -> "WhatsApp / E-posta Özeti"
-                        "MEETING_MINUTES" -> "Toplantı Özeti & Görevler"
-                        "WARRANTY_GUIDE" -> "Garanti & İade Rehberi"
-                        "QR_LABEL" -> "QR Arşiv Etiketi Üret"
-                        "SMART_REDACT" -> "YZ Otomatik Sansürleme"
-                        "PDF_HIRES_IMG" -> "PDF → HD Görsel Dışa Aktar"
-                        "PRESENTATION_DECK" -> "Sunum Slayt Özeti & Notlar"
-                        "QUALITY_AUDIT" -> "Tarama Kalitesi & Belge Kontrolü"
-                        "FORM_EXTRACTOR" -> "Kimlik, Pasaport & Form Okuyucu"
-                        "PDF_WATERMARK" -> "PDF Filigran, Damga & Bates"
-                        "BILINGUAL_TRANSLATE" -> "İki Dilli Çeviri & Karşılaştırmalı Özet"
-                        "PDF_NORMALIZER" -> "Tek Tip A4 PDF Hizalama"
-                        "ANOMALY_AUDIT" -> "Gizli Ücret & Anomali Tarama"
-                        "PDF_NUP" -> "Çoklu Sayfa A4 Dizim (2'li/4'lü/6'lı)"
-                        "PDF_PRIVACY" -> "PDF Meta Veri Temizleme & Paketleme"
-                        "PDF_BOOKLET" -> "PDF Kenar Kırpma & Kitapçık"
-                        "PDF_FORM_FILL" -> "PDF Form Doldur & Damga"
-                        "PDF_TARGET_SIZE" -> "Hedef Boyutlu PDF Paketleyici"
-                        else -> "Çeviri için Belge Seç"
-                    }
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (mode == "CONTRACT_RISK") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenContractAnalysis()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("contract_pick_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden Sözleşme Fotoğrafı Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan doğrudan görsel yükle",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "REPLY_DRAFT") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenReplyDraft()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("reply_draft_direct_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.EditNote,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Doğrudan Yaz / Görsel Yükle",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan konu veya fotoğraf ile taslak oluştur",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_SECURITY") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfSecurity()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_security_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Cihazdan PDF Seç (Şifrele / Kilit Aç)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Harici bir PDF dosyasına şifre ekle veya şifresini kaldır",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "HANDWRITING") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenHandwriting()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("handwriting_pick_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden El Yazısı Fotoğrafı Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan doğrudan fotoğraf yükle",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "DEADLINE_CALENDAR") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenDeadlineExtractor()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("deadline_pick_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CalendarMonth,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden Belge Fotoğrafı Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan doğrudan tarih tara",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_IMAGES") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfImageExtract()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_images_pick_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Collections,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Cihazdan PDF Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Harici bir PDF dosyasındaki görselleri ayır",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "COMPARE") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenDocumentCompare()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("compare_open_direct_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Boş Karşılaştırma Ekranını Aç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge veya galeri fotoğraflarını karşılaştır",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "STUDY_PACK") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenStudyPack()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("study_pack_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.School,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden Ders Notu Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan fotoğraf yükleyip kart üret",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PLAIN_LANGUAGE") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPlainLanguage()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("plain_language_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden Görsel Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan doğrudan fotoğraf yükle",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "AUDIO_READER") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenAudioReader()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("audio_reader_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden Görsel Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Fotoğraftan sesli dinleme özeti oluştur",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_COMPRESS") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfCompressor()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_compress_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Compress,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Cihazdan PDF Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Harici bir PDF dosyasını küçült ve karşılaştır",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_TARGET_SIZE") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenTargetSizePdf()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_target_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Compress,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Cihazdan PDF Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Harici bir PDF'i 2 MB / 5 MB / 10 MB altına paketle",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "KEY_ENTITIES") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenKeyEntities()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("key_entities_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ManageSearch,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden Görsel Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan doğrudan bilgi ayıkla",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "QUICK_MESSAGE") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenQuickMessage()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quick_message_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Chat,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Galeriden Görsel Seç",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan hızlı mesaj hazırla",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "MEETING_MINUTES") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenMeetingMinutes()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("meeting_minutes_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Groups,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Column {
-                                    Text(
-                                        text = "Görsel Seç veya Metin Yapıştır",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = "Kayıtlı belge olmadan karar & görev çıkar",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "WARRANTY_GUIDE") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenWarrantyGuide()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("warranty_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Galeriden Görsel Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Kayıtlı belge olmadan fatura/garanti incele", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "QR_LABEL") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenQrArchiveLabel()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("qr_label_open_blank_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Boş Klasör Etiketi Oluştur", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Fiziksel dosya veya raf için özel etiket", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "SMART_REDACT") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenSmartRedaction()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("smart_redact_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Galeriden Görsel Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("T.C., IBAN, adres ve imzayı otomatik sansürle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_HIRES_IMG") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfHighResExport()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_hires_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.Hd, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("150-450 DPI yüksek çözünürlüklü PNG / JPEG üret", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PRESENTATION_DECK") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPresentationDeck()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("presentation_open_direct_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.CoPresent, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Görsel Seç veya Metin Yapıştır", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Kayıtlı belge olmadan 16:9 slayt ve konuşma notu üret", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "FORM_EXTRACTOR") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenFormExtractor()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("form_extractor_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Galeriden Görsel Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Kayıtlı belge olmadan kimlik, pasaport veya form oku", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_WATERMARK") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfWatermark()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_watermark_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.BrandingWatermark, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Herhangi bir PDF'e filigran, damga ve Bates numarası bas", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "BILINGUAL_TRANSLATE") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenBilingualTranslate()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("bilingual_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Görsel Seç veya Metin Yapıştır", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Kayıtlı belge olmadan yan yana çeviri & özet üret", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_NORMALIZER") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfA4Normalizer()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_norm_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Karışık boyuttaki sayfaları tek tip A4'e dönüştür", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "ANOMALY_AUDIT") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenAnomalyAudit()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("anomaly_open_gallery_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.GppMaybe, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Görsel Seç veya Metin Yapıştır", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Kayıtlı belge olmadan gizli ücret ve KDV anomalisi tara", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_NUP") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfNupLayout()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_nup_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Herhangi bir PDF'i tek A4'e 2'li, 4'lü veya 6'lı diz", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_PRIVACY") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfPrivacyPackager()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_privacy_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Herhangi bir PDF'in meta verilerini temizleyip güvenli paketle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_BOOKLET") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfBookletTrim()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_booklet_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Herhangi bir PDF'in kenarlarını kırp ve yazdırılabilir A4 kitapçık diz", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (mode == "PDF_FORM_FILL") {
-                        Surface(
-                            onClick = {
-                                showDocPickerFor = null
-                                onOpenPdfFormFill()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pdf_form_fill_open_external_option")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                Column {
-                                    Text("Cihazdan PDF Seç", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Herhangi bir PDF formuna metin, tik, tarih ve damga ekle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
-                                }
-                            }
-                        }
-                    }
-                    if (allDocuments.isEmpty()) {
-                        if (mode != "CONTRACT_RISK" && mode != "REPLY_DRAFT" && mode != "PDF_SECURITY" && mode != "HANDWRITING" && mode != "DEADLINE_CALENDAR" && mode != "PDF_IMAGES" && mode != "COMPARE" && mode != "STUDY_PACK" && mode != "PLAIN_LANGUAGE" && mode != "AUDIO_READER" && mode != "PDF_COMPRESS" && mode != "PDF_TARGET_SIZE" && mode != "KEY_ENTITIES" && mode != "QUICK_MESSAGE" && mode != "MEETING_MINUTES" && mode != "WARRANTY_GUIDE" && mode != "QR_LABEL" && mode != "SMART_REDACT" && mode != "PDF_HIRES_IMG" && mode != "PRESENTATION_DECK" && mode != "FORM_EXTRACTOR" && mode != "PDF_WATERMARK" && mode != "BILINGUAL_TRANSLATE" && mode != "PDF_NORMALIZER" && mode != "ANOMALY_AUDIT" && mode != "PDF_NUP" && mode != "PDF_PRIVACY" && mode != "PDF_BOOKLET" && mode != "PDF_FORM_FILL") {
-                            Text("Henüz taranmış belge bulunmuyor.")
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.height(220.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val candidates = if (mode == "SPLIT_PAGES") allDocuments.filter { it.pages.size >= 2 } else allDocuments
-                            items(candidates, key = { it.document.id }) { doc ->
-                                Surface(
-                                    onClick = {
-                                        showDocPickerFor = null
-                                        when (mode) {
-                                            "WATERMARK" -> onOpenDocumentForWatermark(doc.document.id)
-                                            "LONG_IMAGE" -> onExportLongImageDocument(doc)
-                                            "BATCH_OCR" -> onOpenBatchOcrDocument(doc)
-                                            "SPLIT_PAGES" -> onOpenSplitDocument(doc.document.id)
-                                            "CHAT" -> onOpenDocumentChat(doc)
-                                            "DOCX" -> onExportDocxDocument(doc)
-                                            "AUTO_REDACT" -> onOpenAutoPiiRedact(doc)
-                                            "MULTI_UP_PDF" -> onOpenMultiUpPdf(doc)
-                                            "QUICK_PDF" -> onOpenQuickPdf(doc)
-                                            "CONTRACT_RISK" -> onAnalyzeContractDocument(doc)
-                                            "BOOK_SPLIT" -> onSplitBookSpreadPageDoc(doc)
-                                            "REPLY_DRAFT" -> onOpenReplyDraftForDocument(doc)
-                                            "SEARCHABLE_PDF" -> onExportSearchablePdfDocument(doc)
-                                            "PDF_SECURITY" -> onOpenPdfSecurityForDocument(doc)
-                                            "HANDWRITING" -> onOpenHandwritingForDocument(doc)
-                                            "DEADLINE_CALENDAR" -> onExtractDeadlinesForDocument(doc)
-                                            "PDF_IMAGES" -> onExtractImagesForDocument(doc)
-                                            "COMPARE" -> onCompareWithDocument(doc)
-                                            "STUDY_PACK" -> onGenerateStudyPackForDocument(doc)
-                                            "PLAIN_LANGUAGE" -> onSimplifyDocument(doc)
-                                            "AUDIO_READER" -> onReadAudioForDocument(doc)
-                                            "PDF_COMPRESS" -> onCompressPdfForDocument(doc)
-                                            "KEY_ENTITIES" -> onExtractEntitiesForDocument(doc)
-                                            "QUICK_MESSAGE" -> onQuickMessageForDocument(doc)
-                                            "MEETING_MINUTES" -> onMeetingMinutesForDocument(doc)
-                                            "WARRANTY_GUIDE" -> onWarrantyGuideForDocument(doc)
-                                            "QR_LABEL" -> onQrArchiveLabelForDocument(doc)
-                                            "SMART_REDACT" -> onSmartRedactionForDocument(doc)
-                                            "PDF_HIRES_IMG" -> onPdfHighResExportForDocument(doc)
-                                            "PRESENTATION_DECK" -> onPresentationForDocument(doc)
-                                            "QUALITY_AUDIT" -> onRunQualityAuditForDocument(doc)
-                                            "FORM_EXTRACTOR" -> onFormExtractorForDocument(doc)
-                                            "PDF_WATERMARK" -> onPdfWatermarkForDocument(doc)
-                                            "BILINGUAL_TRANSLATE" -> onBilingualTranslateForDocument(doc)
-                                            "PDF_NORMALIZER" -> onPdfA4NormalizerForDocument(doc)
-                                            "ANOMALY_AUDIT" -> onAnomalyAuditForDocument(doc)
-                                            "PDF_NUP" -> onPdfNupLayoutForDocument(doc)
-                                            "PDF_PRIVACY" -> onPdfPrivacyPackagerForDocument(doc)
-                                            "PDF_BOOKLET" -> onPdfBookletTrimForDocument(doc)
-                                            "PDF_FORM_FILL" -> onPdfFormFillForDocument(doc)
-                                            "PDF_TARGET_SIZE" -> onOpenTargetSizePdfForDocument(doc)
-                                            else -> onOpenDocumentForOcr(doc)
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(doc.document.title, style = MaterialTheme.typography.titleSmall)
-                                        Text(
-                                            text = "${doc.pages.size} sayfa",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDocPickerFor = null }) { Text("Kapat") }
-            }
+        ToolsDocumentPickerDialog(
+            mode = mode,
+            allDocuments = allDocuments,
+            callbacks = ToolsDocPickerCallbacks(
+                onOpenContractAnalysis = onOpenContractAnalysis,
+                onOpenReplyDraft = onOpenReplyDraft,
+                onOpenPdfSecurity = onOpenPdfSecurity,
+                onOpenHandwriting = onOpenHandwriting,
+                onOpenDeadlineExtractor = onOpenDeadlineExtractor,
+                onOpenPdfImageExtract = onOpenPdfImageExtract,
+                onOpenDocumentCompare = onOpenDocumentCompare,
+                onOpenStudyPack = onOpenStudyPack,
+                onOpenPlainLanguage = onOpenPlainLanguage,
+                onOpenAudioReader = onOpenAudioReader,
+                onOpenPdfCompressor = onOpenPdfCompressor,
+                onOpenTargetSizePdf = onOpenTargetSizePdf,
+                onOpenKeyEntities = onOpenKeyEntities,
+                onOpenQuickMessage = onOpenQuickMessage,
+                onOpenMeetingMinutes = onOpenMeetingMinutes,
+                onOpenWarrantyGuide = onOpenWarrantyGuide,
+                onOpenQrArchiveLabel = onOpenQrArchiveLabel,
+                onOpenSmartRedaction = onOpenSmartRedaction,
+                onOpenPdfHighResExport = onOpenPdfHighResExport,
+                onOpenPresentationDeck = onOpenPresentationDeck,
+                onOpenFormExtractor = onOpenFormExtractor,
+                onOpenPdfWatermark = onOpenPdfWatermark,
+                onOpenBilingualTranslate = onOpenBilingualTranslate,
+                onOpenPdfA4Normalizer = onOpenPdfA4Normalizer,
+                onOpenAnomalyAudit = onOpenAnomalyAudit,
+                onOpenPdfNupLayout = onOpenPdfNupLayout,
+                onOpenPdfPrivacyPackager = onOpenPdfPrivacyPackager,
+                onOpenPdfBookletTrim = onOpenPdfBookletTrim,
+                onOpenPdfFormFill = onOpenPdfFormFill,
+                onOpenDocumentForWatermark = onOpenDocumentForWatermark,
+                onExportLongImageDocument = onExportLongImageDocument,
+                onOpenBatchOcrDocument = onOpenBatchOcrDocument,
+                onOpenSplitDocument = onOpenSplitDocument,
+                onOpenDocumentChat = onOpenDocumentChat,
+                onExportDocxDocument = onExportDocxDocument,
+                onOpenAutoPiiRedact = onOpenAutoPiiRedact,
+                onOpenMultiUpPdf = onOpenMultiUpPdf,
+                onOpenQuickPdf = onOpenQuickPdf,
+                onAnalyzeContractDocument = onAnalyzeContractDocument,
+                onSplitBookSpreadPageDoc = onSplitBookSpreadPageDoc,
+                onOpenReplyDraftForDocument = onOpenReplyDraftForDocument,
+                onExportSearchablePdfDocument = onExportSearchablePdfDocument,
+                onOpenPdfSecurityForDocument = onOpenPdfSecurityForDocument,
+                onOpenHandwritingForDocument = onOpenHandwritingForDocument,
+                onExtractDeadlinesForDocument = onExtractDeadlinesForDocument,
+                onExtractImagesForDocument = onExtractImagesForDocument,
+                onCompareWithDocument = onCompareWithDocument,
+                onGenerateStudyPackForDocument = onGenerateStudyPackForDocument,
+                onSimplifyDocument = onSimplifyDocument,
+                onReadAudioForDocument = onReadAudioForDocument,
+                onCompressPdfForDocument = onCompressPdfForDocument,
+                onExtractEntitiesForDocument = onExtractEntitiesForDocument,
+                onQuickMessageForDocument = onQuickMessageForDocument,
+                onMeetingMinutesForDocument = onMeetingMinutesForDocument,
+                onWarrantyGuideForDocument = onWarrantyGuideForDocument,
+                onQrArchiveLabelForDocument = onQrArchiveLabelForDocument,
+                onSmartRedactionForDocument = onSmartRedactionForDocument,
+                onPdfHighResExportForDocument = onPdfHighResExportForDocument,
+                onPresentationForDocument = onPresentationForDocument,
+                onRunQualityAuditForDocument = onRunQualityAuditForDocument,
+                onFormExtractorForDocument = onFormExtractorForDocument,
+                onPdfWatermarkForDocument = onPdfWatermarkForDocument,
+                onBilingualTranslateForDocument = onBilingualTranslateForDocument,
+                onPdfA4NormalizerForDocument = onPdfA4NormalizerForDocument,
+                onAnomalyAuditForDocument = onAnomalyAuditForDocument,
+                onPdfNupLayoutForDocument = onPdfNupLayoutForDocument,
+                onPdfPrivacyPackagerForDocument = onPdfPrivacyPackagerForDocument,
+                onPdfBookletTrimForDocument = onPdfBookletTrimForDocument,
+                onPdfFormFillForDocument = onPdfFormFillForDocument,
+                onOpenTargetSizePdfForDocument = onOpenTargetSizePdfForDocument,
+                onOpenDocumentForOcr = onOpenDocumentForOcr
+            ),
+            onDismiss = { showDocPickerFor = null }
         )
     }
 
     // QR Result Dialog
     if (qrState.isLoading || qrState.resultText != null || qrState.error != null) {
-        AlertDialog(
-            onDismissRequest = onClearQrState,
-            title = { Text("QR / Barkod Okuma") },
-            text = {
-                when {
-                    qrState.isLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("Kod analiz ediliyor…")
-                    }
-                    qrState.error != null -> Text(qrState.error, color = MaterialTheme.colorScheme.error)
-                    else -> Text(qrState.resultText.orEmpty())
+        ToolsQrResultDialog(
+            isLoading = qrState.isLoading,
+            resultText = qrState.resultText,
+            error = qrState.error,
+            onCopy = { text ->
+                scope.launch {
+                    safeCopyPlainText(context, clipboard, "QR Sonucu", text, "QR Sonuç Kopyalama")
                 }
+                onClearQrState()
             },
-            confirmButton = {
-                if (qrState.resultText != null) {
-                    TextButton(onClick = {
-                        val text = qrState.resultText
-                        scope.launch {
-                            safeCopyPlainText(context, clipboard, "QR Sonucu", text, "QR Sonuç Kopyalama")
-                        }
-                        onClearQrState()
-                    }) { Text("Kopyala") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onClearQrState) { Text("Kapat") }
-            }
+            onDismiss = onClearQrState
         )
     }
 
     if (showPinManagerDialog) {
-        AlertDialog(
-            onDismissRequest = { showPinManagerDialog = false },
-            title = { Text("Favori Araçları Sabitle") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.height(340.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(catalog, key = { "mgr_${it.id}" }) { entry ->
-                        val isPinned = entry.id in pinnedToolIds
-                        Surface(
-                            onClick = { onTogglePinTool(entry.id) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isPinned) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pin_mgr_item_${entry.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(entry.icon, contentDescription = null, tint = entry.color, modifier = Modifier.size(20.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(entry.category.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Icon(
-                                    imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                    contentDescription = if (isPinned) "Sabitli" else "Sabitle",
-                                    tint = if (isPinned) FavoriteGold else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPinManagerDialog = false }) { Text("Tamam") }
-            }
+        ToolPinManagerDialog(
+            catalog = catalog,
+            pinnedToolIds = pinnedToolIds,
+            onTogglePinTool = onTogglePinTool,
+            onDismiss = { showPinManagerDialog = false }
         )
-    }
-}
-
-private data class ToolItem(
-    val title: String,
-    val icon: ImageVector,
-    val tint: Color,
-    val onClick: () -> Unit
-)
-
-@Composable
-private fun ToolSection(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        content()
-    }
-}
-
-@Composable
-private fun ToolGridRow(items: List<ToolItem>) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items.forEach { item ->
-            Surface(
-                onClick = item.onClick,
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("tool_${item.title.lowercase().replace(" ", "_")}")
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(item.tint.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.title,
-                            tint = item.tint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2
-                    )
-                }
-            }
-        }
     }
 }

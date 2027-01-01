@@ -177,13 +177,88 @@ fun clampSplitCompareRatio(
     return if (!fraction.isFinite()) 0.5f else fraction.coerceIn(safeMin, safeMax)
 }
 
+enum class ScanFilterCategory(val label: String) {
+    ALL("Tümü"),
+    COLOR("Renkli"),
+    BW("S/B"),
+    GRAYSCALE("Gri"),
+    SPECIAL("Özel")
+}
+
+fun scanFilterCategoryOf(filter: ScanFilter): ScanFilterCategory = when (filter) {
+    ScanFilter.MAGIC_COLOR,
+    ScanFilter.INK_POP,
+    ScanFilter.AUTO,
+    ScanFilter.VIVID,
+    ScanFilter.NIGHT_ENHANCE,
+    ScanFilter.BRIGHTEN,
+    ScanFilter.WHITEBOARD -> ScanFilterCategory.COLOR
+    ScanFilter.BW_MAGIC_COLOR,
+    ScanFilter.BW,
+    ScanFilter.BW_HIGH_CONTRAST,
+    ScanFilter.BW_OTSU,
+    ScanFilter.WOLF_BW,
+    ScanFilter.LOW_LIGHT_ADAPTIVE,
+    ScanFilter.OCR_ULTRA -> ScanFilterCategory.BW
+    ScanFilter.GRAY,
+    ScanFilter.GRAY_THRESHOLD,
+    ScanFilter.ECO_PRINT -> ScanFilterCategory.GRAYSCALE
+    ScanFilter.SEPIA_ARCHIVE,
+    ScanFilter.ORIGINAL -> ScanFilterCategory.SPECIAL
+}
+
+fun filtersForCategory(category: ScanFilterCategory): List<ScanFilter> = when (category) {
+    ScanFilterCategory.ALL -> ScanFilter.entries
+    ScanFilterCategory.COLOR -> listOf(
+        ScanFilter.MAGIC_COLOR,
+        ScanFilter.INK_POP,
+        ScanFilter.AUTO,
+        ScanFilter.VIVID,
+        ScanFilter.NIGHT_ENHANCE,
+        ScanFilter.BRIGHTEN,
+        ScanFilter.WHITEBOARD
+    )
+    ScanFilterCategory.BW -> listOf(
+        ScanFilter.BW_MAGIC_COLOR,
+        ScanFilter.BW,
+        ScanFilter.BW_HIGH_CONTRAST,
+        ScanFilter.BW_OTSU,
+        ScanFilter.WOLF_BW,
+        ScanFilter.LOW_LIGHT_ADAPTIVE,
+        ScanFilter.OCR_ULTRA
+    )
+    ScanFilterCategory.GRAYSCALE -> listOf(
+        ScanFilter.GRAY,
+        ScanFilter.GRAY_THRESHOLD,
+        ScanFilter.ECO_PRINT
+    )
+    ScanFilterCategory.SPECIAL -> listOf(
+        ScanFilter.SEPIA_ARCHIVE,
+        ScanFilter.INK_POP,
+        ScanFilter.BW_OTSU,
+        ScanFilter.WOLF_BW,
+        ScanFilter.WHITEBOARD,
+        ScanFilter.OCR_ULTRA,
+        ScanFilter.ECO_PRINT,
+        ScanFilter.LOW_LIGHT_ADAPTIVE,
+        ScanFilter.NIGHT_ENHANCE,
+        ScanFilter.ORIGINAL
+    )
+}
+
 fun supportsThresholdTuning(filter: ScanFilter): Boolean = when (filter) {
     ScanFilter.BW_MAGIC_COLOR,
     ScanFilter.GRAY_THRESHOLD,
     ScanFilter.GRAY,
     ScanFilter.BW,
     ScanFilter.BW_HIGH_CONTRAST,
-    ScanFilter.LOW_LIGHT_ADAPTIVE -> true
+    ScanFilter.BW_OTSU,
+    ScanFilter.WOLF_BW,
+    ScanFilter.LOW_LIGHT_ADAPTIVE,
+    ScanFilter.OCR_ULTRA,
+    ScanFilter.ECO_PRINT,
+    ScanFilter.INK_POP,
+    ScanFilter.SEPIA_ARCHIVE -> true
     else -> false
 }
 
@@ -192,8 +267,15 @@ fun supportsShadowStrengthTuning(filter: ScanFilter, cleanShadows: Boolean): Boo
         ScanFilter.MAGIC_COLOR,
         ScanFilter.BW_MAGIC_COLOR,
         ScanFilter.GRAY_THRESHOLD,
+        ScanFilter.BW_OTSU,
+        ScanFilter.WOLF_BW,
         ScanFilter.LOW_LIGHT_ADAPTIVE,
-        ScanFilter.NIGHT_ENHANCE -> true
+        ScanFilter.NIGHT_ENHANCE,
+        ScanFilter.WHITEBOARD,
+        ScanFilter.OCR_ULTRA,
+        ScanFilter.ECO_PRINT,
+        ScanFilter.INK_POP,
+        ScanFilter.SEPIA_ARCHIVE -> true
         else -> false
     }
 
@@ -206,9 +288,16 @@ fun filterPresetDescription(filter: ScanFilter): String = when (filter) {
     ScanFilter.GRAY -> "Klasik dengeli gri tonlama ve metin netleştirme"
     ScanFilter.BW -> "Basit ve hızlı yüksek kontrastlı siyah-beyaz çıktı"
     ScanFilter.BW_HIGH_CONTRAST -> "Soluk yazıları veya fotokopileri keskin siyah-beyaz yapan mod"
+    ScanFilter.BW_OTSU -> "Otsu global eşiklemeyle kalın başlıkları, kaşeleri ve QR kodları dolgun S/B tutar"
+    ScanFilter.WOLF_BW -> "Wolf-Jolion adaptif eşiğiyle soluk fiş, kurşun kalem ve düşük kontrastlı metni kurtarır"
     ScanFilter.LOW_LIGHT_ADAPTIVE -> "Loş ortamda yerel adaptif eşik ile okunabilirliği kurtaran S/B mod"
     ScanFilter.NIGHT_ENHANCE -> "Karanlık çekimlerde renkleri ve metni koruyarak aydınlatır"
     ScanFilter.BRIGHTEN -> "Belgenin genel pozlamasını ve kağıt parlaklığını artırır"
+    ScanFilter.WHITEBOARD -> "Tahta parlamasını ve gölgeyi temizler, renkli kalem yazılarını canlandırır"
+    ScanFilter.OCR_ULTRA -> "Küçük ve soluk yazıları OCR için keskinleştirip zemini arındıran S/B mod"
+    ScanFilter.ECO_PRINT -> "Arka planı sıfır mürekkebe çeker, yazıları toner dostu koyu griye dengeler"
+    ScanFilter.INK_POP -> "İmza, kaşe ve renkli kalem mürekkebini koyulaştırırken kağıdı tertemiz beyaza çeker"
+    ScanFilter.SEPIA_ARCHIVE -> "Göz yormayan sıcak arşiv kağıdı tonuyla kitap ve uzun belgeleri rahat okunur yapar"
     ScanFilter.ORIGINAL -> "Renk veya eşik işlemi olmadan kırpılmış ham görünümü korur"
 }
 

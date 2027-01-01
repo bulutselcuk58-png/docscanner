@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -91,6 +92,7 @@ import com.example.scanner.ArchiveChatMessage
 import com.example.scanner.ArchiveCitation
 import com.example.scanner.ArchiveFormWarning
 import com.example.scanner.DocumentCategory
+import com.example.ui.components.formatArchiveConversationAsMarkdown
 import com.example.viewmodel.ArchiveAssistantUiState
 
 private val ArchiveSuggestedQuestions = listOf(
@@ -127,6 +129,8 @@ fun ArchiveAssistantScreen(
     val listState = rememberLazyListState()
     var inputText by remember { mutableStateOf("") }
     var folderMenuExpanded by remember { mutableStateOf(false) }
+    var pinnedMessageIds by remember { mutableStateOf(emptySet<String>()) }
+    var onlyPinned by remember { mutableStateOf(false) }
 
     val selectedFolderName = remember(state.selectedFolderId, folders) {
         folders.firstOrNull { it.id == state.selectedFolderId }?.name
@@ -193,26 +197,29 @@ fun ArchiveAssistantScreen(
                     if (state.messages.isNotEmpty()) {
                         IconButton(
                             onClick = {
-                                val transcript = buildString {
-                                    appendLine("=== ARŞİV ASİSTANI SOHBET ÖZETİ ===")
-                                    state.messages.forEach { msg ->
-                                        val who = if (msg.isUser) "Soru" else "Yanıt"
-                                        appendLine("\n[$who]: ${msg.text}")
-                                        if (msg.citations.isNotEmpty()) {
-                                            appendLine("Kaynaklar: ${msg.citations.joinToString { it.title }}")
-                                        }
+                                val transcript = formatArchiveConversationAsMarkdown(
+                                    messages = state.messages,
+                                    pinnedIds = pinnedMessageIds,
+                                    pinnedOnly = onlyPinned && pinnedMessageIds.isNotEmpty()
+                                )
+                                if (transcript.isNotBlank()) {
+                                    clipboardScope.launch {
+                                        safeCopyPlainText(
+                                            context = context,
+                                            clipboard = clipboard,
+                                            label = "Arşiv sohbet (Markdown)",
+                                            text = transcript,
+                                            source = "Arşiv Sohbet Markdown Kopyalama"
+                                        )
                                     }
+                                    onCopiedNotice()
                                 }
-                                clipboardScope.launch {
-                                    safeCopyPlainText(context, clipboard, "Arşiv sohbet özeti", transcript, "Arşiv Sohbet Özeti Kopyalama")
-                                }
-                                onCopiedNotice()
                             },
                             modifier = Modifier.testTag("archive_ai_copy_all_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Tüm sohbeti kopyala"
+                                contentDescription = "Sohbeti Markdown olarak kopyala"
                             )
                         }
                         IconButton(
@@ -363,6 +370,29 @@ fun ArchiveAssistantScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if (state.messages.isNotEmpty()) {
+                        item {
+                            FilterChip(
+                                selected = onlyPinned,
+                                onClick = { onlyPinned = !onlyPinned },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "Sabitli (${pinnedMessageIds.size})",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("archive_ai_pinned_filter")
+                            )
                         }
                     }
 
@@ -539,9 +569,23 @@ fun ArchiveAssistantScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(state.messages, key = { it.id }) { msg ->
+                    val visibleMessages = if (onlyPinned) {
+                        state.messages.filter { it.id in pinnedMessageIds }
+                    } else {
+                        state.messages
+                    }
+                    items(visibleMessages, key = { it.id }) { msg ->
+                        val isPinned = msg.id in pinnedMessageIds
                         ArchiveChatBubble(
                             message = msg,
+                            isPinned = isPinned,
+                            onTogglePin = {
+                                pinnedMessageIds = if (isPinned) {
+                                    pinnedMessageIds - msg.id
+                                } else {
+                                    pinnedMessageIds + msg.id
+                                }
+                            },
                             onCopy = {
                                 clipboardScope.launch {
                                     safeCopyPlainText(context, clipboard, "Yanıt", msg.text, "Arşiv Yanıt Kopyalama")
@@ -592,6 +636,8 @@ fun ArchiveAssistantScreen(
 @Composable
 private fun ArchiveChatBubble(
     message: ArchiveChatMessage,
+    isPinned: Boolean,
+    onTogglePin: () -> Unit,
     onCopy: () -> Unit,
     onOpenDocument: (Long) -> Unit
 ) {
@@ -660,6 +706,23 @@ private fun ArchiveChatBubble(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
+                        IconButton(
+                            onClick = onTogglePin,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("archive_pin_msg_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (isPinned) "Sabitlemeyi kaldır" else "Yanıtı sabitle",
+                                tint = if (isPinned) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         IconButton(
                             onClick = onCopy,
                             modifier = Modifier.size(48.dp)
